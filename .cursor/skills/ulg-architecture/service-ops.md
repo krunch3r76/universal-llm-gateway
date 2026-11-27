@@ -48,7 +48,7 @@ Do not copy `DigestTickLoop` as a template for a slow cadence: its 30s interval 
 2. `manage(action="sync_restart", service=X)`
 3. `manage(action="wait_healthy", service=X, timeout=120)`
 
-Agent forbidden: `manage(action="rebuild", service="gateway"|"mcp")` — route engine/Dockerfile changes through `./manage` → Build Image.  
+Agent forbidden: `manage(action="rebuild", service="gateway"|"mcp")`. Gateway engine/Dockerfile: TUI **Build Image** (vLLM scope). MCP pip/Dockerfile/base-image: TUI **Rebuild MCP Image** (gated `rebuild_mcp`) — ¬ agent `manage(rebuild)` or direct `scripts/sync-and-restart-mcp.sh --no-cache`.  
 `manage.sock` missing ⇒ ask operator to start `./manage`. Socket: `transport_utils.MANAGE_SOCKET`.
 
 ## Per-service sync_restart
@@ -60,7 +60,7 @@ Agent forbidden: `manage(action="rebuild", service="gateway"|"mcp")` — route e
 | `stargate`, `rag`, `cloud_proxy`, `cortex_api`, `agent_bus`, `event_service` | Restart |
 | `git_integration_worker` | Durable drain intent (`status=deferred`, `restart_intent_id`); live cursor-sdk dispatches are **parked**, not awaited or killed — `park_live=true` on `sync_restart`/`restart`/`stop` sweeps `POST /api/v1/cursor/park-for-restart` (bridge `CancelRun` → row terminal `cancelled` + `park_*` → GIW auto-resumes as `resume_of` child after boot). `recycle_giw` is park-first at occupant idle; force only on `CANCEL_FAILED` / `NEST_CHAIN` / `STATE_ROOT_MISSING`. Observe: `sdk.park.sweep` · `sdk.park.parked` · `git_worker.drain.completed` · `sdk.park.resume_admitted{code_version}`; `busy_status.restart_intent.park_summary` |
 
-New MCP `requirements.txt` dependency ⇒ TUI Build Image or `scripts/sync-and-restart-mcp.sh --no-cache`.
+New MCP `requirements.txt` dependency (or MCP Dockerfile/base-image change) ⇒ ops TUI **Rebuild MCP Image** (gated `rebuild_mcp`) only — agents stay on `sync_restart`.
 
 ## MCP sync verification
 
