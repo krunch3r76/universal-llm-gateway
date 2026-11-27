@@ -34,7 +34,7 @@ A one-step pipeline whose YAML is not a better map than the handler docstring.
 
 `config/mcp/canonical.yaml` is the single source of truth for the `/mcp` dispatcher manifest: `derive_claude_manifest()` in `services/mcp-server/_derive.py`, derived at server boot. `services/mcp-server/server.py` builds `_PRIMARY_TOOLS` from that manifest and runs forward + inverse coherence checks at startup (`run_startup_tool_coherence_checks`).
 
-MCP source and the registry live under `/app/` in the container (no source bind-mounts). The deploy verb is `manage(action="sync_restart", service="mcp")` — source docker-cp sync via `scripts/sync-and-restart-mcp.sh` + restart (~20s); it does **not** rebuild the image. Editing the registry without deploying produces a split-brain between the YAML and the running manifest.
+MCP source and the registry are baked into the container image (no source bind-mounts). The deploy verb is `manage(action="sync_restart", service="mcp")` — a cached `--refresh-source` rebuild + restart (~20s). Editing the registry without deploying produces a split-brain between the YAML and the running manifest.
 
 ---
 
@@ -136,11 +136,16 @@ manage(action="sync_restart", service="mcp")
 manage(action="wait_healthy", service="mcp", timeout=120)
 ```
 
-`sync_restart` docker-cp-syncs the working tree (including the new `canonical.yaml`) into the running container and restarts — ¬ a Docker image rebuild. ∀ agent: `manage(action="rebuild", service="mcp")` is FORBIDDEN. Full `--no-cache` MCP **image** rebuild (pip, base image, Dockerfile) is ops-only: `./manage` → Services → **Rebuild MCP Image** (gated `rebuild_mcp`) — not the generic **Build Image** control (gateway/vLLM). Do NOT start the server manually.
+`sync_restart` performs the cached `--refresh-source` rebuild that bakes the new `canonical.yaml` into the image. ∀ agent: `manage(action="rebuild", service="mcp")` is FORBIDDEN — the full `--no-cache --pull` rebuild is the heavy path; route dependency, base-image, or Dockerfile changes through the TUI: `./manage` → Services → Build Image. Do NOT start the server manually.
 
-`wait_healthy` is necessary but insufficient: if sync fails, the controller may restart with prior `/app` contents while health still returns 200. Verify the deploy actually landed via `/health` (¬ `docker images … Created` timestamps):
+`wait_healthy` is necessary but insufficient: if the build step fails, the controller restarts the old image and health still returns 200. Verify the deploy actually landed:
 
-`/health` carries the deploy stamp from `_deploy_stamp.py`: `deploy_mode: "source_synced"` + a fresh `source_synced_at` confirm synced source, not a stale image-only boot. Routine sync copies the working tree, so `code_version` is qualified by `source_sync_basis: "working_tree"` and `code_version_semantics: "checkout_head_at_source_sync"`; a dirty `source_sync_worktree_state` means the SHA is not an exact loaded-byte identity.
+```bash
+docker images universal-mcp-server --format "Created: {{.CreatedAt}}"   # ≤ ~5 min ago
+docker inspect mcp-server --format '{{.State.StartedAt}}'              # after restart initiation
+```
+
+`/health` carries the deploy stamp from `_deploy_stamp.py`: `deploy_mode: "source_synced"` + a fresh `source_synced_at` confirm synced source, not a stale image. Routine sync copies the working tree, so `code_version` is qualified by `source_sync_basis: "working_tree"` and `code_version_semantics: "checkout_head_at_source_sync"`; a dirty `source_sync_worktree_state` means the SHA is not an exact loaded-byte identity.
 
 ---
 
@@ -166,7 +171,7 @@ Expected on `mcp.server.claude.manifest.boot`:
 ## Invariants (FOL)
 
 ∀ surface change: canonical.yaml edit ⟹ sync_restart ∧ wait_healthy ∧ deploy-stamp + shadow-log verified.
-∀ agent: ¬ manage(rebuild, mcp) — ops TUI **Rebuild MCP Image** (`rebuild_mcp`) only.
+∀ agent: ¬ manage(rebuild, mcp) — TUI Build Image only.
 ∀ registered tool T: T ∈ canonical.yaml ∨ T ∈ INTENTIONAL_OVERFLOW ∨ CI failure.
 ∀ MCP domain D added: D ∈ {dispatcher wrappers in _build_server()} ∨ RuntimeError at boot.
 |MCP domains| ≤ 24 ∨ RuntimeError (D3 cap).

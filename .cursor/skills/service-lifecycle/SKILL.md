@@ -12,9 +12,7 @@ trigger_match_terms: ["service-lifecycle", "service_lifecycle", "start", "stop",
 
 ## Authority
 
-**Agents:** service lifecycle (`status`, `start`, `stop`, `restart`, `sync_restart`, `wait_healthy`, …) goes through the `manage` MCP tool on `manage.sock` — ¬ direct scripts, `docker`, or `pkill` against fleet services.
-
-**Ops-only (TUI, ¬ agent MCP):** full MCP **image** rebuild (`--no-cache`, pip/Dockerfile/base-image changes) is `./manage` → Services → **Rebuild MCP Image** (gated `rebuild_mcp`). That path is distinct from routine agent deploy via `manage(action="sync_restart", service="mcp")` (source docker-cp into the container + restart). Gateway engine rebuilds use the separate TUI **Build Image** flow (vLLM scope) — not the MCP image-rebuild control.
+All service operations go through the `manage` MCP tool, which talks to `manage.sock`. There is no supported path that bypasses it.
 
 **Related skills** (load by canonical slug on trigger):
 
@@ -65,7 +63,7 @@ trigger_match_terms: ["service-lifecycle", "service_lifecycle", "start", "stop",
 | Service | Deploy action for source edits |
 |---------|--------|
 | gateway | `sync_restart gateway` (source is bind-mounted into container) |
-| mcp | `sync_restart mcp` (~20s; `scripts/sync-and-restart-mcp.sh` docker-cp sync + restart — ¬ image rebuild). `rebuild mcp` is FORBIDDEN — manage returns a refusal directing agents to `sync_restart` for code edits (docker-cp sync + restart). Full `--no-cache` MCP **image** rebuild is ops-only via TUI: `./manage` → Services → **Rebuild MCP Image** (gated `rebuild_mcp`) when pip dependencies, base image, or the MCP Dockerfile change — ¬ generic **Build Image** (gateway/vLLM scope). |
+| mcp | `sync_restart mcp` (~20s). `rebuild mcp` is FORBIDDEN — manage returns: *"rebuild is forbidden for 'mcp'. Use manage(action='sync_restart', service='mcp') to deploy code changes — that path is the cached/bind-mount equivalent (~20s for mcp, instant for gateway via bind mount). A 'rebuild' here would do a full --no-cache build, which is ops-only via TUI: ./manage → Services → Build Image, and only valid when the inference engine, pip dependencies, or the Dockerfile itself change."* |
 | stargate, rag, cloud_proxy | `sync_restart <service>` (host processes) |
 | event_service, cortex_api, agent_bus, email_bridge | `sync_restart <service>` (host subprocesses; restart-equivalent) |
 
@@ -102,7 +100,7 @@ state, and do not emit a done claim until the same-turn commit has landed.
 
 ∀ service op: via `manage` MCP tool (∨ `./manage` TUI) — ¬ direct start scripts.
 ∀ source edit: correct `sync_restart <service>` per the routing table ∧ `wait_healthy` after.
-∀ agent: ¬ `manage(action="rebuild", service="mcp")` — ops TUI **Rebuild MCP Image** (`rebuild_mcp`) only.
+∀ agent: ¬ `manage(action="rebuild", service="mcp")` — TUI Build Image only.
 ∀ liveness check: `manage(action="status")` — ¬ raw `test -S` on guessed socket paths.
 
 ## Restart-window classification (mandatory)
