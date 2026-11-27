@@ -190,6 +190,12 @@ class ServicesScreen(Screen):
                     "Stop MCP", id="btn-stop-mcp", variant="error", disabled=True
                 )
                 yield Button(
+                    "Restore MCP",
+                    id="btn-restore-mcp",
+                    variant="warning",
+                    disabled=True,
+                )
+                yield Button(
                     "Start Cortex",
                     id="btn-start-cortex",
                     variant="success",
@@ -343,11 +349,14 @@ class ServicesScreen(Screen):
                     self.run_worker(self._start_event_service(), exclusive=True)
                 else:
                     self.run_worker(self._stop_event_service(), exclusive=True)
-            case "btn-start-mcp" | "btn-stop-mcp":
+            case "btn-start-mcp" | "btn-stop-mcp" | "btn-restore-mcp":
                 self.query_one("#btn-start-mcp", Button).disabled = True
                 self.query_one("#btn-stop-mcp", Button).disabled = True
+                self.query_one("#btn-restore-mcp", Button).disabled = True
                 if event.button.id == "btn-start-mcp":
                     self.run_worker(self._start_mcp(), exclusive=True)
+                elif event.button.id == "btn-restore-mcp":
+                    self.run_worker(self._restore_mcp(), exclusive=True)
                 else:
                     self.run_worker(self._stop_mcp(), exclusive=True)
             case "btn-start-cortex" | "btn-stop-cortex":
@@ -509,10 +518,12 @@ class ServicesScreen(Screen):
             mcp_up = mcp.status.value == "running"
             self.query_one("#btn-start-mcp", Button).disabled = mcp_up
             self.query_one("#btn-stop-mcp", Button).disabled = not mcp_up
+            self.query_one("#btn-restore-mcp", Button).disabled = not mcp_up
         else:
             self.query_one("#svc-mcp", Static).update("  MCP:      (not configured)")
             self.query_one("#btn-start-mcp", Button).disabled = True
             self.query_one("#btn-stop-mcp", Button).disabled = True
+            self.query_one("#btn-restore-mcp", Button).disabled = True
 
         if cortex is not None:
             self.query_one("#svc-cortex", Static).update(
@@ -936,6 +947,16 @@ class ServicesScreen(Screen):
     async def _stop_mcp(self) -> None:
         svc = self.app.service_controller  # type: ignore[attr-defined]
         await self._run_gated_action("stop", "mcp", lambda: svc.stop_mcp())
+        await asyncio.sleep(2)
+        self._refresh_status()
+
+    async def _restore_mcp(self) -> None:
+        svc = self.app.service_controller  # type: ignore[attr-defined]
+        await self._run_gated_action(
+            "restore",
+            "mcp",
+            lambda: svc.restore_mcp_from_last_healthy(),
+        )
         await asyncio.sleep(2)
         self._refresh_status()
 

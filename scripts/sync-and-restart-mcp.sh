@@ -1039,12 +1039,16 @@ trap _cleanup_stamp_snapshot EXIT
 if wait_for_mcp_healthy; then
   verify_sync_nonce_survived
   gate promote-booted
+  POST_SUCCESS_IMAGE_ID="$(docker inspect -f '{{.Image}}' mcp-server 2>/dev/null || true)"
+  if [[ -n "$POST_SUCCESS_IMAGE_ID" ]]; then
+    gate write-checked-source-pair --build-image-id "$POST_SUCCESS_IMAGE_ID" || true
+  fi
   _emit_sync_args=(emit-direct-sync-success)
   if [[ "$NO_CACHE" == "true" ]]; then
     _emit_sync_args+=(--no-cache)
   fi
-  if [[ -n "${CHECKED_IMAGE_ID:-}" ]]; then
-    _emit_sync_args+=(--image-id "$CHECKED_IMAGE_ID")
+  if [[ -n "${POST_SUCCESS_IMAGE_ID:-}" ]]; then
+    _emit_sync_args+=(--image-id "$POST_SUCCESS_IMAGE_ID")
   fi
   gate "${_emit_sync_args[@]}" || true
   if [[ "${REFRESH_CURSOR_DESCRIPTORS_AFTER_REBUILD}" == "true" ]]; then

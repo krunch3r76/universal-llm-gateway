@@ -38,7 +38,20 @@ COLD_IMPORTS = (
 
 SNAPSHOT_ROOTS = ("libs", "services", "config", "pipelines")
 OPTIONAL_SNAPSHOT_ROOTS = ("pipelines.local",)
-SNAPSHOT_CONTROL_FILES = ("hold", "checked_image_id", "BOOTED")
+SNAPSHOT_CONTROL_FILES = (
+    "hold",
+    "checked_image_id",
+    "checked_source_pair.json",
+    "BOOTED",
+)
+CHECKED_SOURCE_PAIR_NAME = "checked_source_pair.json"
+OVERLAY_DIGEST_ROOTS = (
+    "config",
+    "pipelines",
+    "sitecustomize.py",
+    "pipelines.local",
+    "services/mcp-server/tools/local",
+)
 COMPOSE_CREATE_ENV = ("MCP_PROJECT_DIR", "MCP_TASKS_DIR", "MCP_AUTH_TOKEN")
 RESTORE_ELIGIBLE = frozenset(
     {"unhealthy", "exited", "dead", "created", "none", "starting_elapsed"}
@@ -51,6 +64,33 @@ class DockerQueryError(RuntimeError):
     Restore treats this as a hard stop. A dead daemon is not an absent
     mcp-server, and proceeding would skip rm and copy onto the bad tree.
     """
+
+
+def _hash_tree_files(workspace_root: Path, root_name: str) -> str | None:
+    root = workspace_root / root_name.replace("/", os.sep)
+    if root_name.endswith(".py"):
+        if not root.is_file():
+            return None
+        h = hashlib.sha256()
+        h.update(root_name.encode())
+        h.update(root.read_bytes())
+        return h.hexdigest()
+    if not root.is_dir():
+        return None
+    paths: list[Path] = []
+    for p in root.rglob("*"):
+        if (
+            p.is_file()
+            and "__pycache__" not in p.parts
+            and not p.name.endswith(".pyc")
+        ):
+            paths.append(p)
+    paths.sort(key=lambda p: str(p))
+    h = hashlib.sha256()
+    for p in paths:
+        h.update(str(p.relative_to(workspace_root)).encode())
+        h.update(p.read_bytes())
+    return h.hexdigest()
 
 
 def source_tree_sha(workspace_root: Path) -> str:
@@ -73,6 +113,61 @@ def source_tree_sha(workspace_root: Path) -> str:
         h.update(str(p.relative_to(workspace_root)).encode())
         h.update(p.read_bytes())
     return h.hexdigest()
+
+
+def overlay_digests(workspace_root: Path) -> list[dict[str, str]]:
+    """Per-root digests for copy roots ``source_tree_sha`` does not cover."""
+    out: list[dict[str, str]] = []
+    for root_name in OVERLAY_DIGEST_ROOTS:
+        digest = _hash_tree_files(workspace_root, root_name)
+        if digest is None:
+            continue
+        out.append({"root": root_name, "digest": digest})
+    return out
+
+
+def build_checked_source_pair(
+    workspace_root: Path, *, build_image_id: str
+) -> dict[str, object]:
+    """Sidecar payload written after a successful health check (post-deploy tree)."""
+    return {
+        "build_image_id": build_image_id,
+        "source_tree_digest": source_tree_sha(workspace_root),
+        "overlay_digests": overlay_digests(workspace_root),
+    }
+
+
+def write_checked_source_pair(mcp_data_dir: Path, pair: Mapping[str, object]) -> None:
+    base = last_healthy_dir(mcp_data_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    path = base / CHECKED_SOURCE_PAIR_NAME
+    path.write_text(
+        json.dumps(pair, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+
+
+def read_checked_source_pair(mcp_data_dir: Path) -> dict[str, object] | None:
+    path = last_healthy_dir(mcp_data_dir) / CHECKED_SOURCE_PAIR_NAME
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def record_post_success_checked_pair(
+    workspace_root: Path, mcp_data_dir: Path, *, build_image_id: str
+) -> None:
+    """Rewrite ``checked_image_id`` and the pairing sidecar after deploy success."""
+    base = last_healthy_dir(mcp_data_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    (base / "checked_image_id").write_text(f"{build_image_id}\n", encoding="utf-8")
+    write_checked_source_pair(
+        mcp_data_dir,
+        build_checked_source_pair(workspace_root, build_image_id=build_image_id),
+    )
 
 
 def last_healthy_dir(mcp_data_dir: Path) -> Path:
@@ -723,6 +818,68 @@ def execute_restore(
         return 0
 
 
+def execute_healthy_pair_restore(
+    *,
+    workspace_root: Path,
+    mcp_data_dir: Path,
+    compose_args: list[str],
+    emit: Callable[[str, dict], None] | None = None,
+    env: Mapping[str, str] | None = None,
+) -> int:
+    """Restore from last-healthy when the container is healthy but serving bad bytes.
+
+    Uses ``plan_restore_commands`` under ``last-healthy.lock`` without
+    ``gate_allows_restore`` (which refuses a healthy container).
+    """
+    checked = read_checked_image_id(mcp_data_dir)
+    if not checked:
+        return _fail_restore(emit, "checked_image_missing")
+    lock_path = last_healthy_lock(mcp_data_dir)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "w", encoding="utf-8") as lock_fd:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        try:
+            status = docker_inspect_health(strict=True)
+        except DockerQueryError:
+            return _fail_restore(emit, "docker_inspect_failed")
+        if status != "healthy":
+            return _fail_restore(emit, "container_not_healthy")
+        if not snapshot_present(mcp_data_dir):
+            return _fail_restore(emit, "snapshot_missing")
+        if not image_exists(checked):
+            return _fail_restore(emit, "image_missing")
+        if not backup_create_env_ready(env):
+            return _fail_restore(emit, "compose_env_missing")
+        try:
+            exists = container_exists()
+        except DockerQueryError:
+            return _fail_restore(emit, "docker_ps_failed")
+        plan = plan_restore_commands(
+            checked_image_id=checked,
+            container_exists=exists,
+            compose_args=tuple(compose_args),
+        )
+        del workspace_root
+        for step in plan.steps:
+            proc = subprocess.run(step, capture_output=True, check=False, env=env)
+            if proc.returncode != 0:
+                return _fail_restore(emit, "docker_step")
+        if _copy_snapshot_into_container(last_healthy_dir(mcp_data_dir)) != 0:
+            return _fail_restore(emit, "snapshot_copy")
+        start = subprocess.run(
+            ["docker", "start", CONTAINER_NAME],
+            capture_output=True,
+            check=False,
+        )
+        if start.returncode != 0:
+            return _fail_restore(emit, "docker_start")
+        if wait_for_healthy(HEALTH_WAIT_S) != 0:
+            return _fail_restore(emit, "health_wait")
+        if emit:
+            emit("mcp.restart.snapshot.restored", {"reason": "healthy_pair_restore"})
+        return 0
+
+
 def wait_for_healthy(timeout_s: int = HEALTH_WAIT_S) -> int:
     start = time.time()
     while True:
@@ -856,6 +1013,9 @@ def _cli() -> int:
         action="store_true",
         help="backup firer: treat restart_in_progress as true",
     )
+    p_pair = sub.add_parser("write-checked-source-pair")
+    p_pair.add_argument("--build-image-id", required=True)
+    sub.add_parser("healthy-pair-restore")
     sub.add_parser("tag-last-healthy")
     sub.add_parser("retag-local-from-last-healthy")
     p_wait = sub.add_parser("wait-healthy")
@@ -908,6 +1068,24 @@ def _cli() -> int:
             firer=args.firer,
             restart_in_progress=ri if args.firer == "backup" else None,
             emit=_emit,
+        )
+    if args.op == "write-checked-source-pair":
+        record_post_success_checked_pair(
+            root, mcp_data, build_image_id=args.build_image_id
+        )
+        return 0
+    if args.op == "healthy-pair-restore":
+
+        def _emit_h(signal: str, payload: dict) -> None:
+            from deploy_identity.mcp_restart_events import emit_restart_event
+
+            emit_restart_event(signal, payload)
+
+        return execute_healthy_pair_restore(
+            workspace_root=root,
+            mcp_data_dir=mcp_data,
+            compose_args=_compose_args(root),
+            emit=_emit_h,
         )
     if args.op == "tag-last-healthy":
         return tag_last_healthy_from_container(mcp_data)

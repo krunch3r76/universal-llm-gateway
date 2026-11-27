@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from deploy_identity.mcp_restart_gate import (
+    CHECKED_SOURCE_PAIR_NAME,
     COLD_IMPORTS,
     LAST_HEALTHY_TAG,
     LOCAL_IMAGE,
@@ -19,12 +21,16 @@ from deploy_identity.mcp_restart_gate import (
     _cold_import_script,
     _probe_output_detail,
     _starting_elapsed,
+    execute_healthy_pair_restore,
     execute_restore,
     gate_allows_restore,
+    overlay_digests,
     plan_restore_commands,
     publish_snapshot_from_container,
     read_booted,
+    read_checked_image_id,
     read_pending,
+    record_post_success_checked_pair,
     run_image_boot_probe,
     run_import_probe,
     snapshot_present,
@@ -367,6 +373,9 @@ def _publish(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (base / "libs" / "old.py").write_text("old\n", encoding="utf-8")
     (base / "hold").write_text("stop\n", encoding="utf-8")
     (base / "checked_image_id").write_text("sha256:good\n", encoding="utf-8")
+    (base / CHECKED_SOURCE_PAIR_NAME).write_text(
+        '{"build_image_id": "sha256:good"}\n', encoding="utf-8"
+    )
     (base / "BOOTED").write_text("oldsha\n", encoding="utf-8")
     fake = FakeDocker()
     fake.health = "healthy"
@@ -384,6 +393,7 @@ def test_publish_snapshot_keeps_hold_and_checked_image_id(
     assert (base / "libs" / ".from-container").is_file()
     assert (base / "hold").read_text(encoding="utf-8") == "stop\n"
     assert (base / "checked_image_id").read_text(encoding="utf-8") == "sha256:good\n"
+    assert (base / CHECKED_SOURCE_PAIR_NAME).is_file()
     assert (base / "BOOTED").read_text(encoding="utf-8") == "oldsha\n"
 
 
@@ -768,6 +778,70 @@ def test_emit_direct_sync_success_emits_ok_when_seals_match(
             },
         )
     ]
+
+
+def test_record_post_success_pair_writes_sidecar_and_image_line(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "libs").mkdir()
+    (tmp_path / "services" / "mcp-server").mkdir(parents=True)
+    (tmp_path / "libs" / "x.py").write_text("x\n", encoding="utf-8")
+    record_post_success_checked_pair(
+        tmp_path, tmp_path, build_image_id="sha256:post"
+    )
+    assert read_checked_image_id(tmp_path) == "sha256:post"
+    raw = (tmp_path / "last-healthy" / CHECKED_SOURCE_PAIR_NAME).read_text(
+        encoding="utf-8"
+    )
+    pair = json.loads(raw)
+    assert pair["build_image_id"] == "sha256:post"
+    assert pair["source_tree_digest"] == source_tree_sha(tmp_path)
+    assert "working_tree_state" not in pair
+    assert "overlay_digests" in pair
+
+
+def test_overlay_digests_omits_absent_roots(tmp_path: Path) -> None:
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "a.yaml").write_text("a\n", encoding="utf-8")
+    digests = overlay_digests(tmp_path)
+    roots = {entry["root"] for entry in digests}
+    assert "config" in roots
+    assert "pipelines.local" not in roots
+
+
+def test_healthy_pair_restore_uses_plan_not_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _arm_restore_tree(tmp_path)
+    (tmp_path / "last-healthy" / "checked_image_id").write_text(
+        "sha256:good\n", encoding="utf-8"
+    )
+    fake = FakeDocker()
+    fake.health = "healthy"
+    fake.images["sha256:good"] = {"/app/libs/keep.py"}
+    monkeypatch.setattr("deploy_identity.mcp_restart_gate.subprocess.run", fake)
+    monkeypatch.setattr("deploy_identity.mcp_restart_gate.wait_for_healthy", lambda _t=120: 0)
+    monkeypatch.setenv("MCP_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setenv("MCP_TASKS_DIR", str(tmp_path / "tasks"))
+    monkeypatch.setenv("MCP_AUTH_TOKEN", "tok")
+    assert gate_allows_restore(
+        GateInput(
+            mcp_data_dir=tmp_path,
+            container_status="healthy",
+            pending=read_pending(tmp_path),
+            booted=read_booted(tmp_path),
+            hold=False,
+            restart_in_progress=False,
+            firer="script",
+        )
+    ) is False
+    rc = execute_healthy_pair_restore(
+        workspace_root=tmp_path,
+        mcp_data_dir=tmp_path,
+        compose_args=["docker", "compose", "-f", "mcp-server.yml"],
+    )
+    assert rc == 0
+    assert ("docker", "tag", "sha256:good", LOCAL_IMAGE) in fake.commands
 
 
 def test_emit_direct_sync_success_emits_mismatch_when_seals_differ(
