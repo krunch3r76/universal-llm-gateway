@@ -16,8 +16,7 @@ sys.path.insert(0, str(MCP_SERVER_DIR))
 os.environ.setdefault("MCP_AUTH_TOKEN", "test-noop")
 os.environ.setdefault("MCP_OAUTH_DISABLED", "1")
 
-import pytest
-
+import pytest  # noqa: E402
 from dual_endpoint_http import (  # noqa: E402
     COMMON_PROTOCOL_VERSIONS,
     ProtocolEraMiddleware,
