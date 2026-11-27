@@ -934,10 +934,9 @@ record_checked_image_if_healthy() {
   if [[ "$status" != "healthy" ]]; then
     return 0
   fi
-  CHECKED_IMAGE_ID="$(docker inspect -f '{{.Image}}' mcp-server 2>/dev/null || true)"
-  if [[ -n "$CHECKED_IMAGE_ID" ]]; then
-    mkdir -p "$(dirname "$CHECKED_IMAGE_FILE")"
-    printf '%s\n' "$CHECKED_IMAGE_ID" > "$CHECKED_IMAGE_FILE"
+  gate capture-rollback-pair-if-healthy
+  if [[ -f "$CHECKED_IMAGE_FILE" ]]; then
+    CHECKED_IMAGE_ID="$(tr -d '\n' < "$CHECKED_IMAGE_FILE")"
   fi
   gate snapshot-if-healthy || true
 }
@@ -1038,25 +1037,42 @@ trap _cleanup_stamp_snapshot EXIT
 
 if wait_for_mcp_healthy; then
   verify_sync_nonce_survived
-  gate promote-booted
-  _emit_sync_args=(emit-direct-sync-success)
-  if [[ "$NO_CACHE" == "true" ]]; then
-    _emit_sync_args+=(--no-cache)
-  fi
-  if [[ -n "${CHECKED_IMAGE_ID:-}" ]]; then
-    _emit_sync_args+=(--image-id "$CHECKED_IMAGE_ID")
-  fi
-  gate "${_emit_sync_args[@]}" || true
-  if [[ "${REFRESH_CURSOR_DESCRIPTORS_AFTER_REBUILD}" == "true" ]]; then
-    REFRESH_SCRIPT="$WORKSPACE_ROOT/scripts/refresh-cursor-mcp-descriptors"
-    if [[ -f "$REFRESH_SCRIPT" ]]; then
-      echo "Refreshing Cursor MCP descriptors..."
-      if ! bash "$REFRESH_SCRIPT"; then
-        echo "WARNING: Cursor MCP descriptor refresh failed." >&2
-      fi
-    else
-      echo "WARNING: Cursor descriptor refresh is enabled, but script is missing: $REFRESH_SCRIPT" >&2
+  if gate commit-accepted-pair; then
+    gate promote-booted
+    ACCEPTED_IMAGE_ID=""
+    if [[ -f "$CHECKED_IMAGE_FILE" ]]; then
+      ACCEPTED_IMAGE_ID="$(tr -d '\n' < "$CHECKED_IMAGE_FILE")"
     fi
+    _emit_sync_args=(emit-direct-sync-success)
+    if [[ "$NO_CACHE" == "true" ]]; then
+      _emit_sync_args+=(--no-cache)
+    fi
+    if [[ -n "${ACCEPTED_IMAGE_ID:-}" ]]; then
+      _emit_sync_args+=(--image-id "$ACCEPTED_IMAGE_ID")
+    fi
+    gate "${_emit_sync_args[@]}" || true
+    if [[ "${REFRESH_CURSOR_DESCRIPTORS_AFTER_REBUILD}" == "true" ]]; then
+      REFRESH_SCRIPT="$WORKSPACE_ROOT/scripts/refresh-cursor-mcp-descriptors"
+      if [[ -f "$REFRESH_SCRIPT" ]]; then
+        echo "Refreshing Cursor MCP descriptors..."
+        if ! bash "$REFRESH_SCRIPT"; then
+          echo "WARNING: Cursor MCP descriptor refresh failed." >&2
+        fi
+      else
+        echo "WARNING: Cursor descriptor refresh is enabled, but script is missing: $REFRESH_SCRIPT" >&2
+      fi
+    fi
+  else
+    echo "WARNING: MCP healthy but version/protocol acceptance failed; keeping rollback pair." >&2
+    _ACCEPTANCE_FAILED=1
+    if gate operator-healthy-restore; then
+      echo "MCP_SYNC_HEALTHY_PAIR_RESTORE" >&2
+      wait_for_mcp_healthy || exit 1
+    else
+      echo "MCP_SYNC_TREE_STAMP_DISAGREE" >&2
+      exit 1
+    fi
+    exit 1
   fi
 else
   echo "WARNING: MCP server not healthy after sync/restart (check docker ps / logs)." >&2
