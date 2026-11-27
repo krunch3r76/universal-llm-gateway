@@ -219,7 +219,11 @@ _START_FAILED=0
 _RESTORE_HANDLER_RAN=0
 
 gate() {
-  "$PYTHON" -m deploy_identity.mcp_restart_gate --workspace-root "$WORKSPACE_ROOT" --mcp-data-dir "$MCP_DATA_DIR" "$@"
+  "$PYTHON" -m deploy_identity.mcp_restart_gate \
+    --workspace-root "$WORKSPACE_ROOT" \
+    --mcp-data-dir "$MCP_DATA_DIR" \
+    --sync-lock-fd 9 \
+    "$@"
 }
 
 gate_emit_log() {
@@ -938,7 +942,6 @@ record_checked_image_if_healthy() {
   if [[ -f "$CHECKED_IMAGE_FILE" ]]; then
     CHECKED_IMAGE_ID="$(tr -d '\n' < "$CHECKED_IMAGE_FILE")"
   fi
-  gate snapshot-if-healthy || true
 }
 
 run_import_probe_or_refuse() {
@@ -1038,7 +1041,6 @@ trap _cleanup_stamp_snapshot EXIT
 if wait_for_mcp_healthy; then
   verify_sync_nonce_survived
   if gate commit-accepted-pair; then
-    gate promote-booted
     ACCEPTED_IMAGE_ID=""
     if [[ -f "$CHECKED_IMAGE_FILE" ]]; then
       ACCEPTED_IMAGE_ID="$(tr -d '\n' < "$CHECKED_IMAGE_FILE")"
@@ -1064,14 +1066,7 @@ if wait_for_mcp_healthy; then
     fi
   else
     echo "WARNING: MCP healthy but version/protocol acceptance failed; keeping rollback pair." >&2
-    _ACCEPTANCE_FAILED=1
-    if gate operator-healthy-restore; then
-      echo "MCP_SYNC_HEALTHY_PAIR_RESTORE" >&2
-      wait_for_mcp_healthy || exit 1
-    else
-      echo "MCP_SYNC_TREE_STAMP_DISAGREE" >&2
-      exit 1
-    fi
+    echo "MCP_SYNC_TREE_STAMP_DISAGREE" >&2
     exit 1
   fi
 else

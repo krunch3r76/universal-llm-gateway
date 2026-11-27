@@ -96,7 +96,7 @@ GIT_INTEGRATION_WORKER_URL = os.environ.get(
 # live work; rebuild routes through sync_restart for the relevant services.
 # Rag start is the exception: ``_restart_slot_required`` holds the slot so the
 # settle hook can keep a later non-force sync_restart from SIGKILL.
-GATED_ACTIONS = frozenset({"stop", "restart", "sync_restart"})
+GATED_ACTIONS = frozenset({"stop", "restart", "sync_restart", "restore", "rebuild"})
 
 _SELF_HOLDER_POLL_INTERVAL_S = 0.2
 

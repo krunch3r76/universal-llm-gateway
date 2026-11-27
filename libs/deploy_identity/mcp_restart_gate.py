@@ -12,11 +12,13 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,6 +59,7 @@ COMPOSE_CREATE_ENV = ("MCP_PROJECT_DIR", "MCP_TASKS_DIR", "MCP_AUTH_TOKEN")
 RESTORE_ELIGIBLE = frozenset(
     {"unhealthy", "exited", "dead", "created", "none", "starting_elapsed"}
 )
+SYNC_LOCK_BASENAME = "sync-and-restart-mcp.lock"
 
 
 class DockerQueryError(RuntimeError):
@@ -194,9 +197,11 @@ def build_checked_source_pair(
     build_image_id: str,
     root_meta: Mapping[str, str],
     package_versions: Mapping[str, str],
+    generation_state: str | None = None,
+    acceptance: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Pair payload from a staged /app tree (container bytes, not incoming workspace)."""
-    return {
+    pair: dict[str, object] = {
         "build_image_id": build_image_id,
         "base_image_id": {"status": "unknown"},
         "source_tree_digest": source_tree_sha(staged_root),
@@ -204,6 +209,11 @@ def build_checked_source_pair(
         "overlay_digests": overlay_digests(staged_root),
         "package_versions": dict(package_versions),
     }
+    if generation_state is not None:
+        pair["generation_state"] = generation_state
+    if acceptance is not None:
+        pair["acceptance"] = dict(acceptance)
+    return pair
 
 
 _CONTAINER_STAGE_PATHS: tuple[tuple[str, bool, bool], ...] = (
@@ -217,13 +227,18 @@ _CONTAINER_STAGE_PATHS: tuple[tuple[str, bool, bool], ...] = (
 )
 
 
-def _container_path_exists(container: str, rel: str) -> bool:
+def _container_path_exists(container: str, rel: str) -> bool | None:
+    """Return True when present, False when absent (exit 1), None on docker error."""
     proc = subprocess.run(
         ["docker", "exec", container, "test", "-e", f"/app/{rel}"],
         capture_output=True,
         check=False,
     )
-    return proc.returncode == 0
+    if proc.returncode == 0:
+        return True
+    if proc.returncode == 1:
+        return False
+    return None
 
 
 def materialize_container_app_tree(
@@ -238,7 +253,11 @@ def materialize_container_app_tree(
         shutil.rmtree(td, ignore_errors=True)
 
     for rel, is_dir, required in _CONTAINER_STAGE_PATHS:
-        if not _container_path_exists(container, rel):
+        exists = _container_path_exists(container, rel)
+        if exists is None:
+            _cleanup()
+            return None
+        if not exists:
             if required:
                 _cleanup()
                 return None
@@ -260,31 +279,92 @@ def materialize_container_app_tree(
                 check=False,
             )
         if proc.returncode != 0:
-            if not required:
-                root_meta[rel] = "absent"
-                if dest.exists():
-                    if is_dir:
-                        shutil.rmtree(dest, ignore_errors=True)
-                    else:
-                        dest.unlink(missing_ok=True)
-                continue
             _cleanup()
             return None
         root_meta[rel] = "present"
     return root, _cleanup, root_meta
 
 
-def assess_sync_acceptance() -> tuple[bool, str]:
-    """Version acceptance: container stamp must match /health ``code_version``."""
-    stamp = (read_container_stamp_sha() or "").strip().lower()
-    health = (fetch_mcp_health_code_version() or "").strip().lower()
-    if not stamp:
-        return False, "stamp_missing"
-    if not health:
-        return False, "health_code_version_missing"
-    if stamp != health:
-        return False, "seal_mismatch"
-    return True, "accepted"
+def sync_lock_path(mcp_data_dir: Path) -> Path:
+    return mcp_data_dir / SYNC_LOCK_BASENAME
+
+
+def _fd_is_sync_lock(fd: int, mcp_data_dir: Path) -> bool:
+    try:
+        st = os.fstat(fd)
+        target = sync_lock_path(mcp_data_dir)
+        if not target.is_file():
+            return False
+        return os.path.samestat(st, target.stat())
+    except OSError:
+        return False
+
+
+@contextmanager
+def hold_mcp_generation_locks(
+    mcp_data_dir: Path,
+    *,
+    sync_lock_fd: int | None = None,
+) -> Iterator[tuple[bool, str]]:
+    """Acquire L1 (sync) then L2 (generation). Yields (ok, reason)."""
+    l1_owned: Callable[[], None] | None = None
+    l2_fd: int | None = None
+    try:
+        if sync_lock_fd is not None:
+            if not _fd_is_sync_lock(sync_lock_fd, mcp_data_dir):
+                yield False, "sync_lock_fd_mismatch"
+                return
+            try:
+                fcntl.flock(sync_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                yield False, "sync_in_progress"
+                return
+        else:
+            sync_lock_path(mcp_data_dir).parent.mkdir(parents=True, exist_ok=True)
+            l1_fd = os.open(
+                sync_lock_path(mcp_data_dir),
+                os.O_RDWR | os.O_CREAT,
+                stat.S_IRUSR | stat.S_IWUSR,
+            )
+
+            def _release_l1() -> None:
+                try:
+                    fcntl.flock(l1_fd, fcntl.LOCK_UN)
+                finally:
+                    os.close(l1_fd)
+
+            l1_owned = _release_l1
+            try:
+                fcntl.flock(l1_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                os.close(l1_fd)
+                yield False, "sync_in_progress"
+                return
+
+        lock_path = last_healthy_lock(mcp_data_dir)
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        l2_fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, stat.S_IRUSR | stat.S_IWUSR)
+        fcntl.flock(l2_fd, fcntl.LOCK_EX)
+        yield True, "ok"
+    finally:
+        if l2_fd is not None:
+            try:
+                fcntl.flock(l2_fd, fcntl.LOCK_UN)
+            finally:
+                os.close(l2_fd)
+        if l1_owned is not None:
+            l1_owned()
+
+
+def assess_sync_acceptance(mcp_data_dir: Path | None = None) -> tuple[bool, str]:
+    """Assess promotion inputs; full I1–I4 when *mcp_data_dir* is set."""
+    from deploy_identity.mcp_acceptance import assess_all_inputs, assess_seal
+
+    if mcp_data_dir is None:
+        ok, reason, _ = assess_seal()
+        return ok, reason
+    ok, reason, _ = assess_all_inputs(mcp_data_dir)
+    return ok, reason
 
 
 def _atomic_write_checked_pair(
@@ -338,22 +418,58 @@ def _write_checked_pair_from_container(
 
 
 def capture_rollback_pair_if_healthy(
-    mcp_data_dir: Path, *, container: str = CONTAINER_NAME
+    mcp_data_dir: Path,
+    *,
+    container: str = CONTAINER_NAME,
+    sync_lock_fd: int | None = None,
 ) -> int:
-    """Pre-attempt: record rollback generation from the healthy container on disk."""
+    """Pre-attempt baseline capture; skipped while PENDING names a candidate."""
     if docker_inspect_health(container) != "healthy":
+        return 0
+    pending = read_pending(mcp_data_dir)
+    if pending is not None:
+        from deploy_identity.mcp_restart_events import emit_restart_event
+
+        emit_restart_event(
+            "mcp.restart.capture_skipped",
+            {"reason": "pending_present", "pending_sha": pending},
+        )
         return 0
     image_id = docker_container_image_id(container)
     if not image_id:
         return 1
-    if not _write_checked_pair_from_container(
-        mcp_data_dir, build_image_id=image_id, container=container
-    ):
+    staged = materialize_container_app_tree(container)
+    if staged is None:
         return 1
+    root, cleanup, root_meta = staged
+    try:
+        current = read_checked_source_pair(mcp_data_dir)
+        versions = observe_container_package_versions(container)
+        pair = build_checked_source_pair(
+            root,
+            build_image_id=image_id,
+            root_meta=root_meta,
+            package_versions=versions,
+            generation_state="pre_change_observed",
+        )
+        if current is not None and current.get("source_tree_digest") == pair.get(
+            "source_tree_digest"
+        ):
+            return 0
+        with hold_mcp_generation_locks(mcp_data_dir, sync_lock_fd=sync_lock_fd) as (
+            held,
+            _reason,
+        ):
+            if not held:
+                return 1
+            if _promote_staged_snapshot_and_pair(mcp_data_dir, root, pair) != 0:
+                return 1
+    finally:
+        cleanup()
     return 0
 
 
-_PROMOTE_PRESERVE_CONTROL = ("hold", "BOOTED")
+_PROMOTE_PRESERVE_CONTROL = ("hold",)
 
 
 def _install_staged_tree_into_dir(dest: Path, staged_root: Path) -> int:
@@ -378,6 +494,8 @@ def _promote_staged_snapshot_and_pair(
     mcp_data_dir: Path,
     staged_root: Path,
     pair: Mapping[str, object],
+    *,
+    advance_booted: bool = False,
 ) -> int:
     """Atomically install staged tree and checked pair into ``last-healthy/``."""
     tmp = mcp_data_dir / f"last-healthy.tmp.{os.getpid()}"
@@ -395,6 +513,7 @@ def _promote_staged_snapshot_and_pair(
         shutil.rmtree(tmp, ignore_errors=True)
         return 1
     target = last_healthy_dir(mcp_data_dir)
+    pending_before = read_pending(mcp_data_dir) if advance_booted else None
     saved: dict[str, bytes] = {}
     if target.is_dir():
         for name in _PROMOTE_PRESERVE_CONTROL:
@@ -415,6 +534,11 @@ def _promote_staged_snapshot_and_pair(
         return 1
     for name, data in saved.items():
         (target / name).write_bytes(data)
+    if advance_booted and pending_before is not None:
+        (target / "BOOTED").write_text(f"{pending_before.strip()}\n", encoding="utf-8")
+        pending_path = target / "PENDING"
+        if pending_path.is_file():
+            pending_path.unlink()
     return 0
 
 
@@ -442,50 +566,136 @@ def _snapshot_consistent_with_pair(snap: Path, pair: Mapping[str, object]) -> bo
     return True
 
 
-def commit_accepted_checked_pair(mcp_data_dir: Path, *, workspace_root: Path) -> int:
-    """Promote pair only when version acceptance passes (not health alone).
+def _snapshot_strict_with_pair(snap: Path, pair: Mapping[str, object]) -> bool:
+    expected_tree = pair.get("source_tree_digest")
+    if not isinstance(expected_tree, str) or not expected_tree.strip():
+        return False
+    if source_tree_sha(snap) != expected_tree.strip():
+        return False
+    restore_digests = pair.get("restore_root_digests")
+    if not isinstance(restore_digests, list):
+        return False
+    seen_roots: set[str] = set()
+    for entry in restore_digests:
+        if not isinstance(entry, dict):
+            return False
+        root = entry.get("root")
+        if not isinstance(root, str):
+            return False
+        seen_roots.add(root)
+        if entry.get("status") == "absent":
+            if (snap / root.replace("/", os.sep)).exists():
+                return False
+            continue
+        digest = entry.get("digest")
+        if not isinstance(digest, str):
+            return False
+        actual = _hash_tree_files(snap, root)
+        if actual is None or actual != digest:
+            return False
+    for root in _RESTORE_DIGEST_ROOTS:
+        if root not in seen_roots:
+            return False
+    return True
 
-    After acceptance, materialize once and publish tree + checked pair in one
-    tmp generation so a pair write failure cannot leave a new tree with an old pair.
-    """
-    del workspace_root
-    accepted, reason = assess_sync_acceptance()
-    if not accepted:
-        from deploy_identity.mcp_restart_events import emit_restart_event
 
-        stamp_sha = read_container_stamp_sha() or ""
-        health_code_version = fetch_mcp_health_code_version() or ""
-        emit_restart_event(
-            "mcp.restart.seal_mismatch",
-            {
-                "stamp_sha": stamp_sha,
-                "health_code_version": health_code_version,
-                "reason": reason,
-            },
-        )
-        return 1
+def verify_restore_generation(
+    mcp_data_dir: Path,
+    restore_image_id: str,
+    *,
+    env: Mapping[str, str] | None = None,
+) -> tuple[bool, str]:
+    pair = read_checked_source_pair(mcp_data_dir)
+    if pair is None:
+        return False, "pair_missing"
+    projected = str(pair.get("build_image_id", "")).strip()
+    recorded = (read_checked_image_id(mcp_data_dir) or "").strip()
+    target = restore_image_id.strip()
+    if projected != target or (recorded and recorded != target):
+        return False, "pair_incoherent"
+    if not image_exists(target):
+        return False, "image_missing"
+    snap = last_healthy_dir(mcp_data_dir)
+    if not _snapshot_strict_with_pair(snap, pair):
+        return False, "snapshot_digest_mismatch"
+    if not backup_create_env_ready(env):
+        return False, "compose_env_missing"
+    return True, "ok"
+
+
+def commit_accepted_checked_pair(
+    mcp_data_dir: Path,
+    *,
+    workspace_root: Path,
+    sync_lock_fd: int | None = None,
+) -> int:
+    """Record I1–I4 on success without promoting generation (deferred promotion)."""
+    del workspace_root, sync_lock_fd
+    from deploy_identity.mcp_acceptance import (
+        assess_all_inputs,
+        emit_acceptance_failure,
+        write_provisional_acceptance,
+    )
+
     if docker_inspect_health() != "healthy":
+        return 1
+    accepted, reason, record = assess_all_inputs(mcp_data_dir)
+    if not accepted:
+        emit_acceptance_failure(reason, dict(record))
+        return 1
+    write_provisional_acceptance(mcp_data_dir, record)
+    return 0
+
+
+def promote_accepted_checked_pair(
+    mcp_data_dir: Path,
+    *,
+    workspace_root: Path,
+    sync_lock_fd: int | None = None,
+) -> int:
+    """Promote staged generation when I1–I4 pass (explicit promotion path)."""
+    del workspace_root
+    from deploy_identity.mcp_acceptance import (
+        assess_all_inputs,
+        emit_acceptance_failure,
+    )
+
+    if docker_inspect_health() != "healthy":
+        return 1
+    accepted, reason, record = assess_all_inputs(mcp_data_dir)
+    if not accepted:
+        emit_acceptance_failure(reason, dict(record))
         return 1
     image_id = docker_container_image_id()
     if not image_id:
         return 1
-    lock_path = last_healthy_lock(mcp_data_dir)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
     staged = materialize_container_app_tree()
     if staged is None:
         return 1
     root, cleanup, root_meta = staged
     try:
-        with open(lock_path, "w", encoding="utf-8") as lock_fd:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            versions = observe_container_package_versions()
-            pair = build_checked_source_pair(
-                root,
-                build_image_id=image_id,
-                root_meta=root_meta,
-                package_versions=versions,
-            )
-            if _promote_staged_snapshot_and_pair(mcp_data_dir, root, pair) != 0:
+        versions = observe_container_package_versions()
+        pair = build_checked_source_pair(
+            root,
+            build_image_id=image_id,
+            root_meta=root_meta,
+            package_versions=versions,
+            generation_state="accepted",
+            acceptance=record,
+        )
+        with hold_mcp_generation_locks(mcp_data_dir, sync_lock_fd=sync_lock_fd) as (
+            held,
+            fail_reason,
+        ):
+            if not held:
+                emit_acceptance_failure(fail_reason, dict(record))
+                return 1
+            if (
+                _promote_staged_snapshot_and_pair(
+                    mcp_data_dir, root, pair, advance_booted=True
+                )
+                != 0
+            ):
                 return 1
     finally:
         cleanup()
@@ -705,7 +915,12 @@ def gate_allows_restore(gate: GateInput) -> bool:
     if gate.pending is None:
         return False
     if gate.booted is not None and gate.pending == gate.booted:
-        return False
+        pair = read_checked_source_pair(gate.mcp_data_dir)
+        live_image = docker_container_image_id()
+        if pair is not None and isinstance(pair.get("build_image_id"), str):
+            bid = str(pair["build_image_id"]).strip()
+            if live_image and bid and live_image == bid:
+                return False
     if gate.container_status in ("healthy", "restarting", "starting"):
         return False
     return gate.container_status in RESTORE_ELIGIBLE
@@ -1021,12 +1236,18 @@ def publish_snapshot_from_container(
     return 0
 
 
-def tag_last_healthy_from_container(mcp_data_dir: Path) -> int:
+def tag_last_healthy_from_container(
+    mcp_data_dir: Path, *, sync_lock_fd: int | None = None
+) -> int:
     if docker_inspect_health() != "healthy":
         return 0
-    image_id = docker_container_image_id()
+    pair = read_checked_source_pair(mcp_data_dir)
+    if pair is None:
+        return 0
+    image_id = str(pair.get("build_image_id", "")).strip()
     if not image_id:
-        return 1
+        return 0
+    del sync_lock_fd
     proc = subprocess.run(
         ["docker", "tag", image_id, LAST_HEALTHY_TAG],
         capture_output=True,
@@ -1088,6 +1309,7 @@ def execute_restore(
     restart_in_progress: Callable[[], bool] | None = None,
     emit: Callable[[str, dict], None] | None = None,
     env: Mapping[str, str] | None = None,
+    sync_lock_fd: int | None = None,
 ) -> int:
     """Run one restore attempt under flock. Return 0 when the health wait succeeds.
 
@@ -1101,10 +1323,12 @@ def execute_restore(
     own process environment.
     """
     del workspace_root
-    lock_path = last_healthy_lock(mcp_data_dir)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "w", encoding="utf-8") as lock_fd:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    with hold_mcp_generation_locks(mcp_data_dir, sync_lock_fd=sync_lock_fd) as (
+        held,
+        lock_reason,
+    ):
+        if not held:
+            return _fail_restore(emit, lock_reason)
         try:
             raw = docker_inspect_health(strict=True)
         except DockerQueryError:
@@ -1125,10 +1349,11 @@ def execute_restore(
             return 1
         if not snapshot_present(mcp_data_dir):
             return _fail_restore(emit, "snapshot_missing")
-        if not image_exists(checked_image_id):
-            return _fail_restore(emit, "image_missing")
-        if firer == "backup" and not backup_create_env_ready(env):
-            return _fail_restore(emit, "compose_env_missing")
+        ok, verify_reason = verify_restore_generation(
+            mcp_data_dir, checked_image_id, env=env
+        )
+        if not ok:
+            return _fail_restore(emit, verify_reason)
         try:
             exists = container_exists()
         except DockerQueryError:
@@ -1165,6 +1390,7 @@ def execute_healthy_pair_restore(
     compose_args: list[str],
     emit: Callable[[str, dict], None] | None = None,
     env: Mapping[str, str] | None = None,
+    sync_lock_fd: int | None = None,
 ) -> int:
     """Authorized operator restore when the container is healthy but serving bad bytes.
 
@@ -1175,21 +1401,25 @@ def execute_healthy_pair_restore(
     checked = read_checked_image_id(mcp_data_dir)
     if not checked:
         return _fail_restore(emit, "checked_image_missing")
-    lock_path = last_healthy_lock(mcp_data_dir)
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock_path, "w", encoding="utf-8") as lock_fd:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    pending = read_pending(mcp_data_dir)
+    booted = read_booted(mcp_data_dir)
+    if pending is None:
+        return _fail_restore(emit, "no_provisional_candidate")
+    if booted is not None and pending.strip() == booted.strip():
+        live = docker_container_image_id()
+        pair = read_checked_source_pair(mcp_data_dir)
+        if pair is not None and isinstance(pair.get("build_image_id"), str):
+            bid = str(pair["build_image_id"]).strip()
+            if live and bid and live == bid:
+                return _fail_restore(emit, "no_provisional_candidate")
+    with hold_mcp_generation_locks(mcp_data_dir, sync_lock_fd=sync_lock_fd) as (
+        held,
+        lock_reason,
+    ):
+        if not held:
+            return _fail_restore(emit, lock_reason)
         if hold_present(mcp_data_dir):
             return _fail_restore(emit, "hold_present")
-        pair = read_checked_source_pair(mcp_data_dir)
-        if pair is not None:
-            projected = pair.get("build_image_id")
-            if (
-                isinstance(projected, str)
-                and projected.strip()
-                and projected.strip() != checked
-            ):
-                return _fail_restore(emit, "pair_incoherent")
         try:
             status = docker_inspect_health(strict=True)
         except DockerQueryError:
@@ -1198,10 +1428,9 @@ def execute_healthy_pair_restore(
             return _fail_restore(emit, "container_not_healthy")
         if not snapshot_present(mcp_data_dir):
             return _fail_restore(emit, "snapshot_missing")
-        if not image_exists(checked):
-            return _fail_restore(emit, "image_missing")
-        if not backup_create_env_ready(env):
-            return _fail_restore(emit, "compose_env_missing")
+        ok, verify_reason = verify_restore_generation(mcp_data_dir, checked, env=env)
+        if not ok:
+            return _fail_restore(emit, verify_reason)
         try:
             exists = container_exists()
         except DockerQueryError:
@@ -1228,7 +1457,10 @@ def execute_healthy_pair_restore(
         if wait_for_healthy(HEALTH_WAIT_S) != 0:
             return _fail_restore(emit, "health_wait")
         if emit:
-            emit("mcp.restart.snapshot.restored", {"reason": "healthy_pair_restore"})
+            emit(
+                "mcp.restart.snapshot.restored",
+                {"reason": "healthy_pair_restore"},
+            )
         return 0
 
 
@@ -1346,6 +1578,12 @@ def _cli() -> int:
         default=None,
         help="Defaults to $MCP_DATA_DIR or ~/mcp-data",
     )
+    parser.add_argument(
+        "--sync-lock-fd",
+        type=int,
+        default=None,
+        help="Inherited sync lock fd (scripts/sync-and-restart-mcp.sh fd 9)",
+    )
     sub = parser.add_subparsers(dest="op", required=True)
 
     sub.add_parser("source-tree-sha")
@@ -1367,6 +1605,7 @@ def _cli() -> int:
     )
     sub.add_parser("capture-rollback-pair-if-healthy")
     sub.add_parser("commit-accepted-pair")
+    sub.add_parser("promote-accepted-pair")
     sub.add_parser("operator-healthy-restore")
     sub.add_parser("healthy-pair-restore")
     sub.add_parser("tag-last-healthy")
@@ -1421,11 +1660,24 @@ def _cli() -> int:
             firer=args.firer,
             restart_in_progress=ri if args.firer == "backup" else None,
             emit=_emit,
+            sync_lock_fd=args.sync_lock_fd,
         )
     if args.op == "capture-rollback-pair-if-healthy":
-        return capture_rollback_pair_if_healthy(mcp_data)
+        return capture_rollback_pair_if_healthy(
+            mcp_data, sync_lock_fd=args.sync_lock_fd
+        )
     if args.op == "commit-accepted-pair":
-        return commit_accepted_checked_pair(mcp_data, workspace_root=root)
+        return commit_accepted_checked_pair(
+            mcp_data,
+            workspace_root=root,
+            sync_lock_fd=args.sync_lock_fd,
+        )
+    if args.op == "promote-accepted-pair":
+        return promote_accepted_checked_pair(
+            mcp_data,
+            workspace_root=root,
+            sync_lock_fd=args.sync_lock_fd,
+        )
     if args.op in ("operator-healthy-restore", "healthy-pair-restore"):
 
         def _emit_h(signal: str, payload: dict) -> None:
@@ -1439,9 +1691,10 @@ def _cli() -> int:
             compose_args=_compose_args(root),
             emit=_emit_h,
             env=os.environ,
+            sync_lock_fd=args.sync_lock_fd,
         )
     if args.op == "tag-last-healthy":
-        return tag_last_healthy_from_container(mcp_data)
+        return tag_last_healthy_from_container(mcp_data, sync_lock_fd=args.sync_lock_fd)
     if args.op == "retag-local-from-last-healthy":
         return retag_local_from_last_healthy()
     if args.op == "wait-healthy":

@@ -29,6 +29,7 @@ from deploy_identity.mcp_restart_gate import (
     gate_allows_restore,
     overlay_digests,
     plan_restore_commands,
+    promote_accepted_checked_pair,
     publish_snapshot_from_container,
     read_booted,
     read_checked_image_id,
@@ -44,11 +45,19 @@ from deploy_identity.mcp_restart_gate import (
 pytestmark = pytest.mark.offline
 
 
-def test_gate_refuses_when_pending_equals_booted(tmp_path: Path) -> None:
+def test_gate_refuses_when_pending_equals_booted(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     base = tmp_path / "last-healthy"
     base.mkdir()
     (base / "PENDING").write_text("abc\n")
     (base / "BOOTED").write_text("abc\n")
+    _write_coherent_pair(tmp_path, image_id="sha256:samegen")
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.docker_container_image_id",
+        lambda _c="mcp-server": "sha256:samegen",
+    )
     gate = GateInput(
         mcp_data_dir=tmp_path,
         container_status="unhealthy",
@@ -298,6 +307,34 @@ def _install_backup_mcp_config(
         monkeypatch.delenv(name, raising=False)
 
 
+def _write_coherent_pair(tmp_path: Path, *, image_id: str = "sha256:good") -> None:
+    from deploy_identity.mcp_restart_gate import (
+        build_checked_source_pair,
+        write_checked_source_pair,
+    )
+
+    base = tmp_path / "last-healthy"
+    meta = {
+        "libs": "present",
+        "services": "present",
+        "config": "present",
+        "pipelines": "present",
+        "sitecustomize.py": "present",
+        "pipelines.local": "absent",
+        "services/mcp-server/tools/local": "absent",
+    }
+    versions = {"fastmcp": "1.0.0", "mcp": "1.0.0"}
+    pair = build_checked_source_pair(
+        base,
+        build_image_id=image_id,
+        root_meta=meta,
+        package_versions=versions,
+        generation_state="accepted",
+    )
+    write_checked_source_pair(tmp_path, pair)
+    (base / "checked_image_id").write_text(f"{image_id}\n", encoding="utf-8")
+
+
 def _arm_restore_tree(tmp_path: Path) -> None:
     base = tmp_path / "last-healthy"
     for name in ("libs", "services", "config", "pipelines"):
@@ -307,6 +344,7 @@ def _arm_restore_tree(tmp_path: Path) -> None:
     (base / "sitecustomize.py").write_text("# stub\n", encoding="utf-8")
     (base / "PENDING").write_text("incoming\n", encoding="utf-8")
     (base / "BOOTED").write_text("old\n", encoding="utf-8")
+    _write_coherent_pair(tmp_path)
 
 
 def _restore(
@@ -320,7 +358,13 @@ def _restore(
         "compose_args": ["docker", "compose", "-f", "mcp-server.yml"],
         "firer": "script",
     }
+    setup_compose_env = bool(kwargs.pop("setup_compose_env", True))
     options.update(kwargs)
+    if setup_compose_env:
+        ws = options["workspace_root"]
+        monkeypatch.setenv("MCP_PROJECT_DIR", str(ws))
+        monkeypatch.setenv("MCP_TASKS_DIR", str(Path(ws) / "tasks"))
+        monkeypatch.setenv("MCP_AUTH_TOKEN", "tok")
     return execute_restore(**options)  # type: ignore[arg-type]
 
 
@@ -471,7 +515,7 @@ def test_backup_refuses_before_rm_when_project_dir_unset(
     monkeypatch.delenv("MCP_PROJECT_DIR", raising=False)
     monkeypatch.setenv("MCP_TASKS_DIR", str(tmp_path / "tasks"))
     monkeypatch.setenv("MCP_AUTH_TOKEN", "tok")
-    rc = _restore(tmp_path, fake, monkeypatch, firer="backup")
+    rc = _restore(tmp_path, fake, monkeypatch, firer="backup", setup_compose_env=False)
     assert rc == 1
     assert not any(cmd[1] == "rm" for cmd in fake.commands)
     assert "/app/libs/ghost_added.py" in fake.container_files
@@ -807,8 +851,36 @@ def _seed_snapshot_copy_set(root: Path) -> None:
     (root / "sitecustomize.py").write_text("# sc\n", encoding="utf-8")
 
 
-def test_commit_accepted_pair_writes_container_generation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_commit_accepted_pair_records_provisional_acceptance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = tmp_path / "last-healthy"
+    base.mkdir(parents=True)
+    (base / "checked_image_id").write_text("sha256:prior\n", encoding="utf-8")
+    (base / CHECKED_SOURCE_PAIR_NAME).write_text(
+        '{"build_image_id": "sha256:prior"}\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.docker_inspect_health",
+        lambda _c="mcp-server": "healthy",
+    )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_acceptance.assess_all_inputs",
+        lambda _d, **_kw: (
+            True,
+            "accepted",
+            {"inputs_passed": ["I1", "I2", "I3", "I4"]},
+        ),
+    )
+    assert commit_accepted_checked_pair(tmp_path, workspace_root=tmp_path) == 0
+    assert (base / "provisional_acceptance.json").is_file()
+    assert read_checked_image_id(tmp_path) == "sha256:prior"
+
+
+def test_promote_accepted_pair_writes_container_generation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     stage_root = tmp_path / "staged"
     stage_root.mkdir()
@@ -833,8 +905,12 @@ def test_commit_accepted_pair_writes_container_generation(
         return stage_root, lambda: None, meta
 
     monkeypatch.setattr(
-        "deploy_identity.mcp_restart_gate.assess_sync_acceptance",
-        lambda: (True, "accepted"),
+        "deploy_identity.mcp_acceptance.assess_all_inputs",
+        lambda _d, **_kw: (
+            True,
+            "accepted",
+            {"inputs_passed": ["I1", "I2", "I3", "I4"]},
+        ),
     )
     monkeypatch.setattr(
         "deploy_identity.mcp_restart_gate.docker_container_image_id",
@@ -851,7 +927,8 @@ def test_commit_accepted_pair_writes_container_generation(
         "deploy_identity.mcp_restart_gate.docker_inspect_health",
         lambda _c="mcp-server": "healthy",
     )
-    assert commit_accepted_checked_pair(tmp_path, workspace_root=workspace) == 0
+    write_pending(tmp_path, "pendingsha")
+    assert promote_accepted_checked_pair(tmp_path, workspace_root=workspace) == 0
     assert (tmp_path / "last-healthy" / "libs" / "container_only.py").is_file()
     assert read_checked_image_id(tmp_path) == "sha256:post"
     raw = (tmp_path / "last-healthy" / CHECKED_SOURCE_PAIR_NAME).read_text(
@@ -862,6 +939,8 @@ def test_commit_accepted_pair_writes_container_generation(
     assert pair["source_tree_digest"] != source_tree_sha(workspace)
     assert pair["base_image_id"] == {"status": "unknown"}
     assert pair["package_versions"] == {"fastmcp": "1.2.3", "mcp": "9.8.7"}
+    assert pair.get("generation_state") == "accepted"
+    assert read_booted(tmp_path) == "pendingsha"
     absent = {
         e["root"] for e in pair["restore_root_digests"] if e.get("status") == "absent"
     }
@@ -883,16 +962,16 @@ def test_commit_refuses_seal_mismatch_and_preserves_prior_pair(
         lambda signal, payload: events.append((signal, dict(payload))),
     )
     monkeypatch.setattr(
-        "deploy_identity.mcp_restart_gate.assess_sync_acceptance",
-        lambda: (False, "seal_mismatch"),
+        "deploy_identity.mcp_restart_gate.docker_inspect_health",
+        lambda _c="mcp-server": "healthy",
     )
     monkeypatch.setattr(
-        "deploy_identity.mcp_restart_gate.docker_container_image_id",
-        lambda _c="mcp-server": "sha256:bad",
+        "deploy_identity.mcp_acceptance.assess_all_inputs",
+        lambda _d, **_kw: (False, "seal_mismatch", {"seal": {}}),
     )
     assert commit_accepted_checked_pair(tmp_path, workspace_root=tmp_path) == 1
     assert read_checked_image_id(tmp_path) == "sha256:prior"
-    assert events[0][0] == "mcp.restart.seal_mismatch"
+    assert events[0][0] == "mcp.restart.acceptance_failed"
 
 
 def test_overlay_digests_omits_absent_roots(tmp_path: Path) -> None:
@@ -908,9 +987,7 @@ def test_healthy_pair_restore_uses_plan_not_gate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _arm_restore_tree(tmp_path)
-    (tmp_path / "last-healthy" / "checked_image_id").write_text(
-        "sha256:good\n", encoding="utf-8"
-    )
+    _write_coherent_pair(tmp_path)
     fake = FakeDocker()
     fake.health = "healthy"
     fake.images["sha256:good"] = {"/app/libs/keep.py"}
@@ -983,9 +1060,7 @@ def test_healthy_pair_restore_refuses_hold(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _arm_restore_tree(tmp_path)
-    (tmp_path / "last-healthy" / "checked_image_id").write_text(
-        "sha256:good\n", encoding="utf-8"
-    )
+    _write_coherent_pair(tmp_path)
     (tmp_path / "last-healthy" / "hold").write_text("1\n", encoding="utf-8")
     fake = FakeDocker()
     fake.health = "healthy"
@@ -1010,8 +1085,8 @@ def test_commit_materialize_failure_preserves_prior_pair(
         '{"build_image_id": "sha256:prior"}\n', encoding="utf-8"
     )
     monkeypatch.setattr(
-        "deploy_identity.mcp_restart_gate.assess_sync_acceptance",
-        lambda: (True, "accepted"),
+        "deploy_identity.mcp_acceptance.assess_all_inputs",
+        lambda _d, **_kw: (True, "accepted", {}),
     )
     monkeypatch.setattr(
         "deploy_identity.mcp_restart_gate.docker_inspect_health",
@@ -1025,7 +1100,7 @@ def test_commit_materialize_failure_preserves_prior_pair(
         "deploy_identity.mcp_restart_gate.materialize_container_app_tree",
         lambda _c="mcp-server": None,
     )
-    assert commit_accepted_checked_pair(tmp_path, workspace_root=tmp_path) == 1
+    assert promote_accepted_checked_pair(tmp_path, workspace_root=tmp_path) == 1
     assert read_checked_image_id(tmp_path) == "sha256:prior"
     assert (base / "libs" / "prior_only.py").is_file()
 
@@ -1060,8 +1135,8 @@ def test_commit_promote_failure_after_materialize_preserves_prior_snapshot(
         return stage_root, lambda: None, meta
 
     monkeypatch.setattr(
-        "deploy_identity.mcp_restart_gate.assess_sync_acceptance",
-        lambda: (True, "accepted"),
+        "deploy_identity.mcp_acceptance.assess_all_inputs",
+        lambda _d, **_kw: (True, "accepted", {}),
     )
     monkeypatch.setattr(
         "deploy_identity.mcp_restart_gate.docker_inspect_health",
@@ -1076,7 +1151,7 @@ def test_commit_promote_failure_after_materialize_preserves_prior_snapshot(
     )
     monkeypatch.setattr(
         "deploy_identity.mcp_restart_gate.observe_container_package_versions",
-        lambda _c="mcp-server": {},
+        lambda _c="mcp-server": {"fastmcp": "1", "mcp": "1"},
     )
 
     def _promote_fail(*_a: object, **_kw: object) -> int:
@@ -1086,7 +1161,8 @@ def test_commit_promote_failure_after_materialize_preserves_prior_snapshot(
         "deploy_identity.mcp_restart_gate._promote_staged_snapshot_and_pair",
         _promote_fail,
     )
-    assert commit_accepted_checked_pair(tmp_path, workspace_root=tmp_path) == 1
+    write_pending(tmp_path, "newpending")
+    assert promote_accepted_checked_pair(tmp_path, workspace_root=tmp_path) == 1
     assert read_checked_image_id(tmp_path) == "sha256:prior"
     assert (base / "libs" / "prior_only.py").is_file()
     assert not (base / "libs" / "bad_new.py").exists()
