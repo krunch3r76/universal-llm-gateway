@@ -713,8 +713,8 @@ def register_manage_tools(mcp: FastMCP) -> None:
                     "into the container and restarts (~seconds for mcp, instant "
                     "for gateway via bind mount). "
                     f"A 'rebuild' here would do a full --no-cache build{heavy}, "
-                    "which is ops-only via TUI: ./manage → Services → Rebuild "
-                    "MCP Image, and only valid when the inference engine, pip "
+                    "which is ops-only via TUI: ./manage → Services → Build "
+                    "Image, and only valid when the inference engine, pip "
                     "dependencies, or the Dockerfile itself change."
                 )
             }

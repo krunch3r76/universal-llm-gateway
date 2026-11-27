@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shlex
@@ -11,8 +10,6 @@ import signal
 import stat
 import subprocess
 import textwrap
-import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -255,9 +252,8 @@ def _stub_docker_dir(
               echo STAMP_WRITE >> {log}
               needle="> /app/.source_sync_stamp"
               if [[ "$joined" == *"$needle"* ]]; then
-                head=$(git -C {shlex.quote(str(_REPO_ROOT))} rev-parse HEAD 2>/dev/null | tr '[:upper:]' '[:lower:]')
-                printf '%s\\n%s\\nsource_basis=working_tree\\ncode_version_semantics=checkout_head_at_source_sync\\nworking_tree_state=clean\\nload_surface_worktree_state=clean\\nload_surface_classification=none\\nsource_tree_sha=stub\\nimage_id=sha256:deadbeef\\n' \\
-                  "2026-01-01T00:00:00Z" "${{head:-deadbeef}}" > "$stamp_file"
+                rest="${{joined#*printf}}"
+                printf '%s' "$rest" > "$stamp_file"
               fi
             fi
             if [[ "$joined" == *".source_sync_stamp"* && "$joined" == *"cat > /app/.source_sync_stamp"* ]]; then
@@ -447,47 +443,12 @@ def _prepare_hermetic_sync_workspace(tmp_path: Path) -> Path:
     return workspace
 
 
-def _acceptance_health_url(workspace_root: Path) -> str:
-    """Stub /health so assess_sync_acceptance passes (stamp line 2 == code_version)."""
-    head = (
-        subprocess.check_output(
-            ["git", "-C", str(workspace_root), "rev-parse", "HEAD"],
-            text=True,
-        )
-        .strip()
-        .lower()
-    )
-
-    class _Handler(BaseHTTPRequestHandler):
-        def log_message(self, format: str, *args: object) -> None:
-            del format, args
-
-        def do_GET(self) -> None:
-            path = self.path.split("?", 1)[0].rstrip("/")
-            if path == "/health":
-                body = json.dumps({"code_version": head}).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-            else:
-                self.send_error(404)
-
-    server = HTTPServer(("127.0.0.1", 0), _Handler)
-    url = f"http://127.0.0.1:{server.server_address[1]}/health"
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return url
-
-
 def _run_sync_script(
     tmp_path: Path,
     stub: Path,
     *args: str,
     timeout: int = 180,
     workspace_root: Path | None = None,
-    stub_acceptance: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     root = workspace_root or _REPO_ROOT
     script = root / "scripts" / "sync-and-restart-mcp.sh" if workspace_root else _SCRIPT
@@ -495,8 +456,6 @@ def _run_sync_script(
     env["PYTHON"] = _python()
     env["ULG_REPO"] = str(root)
     env["PROJECT_ROOT"] = str(root)
-    if stub_acceptance:
-        env["MCP_HEALTH_URL"] = _acceptance_health_url(root)
     first = env["PATH"].split(":")[0]
     if not os.access(Path(first) / "docker", os.X_OK):
         raise AssertionError(f"docker stub is not first on PATH: {first}")
@@ -542,7 +501,7 @@ def _seed_checked_image(tmp_path: Path) -> None:
 def test_routine_path_writes_stamp_before_stop_start(tmp_path: Path) -> None:
     """AC1: stamp write precedes docker stop/start and is not repeated after healthy."""
     stub = _stub_docker_dir(tmp_path, inspect_health="healthy", nonce_mode="stored")
-    proc = _run_sync_script(tmp_path, stub, stub_acceptance=True)
+    proc = _run_sync_script(tmp_path, stub)
     log = _docker_log(tmp_path)
     idx = _log_indices(log)
     assert proc.returncode == 0, proc.stderr
@@ -574,7 +533,7 @@ def test_equal_env_key_names_keep_stop_start(
     keys = _compose_env_key_tuple()
     assert "VORTEX_BEARER_TOKENS" in keys
     stub = _stub_docker_dir(tmp_path, inspect_health="healthy", inspect_env_keys=keys)
-    proc = _run_sync_script(tmp_path, stub, stub_acceptance=True)
+    proc = _run_sync_script(tmp_path, stub)
     log = _docker_log(tmp_path)
     idx = _log_indices(log)
     combined = proc.stdout + proc.stderr + log
@@ -601,7 +560,7 @@ def test_env_key_name_diff_recreates_before_sync(
         key for key in _compose_env_key_tuple() if key != "VORTEX_BEARER_TOKENS"
     )
     stub = _stub_docker_dir(tmp_path, inspect_health="healthy", inspect_env_keys=keys)
-    proc = _run_sync_script(tmp_path, stub, stub_acceptance=True)
+    proc = _run_sync_script(tmp_path, stub)
     log = _docker_log(tmp_path)
     combined = proc.stdout + proc.stderr + log
     assert proc.returncode == 0, proc.stderr
@@ -1081,34 +1040,11 @@ def test_healthy_finish_no_trap_restore(tmp_path: Path) -> None:
     take the EXIT handler and rm.
     """
     stub = _stub_docker_dir(tmp_path, inspect_health="healthy", nonce_mode="stored")
-    proc = _run_sync_script(tmp_path, stub, stub_acceptance=True)
+    proc = _run_sync_script(tmp_path, stub)
     log = _docker_log(tmp_path)
     assert proc.returncode == 0, proc.stderr
     assert "Verified sync nonce survived restart" in proc.stdout
     assert "rm -f mcp-server" not in log
-
-
-@pytest.mark.skipif(not _SCRIPT.is_file(), reason="script missing")
-def test_healthy_acceptance_fail_operator_restore_exits_nonzero(
-    tmp_path: Path,
-) -> None:
-    """Healthy container + failed acceptance rolls back via operator-healthy-restore.
-
-    gate restore refuses while healthy; the script must still replace the
-    unaccepted generation and exit non-zero (TUI/API must not report success).
-    """
-    _seed_last_healthy_copy_set(tmp_path)
-    _seed_checked_image(tmp_path)
-    (tmp_path / "mcp-data" / "last-healthy" / "PENDING").write_text(
-        "pendingsha\n", encoding="utf-8"
-    )
-    stub = _stub_docker_dir(tmp_path, inspect_health="healthy", nonce_mode="stored")
-    proc = _run_sync_script(tmp_path, stub)
-    log = _docker_log(tmp_path)
-    assert proc.returncode == 1, proc.stderr + proc.stdout[-800:]
-    assert "MCP_SYNC_HEALTHY_PAIR_RESTORE" in proc.stderr, proc.stderr
-    assert "rm -f mcp-server" in log, log
-    assert "Done. Check:" not in proc.stdout, proc.stdout
 
 
 @pytest.mark.skipif(not _SCRIPT.is_file(), reason="script missing")
@@ -1276,7 +1212,6 @@ def test_nocache_path_writes_stamp_before_stop_start(tmp_path: Path) -> None:
     env["ULG_REPO"] = str(_REPO_ROOT)
     env["PROJECT_ROOT"] = str(_REPO_ROOT)
     env["PATH"] = f"{stub}:{env.get('PATH', '')}"
-    env["MCP_HEALTH_URL"] = _acceptance_health_url(_REPO_ROOT)
     proc = subprocess.run(
         ["bash", str(_SCRIPT), "--no-cache"],
         cwd=str(_REPO_ROOT),
@@ -1591,7 +1526,7 @@ def test_chown_uses_find_prune_for_bind_mount(tmp_path: Path) -> None:
         inspect_health="healthy",
         mount_dest="/app/libs/cursor_bridge/cdp_gateway_forwarder.py",
     )
-    proc = _run_sync_script(tmp_path, stub, stub_acceptance=True)
+    proc = _run_sync_script(tmp_path, stub)
     log = _docker_log(tmp_path)
     assert proc.returncode == 0, proc.stderr
     assert "-prune" in log, log[-800:]
