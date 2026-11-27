@@ -16,9 +16,12 @@ sys.path.insert(0, str(MCP_SERVER_DIR))
 os.environ.setdefault("MCP_AUTH_TOKEN", "test-noop")
 os.environ.setdefault("MCP_OAUTH_DISABLED", "1")
 
+import pytest
+
 from dual_endpoint_http import (  # noqa: E402
     COMMON_PROTOCOL_VERSIONS,
     ProtocolEraMiddleware,
+    _replay_then_delegate,
     build_dual_endpoint_app,
 )
 from starlette.applications import Starlette  # noqa: E402
@@ -79,6 +82,24 @@ def _post(client: TestClient, headers: dict[str, str] | None, body: dict | str):
 
 def test_common_set_is_the_bound_pair() -> None:
     assert COMMON_PROTOCOL_VERSIONS == ("2025-11-25", "2026-07-28")
+
+
+@pytest.mark.asyncio
+async def test_replay_then_delegate_second_call_reaches_original_disconnect() -> None:
+    disconnect = {"type": "http.disconnect"}
+    call_count = 0
+
+    async def original_receive() -> dict:
+        nonlocal call_count
+        call_count += 1
+        return disconnect
+
+    replay = _replay_then_delegate(b'{"x":1}', original_receive)
+    first = await replay()
+    assert first == {"type": "http.request", "body": b'{"x":1}', "more_body": False}
+    second = await replay()
+    assert second == disconnect
+    assert call_count == 1
 
 
 def test_header_absent_passes_through() -> None:

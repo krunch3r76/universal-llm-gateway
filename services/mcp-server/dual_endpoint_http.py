@@ -85,7 +85,7 @@ class ProtocolEraMiddleware:
                 rewritten = _maybe_rewrite_headerless_initialize_body(body)
                 if rewritten is not body:
                     replay_scope = _scope_with_content_length(scope, len(rewritten))
-                    replay_receive = _single_body_receive(rewritten)
+                    replay_receive = _replay_then_delegate(rewritten, receive)
             await self._app(replay_scope, replay_receive, send)
             return
         if len(values) != 1:
@@ -141,14 +141,20 @@ async def _read_request_body(receive: Receive) -> tuple[bytes, Receive]:
         if not message.get("more_body", False):
             break
     payload = b"".join(chunks)
-    return payload, _single_body_receive(payload)
+    return payload, _replay_then_delegate(payload, receive)
 
 
-def _single_body_receive(body: bytes) -> Receive:
-    """ASGI receive callable that replays one full HTTP request body."""
+def _replay_then_delegate(body: bytes, original_receive: Receive) -> Receive:
+    """Replay one full HTTP request body, then delegate to the original receive."""
+
+    sent = False
 
     async def replay() -> dict:
-        return {"type": "http.request", "body": body, "more_body": False}
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await original_receive()
 
     return replay
 
