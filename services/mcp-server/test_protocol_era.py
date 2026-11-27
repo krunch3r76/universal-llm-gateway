@@ -33,18 +33,22 @@ class _Inner:
 
     def __init__(self) -> None:
         self.calls = 0
+        self.last_body = b""
 
     async def __call__(self, scope, receive, send) -> None:
         self.calls += 1
         if scope["type"] == "http":
+            chunks: list[bytes] = []
             while True:
                 message = await receive()
                 if message["type"] == "http.disconnect":
                     return
-                if message["type"] == "http.request" and not message.get(
-                    "more_body", False
-                ):
-                    break
+                if message["type"] == "http.request":
+                    if message.get("body"):
+                        chunks.append(message["body"])
+                    if not message.get("more_body", False):
+                        break
+            self.last_body = b"".join(chunks)
         body = b'{"ok":true}'
         await send(
             {
@@ -150,6 +154,25 @@ def test_duplicate_protocol_header_passes_through() -> None:
     )
     assert response.status_code == 200
     assert inner.calls == 1
+
+
+def test_headerless_initialize_legacy_proposal_rewritten_to_retained() -> None:
+    inner = _Inner()
+    body = {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "t", "version": "1"},
+        },
+    }
+    response = _post(_client(inner), None, body)
+    assert response.status_code == 200
+    assert inner.calls == 1
+    replayed = json.loads(inner.last_body)
+    assert replayed["params"]["protocolVersion"] == "2025-11-25"
 
 
 def test_both_mounts_wrap_era_middleware_without_fastmcp_version_kwarg() -> None:

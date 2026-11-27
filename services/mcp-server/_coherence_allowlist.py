@@ -26,6 +26,8 @@ INTENTIONAL_OVERFLOW: frozenset[str] = frozenset(
         "move_project_file",
         "read_file",
         "read_project_file",
+        # Same legacy project-file overflow class as read_project_file (fs_* superseded)
+        "read_project_multi",
         "remove_directory",
         "search_project_files",
         "write_file",

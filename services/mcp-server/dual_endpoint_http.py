@@ -35,6 +35,10 @@ MCP_ENDPOINT_PATHS = frozenset({MCP_LIFE_PATH, MCP_CODE_PATH})
 # A missing header is not tested against it.
 COMMON_PROTOCOL_VERSIONS: tuple[str, ...] = ("2025-11-25", "2026-07-28")
 _PROTOCOL_HEADER = MCP_PROTOCOL_VERSION_HEADER.encode("ascii")
+# Header-absent ``initialize`` bodies at these protocol versions replay unchanged.
+_HEADERLESS_RETAINED_BODY_VERSIONS: frozenset[str] = frozenset(COMMON_PROTOCOL_VERSIONS)
+# Unsupported handshake proposals in the body are rewritten before the SDK sees them.
+_HEADERLESS_REWRITE_TARGET = "2025-11-25"
 
 
 class SurfaceStampMiddleware:
@@ -74,6 +78,16 @@ class ProtocolEraMiddleware:
         values = [
             value for key, value in scope.get("headers", []) if key == _PROTOCOL_HEADER
         ]
+        if len(values) == 0:
+            body, replay_receive = await _read_request_body(receive)
+            replay_scope = scope
+            if scope.get("method", "").upper() == "POST" and body:
+                rewritten = _maybe_rewrite_headerless_initialize_body(body)
+                if rewritten is not body:
+                    replay_scope = _scope_with_content_length(scope, len(rewritten))
+                    replay_receive = _single_body_receive(rewritten)
+            await self._app(replay_scope, replay_receive, send)
+            return
         if len(values) != 1:
             await self._app(scope, receive, send)
             return
@@ -112,8 +126,8 @@ class ProtocolEraMiddleware:
         await send({"type": "http.response.body", "body": payload})
 
 
-async def _jsonrpc_id(receive: Receive) -> str | int | float | None:
-    """Return a JSON-RPC id from the request body, or ``None`` when it has none."""
+async def _read_request_body(receive: Receive) -> tuple[bytes, Receive]:
+    """Drain the HTTP request body and return bytes plus a replay ``receive``."""
     chunks: list[bytes] = []
     while True:
         message = await receive()
@@ -126,8 +140,56 @@ async def _jsonrpc_id(receive: Receive) -> str | int | float | None:
             chunks.append(body)
         if not message.get("more_body", False):
             break
+    payload = b"".join(chunks)
+    return payload, _single_body_receive(payload)
+
+
+def _single_body_receive(body: bytes) -> Receive:
+    """ASGI receive callable that replays one full HTTP request body."""
+
+    async def replay() -> dict:
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return replay
+
+
+def _scope_with_content_length(scope: Scope, length: int) -> Scope:
+    """Return a scope copy whose ``content-length`` matches ``length``."""
+    headers = [
+        (key, value)
+        for key, value in scope.get("headers", [])
+        if key != b"content-length"
+    ]
+    headers.append((b"content-length", str(length).encode("ascii")))
+    return {**scope, "headers": headers}
+
+
+def _maybe_rewrite_headerless_initialize_body(body: bytes) -> bytes:
+    """Rewrite non-retained ``initialize`` proposals before the app handshake."""
     try:
-        decoded = json.loads(b"".join(chunks))
+        decoded = json.loads(body)
+    except (json.JSONDecodeError, UnicodeError):
+        return body
+    if not isinstance(decoded, dict) or decoded.get("method") != "initialize":
+        return body
+    params = decoded.get("params")
+    if not isinstance(params, dict):
+        return body
+    proposed = params.get("protocolVersion")
+    if not isinstance(proposed, str):
+        return body
+    if proposed in _HEADERLESS_RETAINED_BODY_VERSIONS:
+        return body
+    params = {**params, "protocolVersion": _HEADERLESS_REWRITE_TARGET}
+    rewritten = {**decoded, "params": params}
+    return json.dumps(rewritten, separators=(",", ":")).encode()
+
+
+async def _jsonrpc_id(receive: Receive) -> str | int | float | None:
+    """Return a JSON-RPC id from the request body, or ``None`` when it has none."""
+    body, _ = await _read_request_body(receive)
+    try:
+        decoded = json.loads(body)
     except (json.JSONDecodeError, UnicodeError):
         return None
     if not isinstance(decoded, dict) or "id" not in decoded:
