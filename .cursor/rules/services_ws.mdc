@@ -172,7 +172,7 @@ Unit files under `services/*/systemd/` belong to **auxiliary** non-core jobs (e.
 | `libs/cortex_store/` | `cortex_api` | `manage(action="sync_restart", service="cortex_api")` |
 | `libs/agent_bus_store/` | `agent_bus` | `manage(action="sync_restart", service="agent_bus")` |
 | `libs/event_store/` | `event_service` | `manage(action="sync_restart", service="event_service")` |
-| `services/mcp-server/` | `mcp` | `manage(action="sync_restart", service="mcp")` — cached source-sync (~20s); `rebuild mcp` is FORBIDDEN (full `--no-cache` is TUI-only: ./manage → Build Image) |
+| `services/mcp-server/` | `mcp` | `manage(action="sync_restart", service="mcp")` — cached source-sync (~20s); `rebuild mcp` is FORBIDDEN (full `--no-cache` is TUI-only: ./manage → Services → Rebuild MCP Image) |
 | `services/_universal-llm-gateway/` | `gateway` | `manage(action="sync_restart", service="gateway")` |
 | `services/universal-stargate/` | `stargate` | `manage(action="sync_restart", service="stargate")` |
 | `services/rag/` | `rag` | `manage(action="sync_restart", service="rag")` |
