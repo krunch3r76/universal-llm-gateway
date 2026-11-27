@@ -1064,21 +1064,15 @@ if wait_for_mcp_healthy; then
     fi
   else
     echo "WARNING: MCP healthy but version/protocol acceptance failed; keeping rollback pair." >&2
-    img="${CHECKED_IMAGE_ID:-}"
-    if [[ -z "$img" && -f "$CHECKED_IMAGE_FILE" ]]; then
-      img="$(tr -d '\n' < "$CHECKED_IMAGE_FILE")"
-    fi
-    if [[ -n "$img" ]]; then
-      if gate restore --firer script --checked-image-id "$img"; then
-        echo "MCP_SYNC_GATE_RESTORE" >&2
-        wait_for_mcp_healthy || exit 1
-      else
-        echo "MCP_SYNC_TREE_STAMP_DISAGREE" >&2
-        exit 1
-      fi
+    _ACCEPTANCE_FAILED=1
+    if gate operator-healthy-restore; then
+      echo "MCP_SYNC_HEALTHY_PAIR_RESTORE" >&2
+      wait_for_mcp_healthy || exit 1
     else
+      echo "MCP_SYNC_TREE_STAMP_DISAGREE" >&2
       exit 1
     fi
+    exit 1
   fi
 else
   echo "WARNING: MCP server not healthy after sync/restart (check docker ps / logs)." >&2

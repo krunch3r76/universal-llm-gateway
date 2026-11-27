@@ -264,6 +264,14 @@ def materialize_container_app_tree(
                 check=False,
             )
         if proc.returncode != 0:
+            if not required:
+                root_meta[rel] = "absent"
+                if dest.exists():
+                    if is_dir:
+                        shutil.rmtree(dest, ignore_errors=True)
+                    else:
+                        dest.unlink(missing_ok=True)
+                continue
             _cleanup()
             return None
         root_meta[rel] = "present"
@@ -343,8 +351,14 @@ def capture_rollback_pair_if_healthy(
     return 0
 
 
-def commit_accepted_checked_pair(mcp_data_dir: Path) -> int:
-    """Promote pair only when version acceptance passes (not health alone)."""
+def commit_accepted_checked_pair(
+    mcp_data_dir: Path, *, workspace_root: Path
+) -> int:
+    """Promote pair only when version acceptance passes (not health alone).
+
+    After acceptance, persist the live COPY set and the checked pair in the same
+    generation so operator restore never copies an old tree onto a new image.
+    """
     accepted, reason = assess_sync_acceptance()
     if not accepted:
         from deploy_identity.mcp_restart_events import emit_restart_event
@@ -360,8 +374,12 @@ def commit_accepted_checked_pair(mcp_data_dir: Path) -> int:
             },
         )
         return 1
+    if docker_inspect_health() != "healthy":
+        return 1
     image_id = docker_container_image_id()
     if not image_id:
+        return 1
+    if publish_snapshot_from_container(workspace_root, mcp_data_dir) != 0:
         return 1
     if not _write_checked_pair_from_container(mcp_data_dir, build_image_id=image_id):
         return 1
@@ -1303,7 +1321,7 @@ def _cli() -> int:
     if args.op == "capture-rollback-pair-if-healthy":
         return capture_rollback_pair_if_healthy(mcp_data)
     if args.op == "commit-accepted-pair":
-        return commit_accepted_checked_pair(mcp_data)
+        return commit_accepted_checked_pair(mcp_data, workspace_root=root)
     if args.op in ("operator-healthy-restore", "healthy-pair-restore"):
 
         def _emit_h(signal: str, payload: dict) -> None:

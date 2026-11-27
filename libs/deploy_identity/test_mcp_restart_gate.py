@@ -838,7 +838,25 @@ def test_commit_accepted_pair_writes_container_generation(
     monkeypatch.setattr(
         "deploy_identity.mcp_restart_gate.materialize_container_app_tree", _stage
     )
-    assert commit_accepted_checked_pair(tmp_path) == 0
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.docker_inspect_health",
+        lambda _c="mcp-server": "healthy",
+    )
+    published: list[Path] = []
+
+    def _publish(ws: Path, md: Path, **_: object) -> int:
+        published.append(ws)
+        marker = md / "last-healthy" / "libs" / "snapshot_marker.py"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("snap\n", encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.publish_snapshot_from_container", _publish
+    )
+    assert commit_accepted_checked_pair(tmp_path, workspace_root=workspace) == 0
+    assert published == [workspace]
+    assert (tmp_path / "last-healthy" / "libs" / "snapshot_marker.py").is_file()
     assert read_checked_image_id(tmp_path) == "sha256:post"
     raw = (tmp_path / "last-healthy" / CHECKED_SOURCE_PAIR_NAME).read_text(
         encoding="utf-8"
@@ -878,7 +896,7 @@ def test_commit_refuses_seal_mismatch_and_preserves_prior_pair(
         "deploy_identity.mcp_restart_gate.docker_container_image_id",
         lambda _c="mcp-server": "sha256:bad",
     )
-    assert commit_accepted_checked_pair(tmp_path) == 1
+    assert commit_accepted_checked_pair(tmp_path, workspace_root=tmp_path) == 1
     assert read_checked_image_id(tmp_path) == "sha256:prior"
     assert events[0][0] == "mcp.restart.seal_mismatch"
 
@@ -998,7 +1016,7 @@ def test_commit_materialize_failure_preserves_prior_pair(
         "deploy_identity.mcp_restart_gate.materialize_container_app_tree",
         lambda _c="mcp-server": None,
     )
-    assert commit_accepted_checked_pair(tmp_path) == 1
+    assert commit_accepted_checked_pair(tmp_path, workspace_root=tmp_path) == 1
     assert read_checked_image_id(tmp_path) == "sha256:prior"
 
 
