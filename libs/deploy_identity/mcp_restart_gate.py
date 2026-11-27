@@ -80,11 +80,7 @@ def _hash_tree_files(workspace_root: Path, root_name: str) -> str | None:
         return None
     paths: list[Path] = []
     for p in root.rglob("*"):
-        if (
-            p.is_file()
-            and "__pycache__" not in p.parts
-            and not p.name.endswith(".pyc")
-        ):
+        if p.is_file() and "__pycache__" not in p.parts and not p.name.endswith(".pyc"):
             paths.append(p)
     paths.sort(key=lambda p: str(p))
     h = hashlib.sha256()
@@ -291,11 +287,17 @@ def assess_sync_acceptance() -> tuple[bool, str]:
     return True, "accepted"
 
 
-def _atomic_write_checked_pair(mcp_data_dir: Path, pair: Mapping[str, object]) -> None:
+def _atomic_write_checked_pair(
+    mcp_data_dir: Path,
+    pair: Mapping[str, object],
+    *,
+    base: Path | None = None,
+) -> None:
     """Persist pair then project ``checked_image_id`` (derived one-line view only)."""
     image_id = str(pair["build_image_id"])
-    base = last_healthy_dir(mcp_data_dir)
-    base.mkdir(parents=True, exist_ok=True)
+    target_base = base if base is not None else last_healthy_dir(mcp_data_dir)
+    target_base.mkdir(parents=True, exist_ok=True)
+    base = target_base
     pair_path = base / CHECKED_SOURCE_PAIR_NAME
     img_path = base / "checked_image_id"
     payload = json.dumps(pair, indent=2, sort_keys=True) + "\n"
@@ -351,14 +353,102 @@ def capture_rollback_pair_if_healthy(
     return 0
 
 
-def commit_accepted_checked_pair(
-    mcp_data_dir: Path, *, workspace_root: Path
+_PROMOTE_PRESERVE_CONTROL = ("hold", "BOOTED")
+
+
+def _install_staged_tree_into_dir(dest: Path, staged_root: Path) -> int:
+    """Copy materialized /app roots into a snapshot-shaped directory."""
+    for name in SNAPSHOT_ROOTS:
+        src = staged_root / name
+        if not src.is_dir():
+            return 1
+        shutil.copytree(src, dest / name, dirs_exist_ok=True)
+    for name in OPTIONAL_SNAPSHOT_ROOTS:
+        src = staged_root / name
+        if src.is_dir():
+            shutil.copytree(src, dest / name, dirs_exist_ok=True)
+    sc = staged_root / "sitecustomize.py"
+    if not sc.is_file():
+        return 1
+    shutil.copy2(sc, dest / "sitecustomize.py")
+    return 0
+
+
+def _promote_staged_snapshot_and_pair(
+    mcp_data_dir: Path,
+    staged_root: Path,
+    pair: Mapping[str, object],
 ) -> int:
+    """Atomically install staged tree and checked pair into ``last-healthy/``."""
+    tmp = mcp_data_dir / f"last-healthy.tmp.{os.getpid()}"
+    if tmp.exists():
+        shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    try:
+        if _install_staged_tree_into_dir(tmp, staged_root) != 0:
+            return 1
+        _atomic_write_checked_pair(mcp_data_dir, pair, base=tmp)
+        if not _snapshot_consistent_with_pair(tmp, pair):
+            shutil.rmtree(tmp, ignore_errors=True)
+            return 1
+    except OSError:
+        shutil.rmtree(tmp, ignore_errors=True)
+        return 1
+    target = last_healthy_dir(mcp_data_dir)
+    saved: dict[str, bytes] = {}
+    if target.is_dir():
+        for name in _PROMOTE_PRESERVE_CONTROL:
+            path = target / name
+            if path.is_file():
+                saved[name] = path.read_bytes()
+    backup = mcp_data_dir / "last-healthy.prev"
+    if target.exists():
+        if backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+        target.rename(backup)
+    try:
+        tmp.rename(target)
+    except OSError:
+        if backup.is_dir() and not target.exists():
+            backup.rename(target)
+        shutil.rmtree(tmp, ignore_errors=True)
+        return 1
+    for name, data in saved.items():
+        (target / name).write_bytes(data)
+    return 0
+
+
+def _snapshot_consistent_with_pair(snap: Path, pair: Mapping[str, object]) -> bool:
+    """Refuse restore when on-disk snapshot bytes disagree with the checked pair."""
+    expected_tree = pair.get("source_tree_digest")
+    if isinstance(expected_tree, str) and expected_tree.strip():
+        if source_tree_sha(snap) != expected_tree.strip():
+            return False
+    restore_digests = pair.get("restore_root_digests")
+    if not isinstance(restore_digests, list):
+        return True
+    for entry in restore_digests:
+        if not isinstance(entry, dict):
+            continue
+        root = entry.get("root")
+        if entry.get("status") == "absent":
+            continue
+        digest = entry.get("digest")
+        if not isinstance(root, str) or not isinstance(digest, str):
+            continue
+        actual = _hash_tree_files(snap, root)
+        if actual is None or actual != digest:
+            return False
+    return True
+
+
+def commit_accepted_checked_pair(mcp_data_dir: Path, *, workspace_root: Path) -> int:
     """Promote pair only when version acceptance passes (not health alone).
 
-    After acceptance, persist the live COPY set and the checked pair in the same
-    generation so operator restore never copies an old tree onto a new image.
+    After acceptance, materialize once and publish tree + checked pair in one
+    tmp generation so a pair write failure cannot leave a new tree with an old pair.
     """
+    del workspace_root
     accepted, reason = assess_sync_acceptance()
     if not accepted:
         from deploy_identity.mcp_restart_events import emit_restart_event
@@ -379,10 +469,26 @@ def commit_accepted_checked_pair(
     image_id = docker_container_image_id()
     if not image_id:
         return 1
-    if publish_snapshot_from_container(workspace_root, mcp_data_dir) != 0:
+    lock_path = last_healthy_lock(mcp_data_dir)
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    staged = materialize_container_app_tree()
+    if staged is None:
         return 1
-    if not _write_checked_pair_from_container(mcp_data_dir, build_image_id=image_id):
-        return 1
+    root, cleanup, root_meta = staged
+    try:
+        with open(lock_path, "w", encoding="utf-8") as lock_fd:
+            fcntl.flock(lock_fd, fcntl.LOCK_EX)
+            versions = observe_container_package_versions()
+            pair = build_checked_source_pair(
+                root,
+                build_image_id=image_id,
+                root_meta=root_meta,
+                package_versions=versions,
+            )
+            if _promote_staged_snapshot_and_pair(mcp_data_dir, root, pair) != 0:
+                return 1
+    finally:
+        cleanup()
     return 0
 
 
@@ -390,9 +496,7 @@ def write_checked_source_pair(mcp_data_dir: Path, pair: Mapping[str, object]) ->
     base = last_healthy_dir(mcp_data_dir)
     base.mkdir(parents=True, exist_ok=True)
     path = base / CHECKED_SOURCE_PAIR_NAME
-    path.write_text(
-        json.dumps(pair, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
+    path.write_text(json.dumps(pair, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
 def read_checked_source_pair(mcp_data_dir: Path) -> dict[str, object] | None:
