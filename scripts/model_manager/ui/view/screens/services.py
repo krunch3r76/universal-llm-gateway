@@ -190,6 +190,11 @@ class ServicesScreen(Screen):
                     "Stop MCP", id="btn-stop-mcp", variant="error", disabled=True
                 )
                 yield Button(
+                    "Rebuild MCP Image",
+                    id="btn-rebuild-mcp",
+                    variant="warning",
+                )
+                yield Button(
                     "Restore MCP",
                     id="btn-restore-mcp",
                     variant="warning",
@@ -349,12 +354,20 @@ class ServicesScreen(Screen):
                     self.run_worker(self._start_event_service(), exclusive=True)
                 else:
                     self.run_worker(self._stop_event_service(), exclusive=True)
-            case "btn-start-mcp" | "btn-stop-mcp" | "btn-restore-mcp":
+            case (
+                "btn-start-mcp"
+                | "btn-stop-mcp"
+                | "btn-rebuild-mcp"
+                | "btn-restore-mcp"
+            ):
                 self.query_one("#btn-start-mcp", Button).disabled = True
                 self.query_one("#btn-stop-mcp", Button).disabled = True
+                self.query_one("#btn-rebuild-mcp", Button).disabled = True
                 self.query_one("#btn-restore-mcp", Button).disabled = True
                 if event.button.id == "btn-start-mcp":
                     self.run_worker(self._start_mcp(), exclusive=True)
+                elif event.button.id == "btn-rebuild-mcp":
+                    self.run_worker(self._rebuild_mcp(), exclusive=True)
                 elif event.button.id == "btn-restore-mcp":
                     self.run_worker(self._restore_mcp(), exclusive=True)
                 else:
@@ -518,11 +531,13 @@ class ServicesScreen(Screen):
             mcp_up = mcp.status.value == "running"
             self.query_one("#btn-start-mcp", Button).disabled = mcp_up
             self.query_one("#btn-stop-mcp", Button).disabled = not mcp_up
+            self.query_one("#btn-rebuild-mcp", Button).disabled = False
             self.query_one("#btn-restore-mcp", Button).disabled = not mcp_up
         else:
             self.query_one("#svc-mcp", Static).update("  MCP:      (not configured)")
             self.query_one("#btn-start-mcp", Button).disabled = True
             self.query_one("#btn-stop-mcp", Button).disabled = True
+            self.query_one("#btn-rebuild-mcp", Button).disabled = True
             self.query_one("#btn-restore-mcp", Button).disabled = True
 
         if cortex is not None:
@@ -947,6 +962,15 @@ class ServicesScreen(Screen):
     async def _stop_mcp(self) -> None:
         svc = self.app.service_controller  # type: ignore[attr-defined]
         await self._run_gated_action("stop", "mcp", lambda: svc.stop_mcp())
+        await asyncio.sleep(2)
+        self._refresh_status()
+
+    async def _rebuild_mcp(self) -> None:
+        """Full MCP image rebuild. Screen mount does not call this."""
+        svc = self.app.service_controller  # type: ignore[attr-defined]
+        await self._run_gated_action(
+            "rebuild", "mcp", lambda: svc.rebuild_mcp(no_cache=True)
+        )
         await asyncio.sleep(2)
         self._refresh_status()
 

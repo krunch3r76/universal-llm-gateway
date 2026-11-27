@@ -11,6 +11,7 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -126,15 +127,245 @@ def overlay_digests(workspace_root: Path) -> list[dict[str, str]]:
     return out
 
 
+_RESTORE_DIGEST_ROOTS: tuple[str, ...] = (
+    "libs",
+    "services",
+    "config",
+    "pipelines",
+    "sitecustomize.py",
+    "pipelines.local",
+    "services/mcp-server/tools/local",
+)
+
+
+def restore_root_digests(
+    staged_root: Path, root_meta: Mapping[str, str]
+) -> list[dict[str, str]]:
+    """Digests for every root replayed into the container on restore."""
+    out: list[dict[str, str]] = []
+    for rel in _RESTORE_DIGEST_ROOTS:
+        if root_meta.get(rel) == "absent":
+            out.append({"root": rel, "status": "absent"})
+            continue
+        digest = _hash_tree_files(staged_root, rel)
+        if digest is None:
+            continue
+        out.append({"root": rel, "digest": digest})
+    return out
+
+
+def observe_container_package_versions(
+    container: str = CONTAINER_NAME,
+) -> dict[str, str]:
+    """FastMCP/MCP versions from the live container interpreter (not host pins)."""
+    script = (
+        "import importlib.metadata as m, json\n"
+        "out = {}\n"
+        "for pkg in ('fastmcp', 'mcp'):\n"
+        "    try:\n"
+        "        out[pkg] = m.version(pkg)\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "print(json.dumps(out))"
+    )
+    try:
+        proc = subprocess.run(
+            ["docker", "exec", container, "python", "-c", script],
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    if proc.returncode != 0:
+        return {}
+    try:
+        data = json.loads(proc.stdout.decode("utf-8"))
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {
+        str(k): str(v)
+        for k, v in data.items()
+        if isinstance(k, str) and isinstance(v, str)
+    }
+
+
 def build_checked_source_pair(
-    workspace_root: Path, *, build_image_id: str
+    staged_root: Path,
+    *,
+    build_image_id: str,
+    root_meta: Mapping[str, str],
+    package_versions: Mapping[str, str],
 ) -> dict[str, object]:
-    """Sidecar payload written after a successful health check (post-deploy tree)."""
+    """Pair payload from a staged /app tree (container bytes, not incoming workspace)."""
     return {
         "build_image_id": build_image_id,
-        "source_tree_digest": source_tree_sha(workspace_root),
-        "overlay_digests": overlay_digests(workspace_root),
+        "base_image_id": {"status": "unknown"},
+        "source_tree_digest": source_tree_sha(staged_root),
+        "restore_root_digests": restore_root_digests(staged_root, root_meta),
+        "overlay_digests": overlay_digests(staged_root),
+        "package_versions": dict(package_versions),
     }
+
+
+_CONTAINER_STAGE_PATHS: tuple[tuple[str, bool, bool], ...] = (
+    ("libs", True, True),
+    ("services", True, True),
+    ("config", True, True),
+    ("pipelines", True, True),
+    ("pipelines.local", True, False),
+    ("sitecustomize.py", False, True),
+    ("services/mcp-server/tools/local", True, False),
+)
+
+
+def _container_path_exists(container: str, rel: str) -> bool:
+    proc = subprocess.run(
+        ["docker", "exec", container, "test", "-e", f"/app/{rel}"],
+        capture_output=True,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+def materialize_container_app_tree(
+    container: str = CONTAINER_NAME,
+) -> tuple[Path, Callable[[], None], dict[str, str]] | None:
+    """Copy the live /app copy set from *container* into a temp workspace-shaped tree."""
+    td = tempfile.mkdtemp(prefix="mcp-pair-")
+    root = Path(td)
+    root_meta: dict[str, str] = {}
+
+    def _cleanup() -> None:
+        shutil.rmtree(td, ignore_errors=True)
+
+    for rel, is_dir, required in _CONTAINER_STAGE_PATHS:
+        if not _container_path_exists(container, rel):
+            if required:
+                _cleanup()
+                return None
+            root_meta[rel] = "absent"
+            continue
+        dest = root / rel
+        if is_dir:
+            dest.mkdir(parents=True, exist_ok=True)
+            proc = subprocess.run(
+                ["docker", "cp", f"{container}:/app/{rel}/.", str(dest)],
+                capture_output=True,
+                check=False,
+            )
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            proc = subprocess.run(
+                ["docker", "cp", f"{container}:/app/{rel}", str(dest)],
+                capture_output=True,
+                check=False,
+            )
+        if proc.returncode != 0:
+            _cleanup()
+            return None
+        root_meta[rel] = "present"
+    return root, _cleanup, root_meta
+
+
+def assess_sync_acceptance() -> tuple[bool, str]:
+    """Version acceptance: container stamp must match /health ``code_version``."""
+    stamp = (read_container_stamp_sha() or "").strip().lower()
+    health = (fetch_mcp_health_code_version() or "").strip().lower()
+    if not stamp:
+        return False, "stamp_missing"
+    if not health:
+        return False, "health_code_version_missing"
+    if stamp != health:
+        return False, "seal_mismatch"
+    return True, "accepted"
+
+
+def _atomic_write_checked_pair(mcp_data_dir: Path, pair: Mapping[str, object]) -> None:
+    """Persist pair then project ``checked_image_id`` (derived one-line view only)."""
+    image_id = str(pair["build_image_id"])
+    base = last_healthy_dir(mcp_data_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    pair_path = base / CHECKED_SOURCE_PAIR_NAME
+    img_path = base / "checked_image_id"
+    payload = json.dumps(pair, indent=2, sort_keys=True) + "\n"
+    fd, tmp_pair = tempfile.mkstemp(dir=base, prefix=".pair.", suffix=".tmp")
+    fd2, tmp_img = tempfile.mkstemp(dir=base, prefix=".img.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        with os.fdopen(fd2, "w", encoding="utf-8") as handle:
+            handle.write(f"{image_id}\n")
+        os.replace(tmp_pair, pair_path)
+        os.replace(tmp_img, img_path)
+    except OSError:
+        Path(tmp_pair).unlink(missing_ok=True)
+        Path(tmp_img).unlink(missing_ok=True)
+        raise
+
+
+def _write_checked_pair_from_container(
+    mcp_data_dir: Path, *, build_image_id: str, container: str = CONTAINER_NAME
+) -> bool:
+    staged = materialize_container_app_tree(container)
+    if staged is None:
+        return False
+    root, cleanup, root_meta = staged
+    try:
+        versions = observe_container_package_versions(container)
+        pair = build_checked_source_pair(
+            root,
+            build_image_id=build_image_id,
+            root_meta=root_meta,
+            package_versions=versions,
+        )
+        _atomic_write_checked_pair(mcp_data_dir, pair)
+    finally:
+        cleanup()
+    return True
+
+
+def capture_rollback_pair_if_healthy(
+    mcp_data_dir: Path, *, container: str = CONTAINER_NAME
+) -> int:
+    """Pre-attempt: record rollback generation from the healthy container on disk."""
+    if docker_inspect_health(container) != "healthy":
+        return 0
+    image_id = docker_container_image_id(container)
+    if not image_id:
+        return 1
+    if not _write_checked_pair_from_container(
+        mcp_data_dir, build_image_id=image_id, container=container
+    ):
+        return 1
+    return 0
+
+
+def commit_accepted_checked_pair(mcp_data_dir: Path) -> int:
+    """Promote pair only when version acceptance passes (not health alone)."""
+    accepted, reason = assess_sync_acceptance()
+    if not accepted:
+        from deploy_identity.mcp_restart_events import emit_restart_event
+
+        stamp_sha = read_container_stamp_sha() or ""
+        health_code_version = fetch_mcp_health_code_version() or ""
+        emit_restart_event(
+            "mcp.restart.seal_mismatch",
+            {
+                "stamp_sha": stamp_sha,
+                "health_code_version": health_code_version,
+                "reason": reason,
+            },
+        )
+        return 1
+    image_id = docker_container_image_id()
+    if not image_id:
+        return 1
+    if not _write_checked_pair_from_container(mcp_data_dir, build_image_id=image_id):
+        return 1
+    return 0
 
 
 def write_checked_source_pair(mcp_data_dir: Path, pair: Mapping[str, object]) -> None:
@@ -155,19 +386,6 @@ def read_checked_source_pair(mcp_data_dir: Path) -> dict[str, object] | None:
     except json.JSONDecodeError:
         return None
     return data if isinstance(data, dict) else None
-
-
-def record_post_success_checked_pair(
-    workspace_root: Path, mcp_data_dir: Path, *, build_image_id: str
-) -> None:
-    """Rewrite ``checked_image_id`` and the pairing sidecar after deploy success."""
-    base = last_healthy_dir(mcp_data_dir)
-    base.mkdir(parents=True, exist_ok=True)
-    (base / "checked_image_id").write_text(f"{build_image_id}\n", encoding="utf-8")
-    write_checked_source_pair(
-        mcp_data_dir,
-        build_checked_source_pair(workspace_root, build_image_id=build_image_id),
-    )
 
 
 def last_healthy_dir(mcp_data_dir: Path) -> Path:
@@ -826,10 +1044,11 @@ def execute_healthy_pair_restore(
     emit: Callable[[str, dict], None] | None = None,
     env: Mapping[str, str] | None = None,
 ) -> int:
-    """Restore from last-healthy when the container is healthy but serving bad bytes.
+    """Authorized operator restore when the container is healthy but serving bad bytes.
 
-    Uses ``plan_restore_commands`` under ``last-healthy.lock`` without
-    ``gate_allows_restore`` (which refuses a healthy container).
+    Full sequence under ``last-healthy.lock``: hold/pair/snapshot/env checks,
+    ``plan_restore_commands`` (replace container), snapshot copy, start, health
+    wait. Bypasses ``gate_allows_restore`` only on this scoped path.
     """
     checked = read_checked_image_id(mcp_data_dir)
     if not checked:
@@ -838,6 +1057,17 @@ def execute_healthy_pair_restore(
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with open(lock_path, "w", encoding="utf-8") as lock_fd:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        if hold_present(mcp_data_dir):
+            return _fail_restore(emit, "hold_present")
+        pair = read_checked_source_pair(mcp_data_dir)
+        if pair is not None:
+            projected = pair.get("build_image_id")
+            if (
+                isinstance(projected, str)
+                and projected.strip()
+                and projected.strip() != checked
+            ):
+                return _fail_restore(emit, "pair_incoherent")
         try:
             status = docker_inspect_health(strict=True)
         except DockerQueryError:
@@ -1013,8 +1243,9 @@ def _cli() -> int:
         action="store_true",
         help="backup firer: treat restart_in_progress as true",
     )
-    p_pair = sub.add_parser("write-checked-source-pair")
-    p_pair.add_argument("--build-image-id", required=True)
+    sub.add_parser("capture-rollback-pair-if-healthy")
+    sub.add_parser("commit-accepted-pair")
+    sub.add_parser("operator-healthy-restore")
     sub.add_parser("healthy-pair-restore")
     sub.add_parser("tag-last-healthy")
     sub.add_parser("retag-local-from-last-healthy")
@@ -1069,12 +1300,11 @@ def _cli() -> int:
             restart_in_progress=ri if args.firer == "backup" else None,
             emit=_emit,
         )
-    if args.op == "write-checked-source-pair":
-        record_post_success_checked_pair(
-            root, mcp_data, build_image_id=args.build_image_id
-        )
-        return 0
-    if args.op == "healthy-pair-restore":
+    if args.op == "capture-rollback-pair-if-healthy":
+        return capture_rollback_pair_if_healthy(mcp_data)
+    if args.op == "commit-accepted-pair":
+        return commit_accepted_checked_pair(mcp_data)
+    if args.op in ("operator-healthy-restore", "healthy-pair-restore"):
 
         def _emit_h(signal: str, payload: dict) -> None:
             from deploy_identity.mcp_restart_events import emit_restart_event
@@ -1086,6 +1316,7 @@ def _cli() -> int:
             mcp_data_dir=mcp_data,
             compose_args=_compose_args(root),
             emit=_emit_h,
+            env=os.environ,
         )
     if args.op == "tag-last-healthy":
         return tag_last_healthy_from_container(mcp_data)

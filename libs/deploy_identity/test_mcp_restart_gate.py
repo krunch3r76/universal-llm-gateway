@@ -21,6 +21,9 @@ from deploy_identity.mcp_restart_gate import (
     _cold_import_script,
     _probe_output_detail,
     _starting_elapsed,
+    assess_sync_acceptance,
+    capture_rollback_pair_if_healthy,
+    commit_accepted_checked_pair,
     execute_healthy_pair_restore,
     execute_restore,
     gate_allows_restore,
@@ -30,7 +33,7 @@ from deploy_identity.mcp_restart_gate import (
     read_booted,
     read_checked_image_id,
     read_pending,
-    record_post_success_checked_pair,
+    restore_root_digests,
     run_image_boot_probe,
     run_import_probe,
     snapshot_present,
@@ -780,24 +783,104 @@ def test_emit_direct_sync_success_emits_ok_when_seals_match(
     ]
 
 
-def test_record_post_success_pair_writes_sidecar_and_image_line(
-    tmp_path: Path,
+def test_assess_sync_acceptance_requires_matching_seals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.read_container_stamp_sha",
+        lambda **_kw: "abc",
+    )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.fetch_mcp_health_code_version",
+        lambda **_kw: "def",
+    )
+    ok, reason = assess_sync_acceptance()
+    assert ok is False
+    assert reason == "seal_mismatch"
+
+
+def test_commit_accepted_pair_writes_container_generation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "libs").mkdir()
     (tmp_path / "services" / "mcp-server").mkdir(parents=True)
-    (tmp_path / "libs" / "x.py").write_text("x\n", encoding="utf-8")
-    record_post_success_checked_pair(
-        tmp_path, tmp_path, build_image_id="sha256:post"
+    (tmp_path / "libs" / "container_only.py").write_text("c\n", encoding="utf-8")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "libs").mkdir()
+    (workspace / "libs" / "incoming_only.py").write_text("i\n", encoding="utf-8")
+    (workspace / "services" / "mcp-server").mkdir(parents=True)
+
+    def _stage(_container: str = "mcp-server") -> tuple[Path, object, dict[str, str]]:
+        meta = {
+            "libs": "present",
+            "services": "present",
+            "config": "present",
+            "pipelines": "present",
+            "sitecustomize.py": "present",
+            "pipelines.local": "absent",
+            "services/mcp-server/tools/local": "absent",
+        }
+        return tmp_path, lambda: None, meta
+
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.assess_sync_acceptance",
+        lambda: (True, "accepted"),
     )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.docker_container_image_id",
+        lambda _c="mcp-server": "sha256:post",
+    )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.observe_container_package_versions",
+        lambda _c="mcp-server": {"fastmcp": "1.2.3", "mcp": "9.8.7"},
+    )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.materialize_container_app_tree", _stage
+    )
+    assert commit_accepted_checked_pair(tmp_path) == 0
     assert read_checked_image_id(tmp_path) == "sha256:post"
     raw = (tmp_path / "last-healthy" / CHECKED_SOURCE_PAIR_NAME).read_text(
         encoding="utf-8"
     )
     pair = json.loads(raw)
-    assert pair["build_image_id"] == "sha256:post"
     assert pair["source_tree_digest"] == source_tree_sha(tmp_path)
-    assert "working_tree_state" not in pair
-    assert "overlay_digests" in pair
+    assert pair["source_tree_digest"] != source_tree_sha(workspace)
+    assert pair["base_image_id"] == {"status": "unknown"}
+    assert pair["package_versions"] == {"fastmcp": "1.2.3", "mcp": "9.8.7"}
+    absent = {
+        e["root"]
+        for e in pair["restore_root_digests"]
+        if e.get("status") == "absent"
+    }
+    assert "pipelines.local" in absent
+
+
+def test_commit_refuses_seal_mismatch_and_preserves_prior_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = tmp_path / "last-healthy"
+    base.mkdir(parents=True)
+    (base / "checked_image_id").write_text("sha256:prior\n", encoding="utf-8")
+    (base / CHECKED_SOURCE_PAIR_NAME).write_text(
+        '{"build_image_id": "sha256:prior"}\n', encoding="utf-8"
+    )
+    events: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_events.emit_restart_event",
+        lambda signal, payload: events.append((signal, dict(payload))),
+    )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.assess_sync_acceptance",
+        lambda: (False, "seal_mismatch"),
+    )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.docker_container_image_id",
+        lambda _c="mcp-server": "sha256:bad",
+    )
+    assert commit_accepted_checked_pair(tmp_path) == 1
+    assert read_checked_image_id(tmp_path) == "sha256:prior"
+    assert events[0][0] == "mcp.restart.seal_mismatch"
 
 
 def test_overlay_digests_omits_absent_roots(tmp_path: Path) -> None:
@@ -842,6 +925,81 @@ def test_healthy_pair_restore_uses_plan_not_gate(
     )
     assert rc == 0
     assert ("docker", "tag", "sha256:good", LOCAL_IMAGE) in fake.commands
+
+
+def test_capture_failure_preserves_prior_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = tmp_path / "last-healthy"
+    base.mkdir(parents=True)
+    (base / "checked_image_id").write_text("sha256:prior\n", encoding="utf-8")
+    (base / CHECKED_SOURCE_PAIR_NAME).write_text(
+        '{"build_image_id": "sha256:prior"}\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.docker_inspect_health",
+        lambda _c="mcp-server": "healthy",
+    )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.docker_container_image_id",
+        lambda _c="mcp-server": "sha256:new",
+    )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.materialize_container_app_tree",
+        lambda _c="mcp-server": None,
+    )
+    assert capture_rollback_pair_if_healthy(tmp_path) == 1
+    assert read_checked_image_id(tmp_path) == "sha256:prior"
+
+
+def test_restore_root_digests_mark_optional_absent(tmp_path: Path) -> None:
+    (tmp_path / "libs").mkdir()
+    (tmp_path / "libs" / "x.py").write_text("x\n", encoding="utf-8")
+    meta = {"libs": "present", "pipelines.local": "absent"}
+    digests = restore_root_digests(tmp_path, meta)
+    by_root = {e["root"]: e for e in digests}
+    assert "digest" in by_root["libs"]
+    assert by_root["pipelines.local"]["status"] == "absent"
+
+
+def test_healthy_pair_restore_refuses_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _arm_restore_tree(tmp_path)
+    (tmp_path / "last-healthy" / "checked_image_id").write_text(
+        "sha256:good\n", encoding="utf-8"
+    )
+    (tmp_path / "last-healthy" / "hold").write_text("1\n", encoding="utf-8")
+    fake = FakeDocker()
+    fake.health = "healthy"
+    monkeypatch.setattr("deploy_identity.mcp_restart_gate.subprocess.run", fake)
+    rc = execute_healthy_pair_restore(
+        workspace_root=tmp_path,
+        mcp_data_dir=tmp_path,
+        compose_args=["docker", "compose", "-f", "mcp-server.yml"],
+    )
+    assert rc == 1
+
+
+def test_commit_materialize_failure_preserves_prior_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = tmp_path / "last-healthy"
+    base.mkdir(parents=True)
+    (base / "checked_image_id").write_text("sha256:prior\n", encoding="utf-8")
+    (base / CHECKED_SOURCE_PAIR_NAME).write_text(
+        '{"build_image_id": "sha256:prior"}\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.assess_sync_acceptance",
+        lambda: (True, "accepted"),
+    )
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.materialize_container_app_tree",
+        lambda _c="mcp-server": None,
+    )
+    assert commit_accepted_checked_pair(tmp_path) == 1
+    assert read_checked_image_id(tmp_path) == "sha256:prior"
 
 
 def test_emit_direct_sync_success_emits_mismatch_when_seals_differ(

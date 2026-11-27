@@ -91,7 +91,7 @@ async def restore_mcp_from_last_healthy(root: Path) -> str:
         str(root),
         "--mcp-data-dir",
         data_dir,
-        "healthy-pair-restore",
+        "operator-healthy-restore",
     ]
     proc = await asyncio.create_subprocess_exec(
         *cmd,

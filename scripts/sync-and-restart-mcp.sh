@@ -934,10 +934,9 @@ record_checked_image_if_healthy() {
   if [[ "$status" != "healthy" ]]; then
     return 0
   fi
-  CHECKED_IMAGE_ID="$(docker inspect -f '{{.Image}}' mcp-server 2>/dev/null || true)"
-  if [[ -n "$CHECKED_IMAGE_ID" ]]; then
-    mkdir -p "$(dirname "$CHECKED_IMAGE_FILE")"
-    printf '%s\n' "$CHECKED_IMAGE_ID" > "$CHECKED_IMAGE_FILE"
+  gate capture-rollback-pair-if-healthy
+  if [[ -f "$CHECKED_IMAGE_FILE" ]]; then
+    CHECKED_IMAGE_ID="$(tr -d '\n' < "$CHECKED_IMAGE_FILE")"
   fi
   gate snapshot-if-healthy || true
 }
@@ -1038,28 +1037,47 @@ trap _cleanup_stamp_snapshot EXIT
 
 if wait_for_mcp_healthy; then
   verify_sync_nonce_survived
-  gate promote-booted
-  POST_SUCCESS_IMAGE_ID="$(docker inspect -f '{{.Image}}' mcp-server 2>/dev/null || true)"
-  if [[ -n "$POST_SUCCESS_IMAGE_ID" ]]; then
-    gate write-checked-source-pair --build-image-id "$POST_SUCCESS_IMAGE_ID" || true
-  fi
-  _emit_sync_args=(emit-direct-sync-success)
-  if [[ "$NO_CACHE" == "true" ]]; then
-    _emit_sync_args+=(--no-cache)
-  fi
-  if [[ -n "${POST_SUCCESS_IMAGE_ID:-}" ]]; then
-    _emit_sync_args+=(--image-id "$POST_SUCCESS_IMAGE_ID")
-  fi
-  gate "${_emit_sync_args[@]}" || true
-  if [[ "${REFRESH_CURSOR_DESCRIPTORS_AFTER_REBUILD}" == "true" ]]; then
-    REFRESH_SCRIPT="$WORKSPACE_ROOT/scripts/refresh-cursor-mcp-descriptors"
-    if [[ -f "$REFRESH_SCRIPT" ]]; then
-      echo "Refreshing Cursor MCP descriptors..."
-      if ! bash "$REFRESH_SCRIPT"; then
-        echo "WARNING: Cursor MCP descriptor refresh failed." >&2
+  if gate commit-accepted-pair; then
+    gate promote-booted
+    ACCEPTED_IMAGE_ID=""
+    if [[ -f "$CHECKED_IMAGE_FILE" ]]; then
+      ACCEPTED_IMAGE_ID="$(tr -d '\n' < "$CHECKED_IMAGE_FILE")"
+    fi
+    _emit_sync_args=(emit-direct-sync-success)
+    if [[ "$NO_CACHE" == "true" ]]; then
+      _emit_sync_args+=(--no-cache)
+    fi
+    if [[ -n "${ACCEPTED_IMAGE_ID:-}" ]]; then
+      _emit_sync_args+=(--image-id "$ACCEPTED_IMAGE_ID")
+    fi
+    gate "${_emit_sync_args[@]}" || true
+    if [[ "${REFRESH_CURSOR_DESCRIPTORS_AFTER_REBUILD}" == "true" ]]; then
+      REFRESH_SCRIPT="$WORKSPACE_ROOT/scripts/refresh-cursor-mcp-descriptors"
+      if [[ -f "$REFRESH_SCRIPT" ]]; then
+        echo "Refreshing Cursor MCP descriptors..."
+        if ! bash "$REFRESH_SCRIPT"; then
+          echo "WARNING: Cursor MCP descriptor refresh failed." >&2
+        fi
+      else
+        echo "WARNING: Cursor descriptor refresh is enabled, but script is missing: $REFRESH_SCRIPT" >&2
+      fi
+    fi
+  else
+    echo "WARNING: MCP healthy but version/protocol acceptance failed; keeping rollback pair." >&2
+    img="${CHECKED_IMAGE_ID:-}"
+    if [[ -z "$img" && -f "$CHECKED_IMAGE_FILE" ]]; then
+      img="$(tr -d '\n' < "$CHECKED_IMAGE_FILE")"
+    fi
+    if [[ -n "$img" ]]; then
+      if gate restore --firer script --checked-image-id "$img"; then
+        echo "MCP_SYNC_GATE_RESTORE" >&2
+        wait_for_mcp_healthy || exit 1
+      else
+        echo "MCP_SYNC_TREE_STAMP_DISAGREE" >&2
+        exit 1
       fi
     else
-      echo "WARNING: Cursor descriptor refresh is enabled, but script is missing: $REFRESH_SCRIPT" >&2
+      exit 1
     fi
   fi
 else
