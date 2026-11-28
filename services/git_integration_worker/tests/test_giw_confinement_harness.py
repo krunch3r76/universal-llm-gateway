@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -34,9 +35,7 @@ def confinement_kernel_ok() -> str | None:
 @pytest.fixture(scope="module", autouse=True)
 def _require_confinement_kernel(confinement_kernel_ok: str | None) -> None:
     if confinement_kernel_ok is not None:
-        pytest.fail(
-            f"stop-and-report: kernel denies confinement ({confinement_kernel_ok})"
-        )
+        pytest.fail(f"stop-and-report: kernel denies confinement ({confinement_kernel_ok})")
 
 
 def test_helper_argv0_is_install_absolute() -> None:
@@ -46,9 +45,11 @@ def test_helper_argv0_is_install_absolute() -> None:
 
 
 def test_probe_leaves_no_tail_child() -> None:
-    before = len(list(os.pids()))
+    import psutil
+
+    before = len(psutil.pids())
     ensure_confinement_probe()
-    assert len(list(os.pids())) - before < 5
+    assert len(psutil.pids()) - before < 5
 
 
 def test_fail_closed_admission_refuses_bad_report() -> None:
@@ -90,7 +91,15 @@ def test_concurrent_spawns_distinct_namespace_inodes() -> None:
         procs.append(subprocess.Popen(argv))
     inodes: list[int] = []
     for report in reports:
-        data = __import__("json").loads(report.read_text(encoding="utf-8"))
+        deadline = time.monotonic() + 2.0
+        payload = ""
+        while time.monotonic() < deadline:
+            if report.is_file() and report.stat().st_size > 0:
+                payload = report.read_text(encoding="utf-8")
+                if payload.strip():
+                    break
+            time.sleep(0.02)
+        data = __import__("json").loads(payload)
         inodes.append(int(data["inner_ns_inode"]))
     assert inodes[0] != inodes[1]
     for proc in procs:

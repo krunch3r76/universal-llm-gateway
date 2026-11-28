@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""GIW confinement helper — standalone for ``python -I <this-file>``.
+"""GIW confinement helper — ``python -I`` standalone (Opus §2 layout).
 
-Waiter stays in the host PID namespace (GIW-visible). Init unshares user+pid,
-mounts fresh procfs, execs the checkout tail unchanged.
+Waiter: host PID + host mount ns; inner init pid 1 mounts proc; tail inner pid ≥2.
 """
 
 from __future__ import annotations
@@ -14,6 +13,7 @@ import errno
 import json
 import os
 import signal
+import struct
 import time
 from pathlib import Path
 
@@ -26,7 +26,6 @@ _EXIT_UNSHARE = 102
 _EXIT_PROC_MOUNT = 103
 _EXIT_IDENTITY = 104
 _GRACE_TIMEOUT_S = 10.0
-_REPORT_BASIS_KEY = "basis"
 
 
 def _libc() -> ctypes.CDLL:
@@ -49,24 +48,68 @@ def _pid_ns_inode(pid: int) -> int:
     return int(link.split("[", 1)[-1].rstrip("]"))
 
 
-def _write_id_maps(init_pid: int) -> None:
-    uid, gid = os.getuid(), os.getgid()
+def _close_extra_fds(keep: set[int]) -> None:
+    keep |= {0, 1, 2}
+    soft = os.sysconf("SC_OPEN_MAX")
+    if soft < 0 or soft > 4096:
+        soft = 4096
+    for fd in range(3, soft):
+        if fd not in keep:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _write_report(path: Path, payload: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _waiter_fail(path: Path, *, step: str, err: int) -> int:
     try:
-        Path(f"/proc/{init_pid}/setgroups").write_text("deny", encoding="ascii")
+        _write_report(
+            path,
+            {"basis": "unshare_denied", "step": step, "errno": err},
+        )
     except OSError:
         pass
-    Path(f"/proc/{init_pid}/uid_map").write_text(f"0 {uid} 1\n", encoding="ascii")
-    Path(f"/proc/{init_pid}/gid_map").write_text(f"0 {gid} 1\n", encoding="ascii")
+    return _EXIT_UNSHARE
 
 
-def _mount_fresh_proc() -> None:
+def _map_self_identity(report_path: Path, *, host_uid: int, host_gid: int) -> int | None:
+    try:
+        Path("/proc/self/setgroups").write_text("deny", encoding="ascii")
+    except OSError as exc:
+        return _waiter_fail(report_path, step="setgroups_deny", err=exc.errno or 1)
+    try:
+        Path("/proc/self/uid_map").write_text(
+            f"{host_uid} {host_uid} 1\n", encoding="ascii"
+        )
+    except OSError as exc:
+        return _waiter_fail(report_path, step="uid_map", err=exc.errno or 1)
+    try:
+        Path("/proc/self/gid_map").write_text(
+            f"{host_gid} {host_gid} 1\n", encoding="ascii"
+        )
+    except OSError as exc:
+        return _waiter_fail(report_path, step="gid_map", err=exc.errno or 1)
+    return None
+
+
+def _mount_fresh_proc() -> tuple[str, int]:
     libc = _libc()
+    try:
+        os.unshare(_CLONE_NEWNS)
+    except OSError as exc:
+        return "unshare_newns", exc.errno or 1
     if (
         libc.mount(b"proc", b"/proc", b"proc", _MS_NOSUID | _MS_NOEXEC | _MS_NODEV, None)
         != 0
     ):
-        err = ctypes.get_errno()
-        raise OSError(err or _EXIT_PROC_MOUNT, os.strerror(err))
+        err = ctypes.get_errno() or 1
+        return "mount_proc", err
+    return "", 0
 
 
 def _is_session_and_group_leader(pid: int) -> bool:
@@ -78,20 +121,23 @@ def _is_session_and_group_leader(pid: int) -> bool:
         return False
 
 
-def _verify_init_identity(*, waiter_pid: int, init_pid: int, giw_ns_inode: int) -> None:
+def _verify_init_identity(*, waiter_pid: int, init_pid: int, giw_ns_inode: int) -> bool:
     if _pid_ns_inode(init_pid) == _pid_ns_inode(waiter_pid):
-        raise OSError(_EXIT_IDENTITY, "init not in new pid namespace")
+        return False
     if _pid_ns_inode(waiter_pid) != giw_ns_inode:
-        raise OSError(_EXIT_IDENTITY, "waiter pid ns mismatch")
+        return False
     if not _is_session_and_group_leader(init_pid):
-        raise OSError(_EXIT_IDENTITY, "init not session leader")
-    with open(f"/proc/{init_pid}/status", encoding="ascii") as fh:
-        for line in fh:
-            if line.startswith("PPid:"):
-                ppid = int(line.split()[1])
-                if ppid != waiter_pid:
-                    raise OSError(_EXIT_IDENTITY, "init PPid mismatch")
-                break
+        return False
+    try:
+        with open(f"/proc/{init_pid}/status", encoding="ascii") as fh:
+            for line in fh:
+                if line.startswith("PPid:"):
+                    if int(line.split()[1]) != waiter_pid:
+                        return False
+                    break
+    except OSError:
+        return False
+    return True
 
 
 def _strip_loader_env() -> None:
@@ -110,58 +156,66 @@ def _mirror_tail_status(wait_status: int) -> None:
     os._exit(1)
 
 
-def _write_report(path: Path, payload: dict[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
-
-
-def _write_failure_report(path: Path, basis: str) -> None:
-    try:
-        _write_report(path, {_REPORT_BASIS_KEY: basis})
-    except OSError:
-        pass
-
-
 def _init_process(
     *,
-    map_ready_write_fd: int,
-    map_done_read_fd: int,
     report_path: Path,
-    verify_ready_write_fd: int,
+    verify_write_fd: int,
     release_read_fd: int,
+    status_write_fd: int,
     probe_only: bool,
     tail: list[str],
 ) -> None:
     libc = _libc()
-    try:
-        os.unshare(_CLONE_NEWUSER)
-    except OSError as exc:
-        os._exit(getattr(exc, "errno", None) or _EXIT_UNSHARE)
-    os.write(map_ready_write_fd, b"r")
-    os.close(map_ready_write_fd)
-    os.read(map_done_read_fd, 1)
-    os.close(map_done_read_fd)
-    try:
-        os.unshare(_CLONE_NEWPID)
-    except OSError as exc:
-        os._exit(getattr(exc, "errno", None) or _EXIT_UNSHARE)
     _try_setsid()
     if libc.prctl(_PR_SET_PDEATHSIG, signal.SIGKILL) != 0:
         os._exit(1)
-    try:
-        os.unshare(_CLONE_NEWNS)
-        _mount_fresh_proc()
-    except OSError:
-        _write_failure_report(report_path, "proc_mount_denied")
+    step, err = _mount_fresh_proc()
+    if step:
+        try:
+            _write_report(
+                report_path,
+                {"basis": "proc_mount_denied", "step": step, "errno": err},
+            )
+        except OSError:
+            pass
         os._exit(_EXIT_PROC_MOUNT)
-    os.write(verify_ready_write_fd, b"v")
-    os.close(verify_ready_write_fd)
+    os.write(verify_write_fd, b"v")
+    os.close(verify_write_fd)
     os.read(release_read_fd, 1)
     os.close(release_read_fd)
     if probe_only:
         os._exit(0)
-    os.setpgid(0, 0)
-    os.execvp(tail[0], tail)
+
+    tail_pgid_holder: list[int | None] = [None]
+
+    def _forward(signum: int, _frame: object) -> None:
+        pgid = tail_pgid_holder[0]
+        if pgid is not None:
+            try:
+                os.killpg(pgid, signum)
+            except ProcessLookupError:
+                pass
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, _forward)
+
+    tail_pid = os.fork()
+    if tail_pid == 0:
+        os.setpgid(0, 0)
+        try:
+            os.execvp(tail[0], tail)
+        except OSError as exc:
+            os._exit(exc.errno or 1)
+
+    tail_pgid_holder[0] = os.getpgid(tail_pid)
+    while True:
+        try:
+            _, status = os.waitpid(tail_pid, 0)
+            os.write(status_write_fd, struct.pack("i", status))
+            os.close(status_write_fd)
+            os._exit(0)
+        except ChildProcessError:
+            os._exit(1)
 
 
 def _waiter_supervise(
@@ -169,35 +223,39 @@ def _waiter_supervise(
     init_pid: int,
     giw_ns_inode: int,
     report_path: Path,
-    verify_ready_read_fd: int,
+    verify_read_fd: int,
     release_write_fd: int,
+    status_read_fd: int,
     probe_only: bool,
     grace_s: float,
 ) -> int:
-    ready = os.read(verify_ready_read_fd, 1)
-    if ready != b"v":
+    if os.read(verify_read_fd, 1) != b"v":
         os.kill(init_pid, signal.SIGKILL)
         os.waitpid(init_pid, 0)
-        if report_path.is_file():
+        if not report_path.is_file():
             try:
-                data = json.loads(report_path.read_text(encoding="utf-8"))
-                basis = data.get("basis") if isinstance(data, dict) else None
-                if basis == "proc_mount_denied":
-                    return _EXIT_PROC_MOUNT
-            except (OSError, json.JSONDecodeError):
+                _write_report(
+                    report_path,
+                    {"basis": "namespace_identity_mismatch", "step": "verify_ready"},
+                )
+            except OSError:
                 pass
-        _write_failure_report(report_path, "namespace_identity_mismatch")
         return _EXIT_IDENTITY
-    os.close(verify_ready_read_fd)
-    try:
-        _verify_init_identity(
-            waiter_pid=os.getpid(), init_pid=init_pid, giw_ns_inode=giw_ns_inode
-        )
-    except OSError:
+
+    if not _verify_init_identity(
+        waiter_pid=os.getpid(), init_pid=init_pid, giw_ns_inode=giw_ns_inode
+    ):
         os.kill(init_pid, signal.SIGKILL)
         os.waitpid(init_pid, 0)
-        _write_failure_report(report_path, "namespace_identity_mismatch")
+        try:
+            _write_report(
+                report_path,
+                {"basis": "namespace_identity_mismatch", "step": "pre_release_check"},
+            )
+        except OSError:
+            pass
         return _EXIT_IDENTITY
+
     inner_inode = _pid_ns_inode(init_pid)
     try:
         _write_report(
@@ -208,11 +266,9 @@ def _waiter_supervise(
         os.kill(init_pid, signal.SIGKILL)
         os.waitpid(init_pid, 0)
         return 1
+
     os.write(release_write_fd, b"x")
     os.close(release_write_fd)
-    if probe_only:
-        _, status = os.waitpid(init_pid, 0)
-        return 0 if os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0 else 1
 
     def _forward(signum: int, _frame: object) -> None:
         try:
@@ -222,15 +278,31 @@ def _waiter_supervise(
 
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, _forward)
+
+    if probe_only:
+        _, status = os.waitpid(init_pid, 0)
+        return 0 if os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0 else 1
+
     deadline = time.monotonic() + grace_s
+    status_buf = bytearray()
     while True:
-        pid, status = os.waitpid(init_pid, os.WNOHANG)
-        if pid != 0:
-            _mirror_tail_status(status)
+        try:
+            chunk = os.read(status_read_fd, 4 - len(status_buf))
+            if chunk:
+                status_buf.extend(chunk)
+            if len(status_buf) == 4:
+                (wait_status,) = struct.unpack("i", status_buf)
+                os.waitpid(init_pid, 0)
+                _mirror_tail_status(wait_status)
+        except OSError:
+            pass
+        pid, st = os.waitpid(init_pid, os.WNOHANG)
+        if pid != 0 and not status_buf:
+            _mirror_tail_status(st)
         if time.monotonic() >= deadline:
             os.kill(init_pid, signal.SIGKILL)
-            _, status = os.waitpid(init_pid, 0)
-            _mirror_tail_status(status)
+            os.waitpid(init_pid, 0)
+            os._exit(137)
         time.sleep(0.05)
 
 
@@ -244,54 +316,59 @@ def run_gate(
 ) -> int:
     _strip_loader_env()
     _try_setsid()
-    map_ready_read_fd, map_ready_write_fd = os.pipe()
-    map_done_read_fd, map_done_write_fd = os.pipe()
-    verify_ready_read_fd, verify_ready_write_fd = os.pipe()
+    host_uid, host_gid = os.getuid(), os.getgid()
+    try:
+        os.unshare(_CLONE_NEWUSER)
+    except OSError as exc:
+        return _waiter_fail(report_path, step="unshare_newuser", err=exc.errno or 1)
+
+    fail = _map_self_identity(report_path, host_uid=host_uid, host_gid=host_gid)
+    if fail is not None:
+        return fail
+
+    try:
+        os.unshare(_CLONE_NEWPID)
+    except OSError as exc:
+        return _waiter_fail(report_path, step="unshare_newpid", err=exc.errno or 1)
+
+    verify_read_fd, verify_write_fd = os.pipe()
     release_read_fd, release_write_fd = os.pipe()
+    status_read_fd, status_write_fd = os.pipe()
+
     init_pid = os.fork()
     if init_pid == 0:
-        os.close(map_ready_read_fd)
-        os.close(map_done_write_fd)
-        os.close(verify_ready_read_fd)
-        os.close(release_write_fd)
-        try:
-            _init_process(
-                map_ready_write_fd=map_ready_write_fd,
-                map_done_read_fd=map_done_read_fd,
-                report_path=report_path,
-                verify_ready_write_fd=verify_ready_write_fd,
-                release_read_fd=release_read_fd,
-                probe_only=probe_only,
-                tail=tail,
-            )
-        except OSError:
-            os._exit(1)
+        _close_extra_fds(
+            {
+                verify_write_fd,
+                release_read_fd,
+                status_write_fd,
+            }
+        )
+        _init_process(
+            report_path=report_path,
+            verify_write_fd=verify_write_fd,
+            release_read_fd=release_read_fd,
+            status_write_fd=status_write_fd,
+            probe_only=probe_only,
+            tail=tail,
+        )
         os._exit(1)
-    os.close(map_ready_write_fd)
-    os.close(map_done_read_fd)
-    os.close(release_read_fd)
-    if os.read(map_ready_read_fd, 1) != b"r":
-        os.kill(init_pid, signal.SIGKILL)
-        os.waitpid(init_pid, 0)
-        _write_failure_report(report_path, "unshare_denied")
-        return _EXIT_UNSHARE
-    os.close(map_ready_read_fd)
-    try:
-        _write_id_maps(init_pid)
-    except OSError:
-        os.kill(init_pid, signal.SIGKILL)
-        os.waitpid(init_pid, 0)
-        _write_failure_report(report_path, "unshare_denied")
-        return _EXIT_UNSHARE
-    os.write(map_done_write_fd, b"m")
-    os.close(map_done_write_fd)
-    os.close(verify_ready_write_fd)
+
+    _close_extra_fds(
+        {
+            verify_read_fd,
+            release_write_fd,
+            status_read_fd,
+        }
+    )
+
     return _waiter_supervise(
         init_pid=init_pid,
         giw_ns_inode=giw_ns_inode,
         report_path=report_path,
-        verify_ready_read_fd=verify_ready_read_fd,
+        verify_read_fd=verify_read_fd,
         release_write_fd=release_write_fd,
+        status_read_fd=status_read_fd,
         probe_only=probe_only,
         grace_s=grace_s,
     )
@@ -309,25 +386,18 @@ def main(argv: list[str] | None = None) -> int:
     if tail and tail[0] == "--":
         tail = tail[1:]
     if not args.probe and not tail:
-        _write_failure_report(args.report, "helper_missing")
+        try:
+            _write_report(args.report, {"basis": "helper_missing", "step": "argv_tail"})
+        except OSError:
+            pass
         return 2
-    try:
-        return run_gate(
-            giw_ns_inode=args.giw_ns_inode,
-            report_path=args.report,
-            probe_only=args.probe,
-            tail=tail,
-            grace_s=args.grace,
-        )
-    except OSError as exc:
-        errno_val = getattr(exc, "errno", None)
-        if errno_val == _EXIT_PROC_MOUNT:
-            _write_failure_report(args.report, "proc_mount_denied")
-            return _EXIT_PROC_MOUNT
-        if errno_val == _EXIT_UNSHARE:
-            _write_failure_report(args.report, "unshare_denied")
-            return _EXIT_UNSHARE
-        raise
+    return run_gate(
+        giw_ns_inode=args.giw_ns_inode,
+        report_path=args.report,
+        probe_only=args.probe,
+        tail=tail,
+        grace_s=args.grace,
+    )
 
 
 if __name__ == "__main__":

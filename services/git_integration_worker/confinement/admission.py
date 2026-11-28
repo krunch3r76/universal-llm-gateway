@@ -12,7 +12,6 @@ from pathlib import Path
 from universal_protocol.errors import ProtocolError
 
 from services.git_integration_worker.config import load_config
-from services.git_integration_worker.confinement import _linux_ns as ns
 from services.git_integration_worker.confinement.events import (
     emit_giw_confinement_armed,
     emit_giw_confinement_refused,
@@ -24,7 +23,7 @@ _GIW_PYTHON = Path.home() / ".venvs/universal/bin/python"
 _STRIPPED_TAIL_PREFIXES = ("PYTHON", "LD_")
 
 
-class ConfinementUnavailable(ProtocolError):
+class ConfinementUnavailable(ProtocolError):  # noqa: N818 — design envelope name
     """Typed refusal when checkout confinement cannot arm."""
 
     def __init__(
@@ -59,7 +58,29 @@ def giw_install_root() -> Path:
 
 
 def giw_pid_ns_inode() -> int:
-    return ns.pid_ns_inode(os.getpid())
+    link = os.readlink(f"/proc/{os.getpid()}/ns/pid")
+    return int(link.split("[", 1)[-1].rstrip("]"))
+
+
+def _read_report_dict(path: Path) -> dict[str, object] | None:
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _report_refusal_data(path: Path, *, exit_code: int) -> dict[str, object]:
+    data: dict[str, object] = {"exit_code": exit_code}
+    report = _read_report_dict(path)
+    if not report:
+        return data
+    for key in ("basis", "step", "errno"):
+        if key in report and report[key] is not None:
+            data[key] = report[key]
+    return data
 
 
 def resolve_helper_executable() -> Path:
@@ -152,17 +173,11 @@ def build_confined_argv(
 
 
 def _basis_from_report(path: Path) -> str | None:
-    if not path.is_file():
+    report = _read_report_dict(path)
+    if report is None:
         return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if isinstance(data, dict):
-        basis = data.get("basis")
-        if isinstance(basis, str):
-            return basis
-    return None
+    basis = report.get("basis")
+    return basis if isinstance(basis, str) else None
 
 
 def _read_success_report(path: Path) -> tuple[int, int] | None:
@@ -207,13 +222,12 @@ def ensure_confinement_probe(*, dispatch_id: str | None = None) -> None:
                 if proc.returncode == 104
                 else "unshare_denied"
             )
-        retryable = basis in {"unshare_denied", "proc_mount_denied"}
         raise ConfinementUnavailable(
             basis=basis,
             message=f"confinement probe failed (exit {proc.returncode})",
             dispatch_id=dispatch_id,
-            retryable=retryable,
-            data={"exit_code": proc.returncode, "stderr": (proc.stderr or "")[-500:]},
+            retryable=False,
+            data=_report_refusal_data(report, exit_code=proc.returncode),
         )
 
 
@@ -313,7 +327,8 @@ def confined_subprocess_run(
                 basis=basis,
                 message=f"confined exec refused: {basis}",
                 dispatch_id=dispatch_id,
-                retryable=basis in {"unshare_denied", "proc_mount_denied"},
+                retryable=False,
+                data=_report_refusal_data(report, exit_code=proc.returncode),
             )
     if check and proc.returncode != 0:
         raise subprocess.CalledProcessError(proc.returncode, proc.args, proc.stdout, proc.stderr)
