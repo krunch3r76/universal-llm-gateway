@@ -34,6 +34,10 @@ from cursor_sdk.types import LocalAgentOptions
 from universal_logging import get_logger
 
 from scripts.mcp_bridge_steer_inject import ULG_STEER_SPOOL_DIR_ENV
+from services.git_integration_worker.confinement.admission import (
+    attest_confinement_spawn,
+    confined_bridge_command,
+)
 from services.git_integration_worker.cursor_dispatch_ledger import (
     dispatch_ledger_env_vars,
 )
@@ -219,7 +223,7 @@ def launch_sdk_bridge(
 
     ctx = ensure_spawn_workspace(ctx)
     bridge_bin = resolve_bridge_bin()
-    command = build_bridge_command(
+    tail_command = build_bridge_command(
         bridge_bin=bridge_bin,
         dispatch_home=dispatch_home,
         repo_venv=repo_venv,
@@ -227,6 +231,10 @@ def launch_sdk_bridge(
         dispatch_id=ctx.dispatch_id,
         lane_path=ctx.dispatch_workspace,
         align_shell_cwd=ctx.lane == "B",
+    )
+    command, confinement_report = confined_bridge_command(
+        tail_command,
+        dispatch_id=ctx.dispatch_id,
     )
     logger.info(
         "cursor sdk bridge launch: dispatch_id=%s bridge_bin=%s",
@@ -252,6 +260,10 @@ def launch_sdk_bridge(
             )
 
             reset_occupancy_cache()
+            attest_confinement_spawn(
+                confinement_report,
+                dispatch_id=ctx.dispatch_id,
+            )
             break
         except Exception as launch_exc:  # noqa: BLE001
             is_last = attempt + 1 >= _SDK_LAUNCH_ATTEMPTS
