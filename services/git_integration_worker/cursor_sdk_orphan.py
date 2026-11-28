@@ -84,13 +84,24 @@ def is_cursor_sdk_bridge_process(proc: psutil.Process) -> bool:
     """Return whether *proc* is a cursor-sdk bridge rather than an inherited env match.
 
     Requires bridge cmdline/exe markers. Env-only matches (dispatch id in environ,
-    no bridge marker in cmdline/exe) return False.
+    no bridge marker in cmdline/exe) return False. The confinement helper waiter
+    and namespace init are never bridges (P10).
     """
     try:
         cmdline = proc.cmdline()
         exe = proc.exe()
     except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
         return False
+    try:
+        from services.git_integration_worker.confinement.admission import (
+            resolve_helper_executable,
+        )
+
+        helper = str(resolve_helper_executable())
+        if any(arg == helper for arg in cmdline[:3]):
+            return False
+    except Exception:  # noqa: BLE001 — admission refusal must not break identity scans
+        pass
     haystack = f"{' '.join(cmdline)} {exe}".lower()
     configured = os.environ.get(_BRIDGE_BIN_ENV, "").strip()
     if configured and configured.lower() in haystack:
