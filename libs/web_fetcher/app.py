@@ -30,6 +30,7 @@ from .browser import (
 )
 from .owned_targets import (
     DRAIN_STOP_BUDGET_SEC,
+    attached_close_enabled,
     consume_target_lifecycle,
     drain_owned_targets,
     ownership_map_size,
@@ -103,7 +104,7 @@ def create_app(*, headless: bool | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         yield
-        if cdp_url_holder[0]:
+        if cdp_url_holder[0] and attached_close_enabled():
             await drain_owned_targets(
                 cdp_url_holder[0],
                 deadline=time.monotonic() + float(DRAIN_STOP_BUDGET_SEC),

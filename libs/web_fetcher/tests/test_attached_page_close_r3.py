@@ -167,6 +167,8 @@ def _launch_chromium(cdp_port: int, user_data: Path) -> subprocess.Popen[bytes]:
 def _start_web_fetcher(
     fetch_port: int,
     cdp_url: str,
+    *,
+    attached_close: str = "1",
 ) -> subprocess.Popen[bytes]:
     env = os.environ.copy()
     env.update(
@@ -175,7 +177,7 @@ def _start_web_fetcher(
                 [str(_LIBS), str(_REPO_ROOT / "services" / "universal-stargate")]
             ),
             "BROWSER_CDP_URL": cdp_url,
-            "WEB_FETCHER_ATTACHED_CLOSE": "1",
+            "WEB_FETCHER_ATTACHED_CLOSE": attached_close,
             "WEB_FETCHER_R3_TEST_HOOKS": "1",
         }
     )
@@ -508,3 +510,94 @@ def test_web_fetcher_post_restart_reuse_tab_does_not_bind_orphan(
     assert len(_p_set(cdp_port)) == len(s0) + 1
 
     _stop_process_group(child_b)
+
+
+def test_attached_close_env_off_map_inert_drain_closes_zero(
+    r3_fixture: dict[str, Any],
+) -> None:
+    """A1: with ATTACHED_CLOSE=0, maps stay empty and SIGTERM drain closes no pages."""
+    cdp_port = r3_fixture["cdp_port"]
+    fetch_port = r3_fixture["fetch_port"]
+    http_base = r3_fixture["http_base"]
+
+    child = _start_web_fetcher(
+        fetch_port, r3_fixture["cdp_url"], attached_close="0"
+    )
+    _json_post(
+        f"http://127.0.0.1:{fetch_port}/_r3/fetch",
+        {
+            "url": f"{http_base}/a",
+            "reuse_tab": True,
+            "session_key": "k",
+            "raw": True,
+        },
+    )
+    map_after = json.loads(
+        urllib.request.urlopen(
+            f"http://127.0.0.1:{fetch_port}/_r3/map", timeout=5
+        ).read()
+    )
+    assert map_after["ownership_map_size"] == 0
+    assert map_after["session_map_size"] == 0
+    assert not map_after.get("call_created")
+
+    before_term = _p_set(cdp_port)
+
+    _stop_process_group(child, signal.SIGTERM)
+    deadline = time.monotonic() + 95
+    while time.monotonic() < deadline:
+        if child.poll() is not None:
+            break
+        time.sleep(0.2)
+
+    assert _p_set(cdp_port) == before_term
+    assert r3_fixture["foreign_id"] in before_term
+
+
+def test_attached_close_in_flight_drain_skips_locked_owned(
+    r3_fixture: dict[str, Any],
+) -> None:
+    """A2: in-flight owned fetch holds lock; SIGTERM drain skips without closing."""
+    cdp_port = r3_fixture["cdp_port"]
+    fetch_port = r3_fixture["fetch_port"]
+    http_base = r3_fixture["http_base"]
+    http_srv: ThreadingHTTPServer = r3_fixture["http_srv"]
+    stall: _StallState = http_srv.stall_state  # type: ignore[attr-defined]
+
+    s0 = _p_set(cdp_port)
+    child = _start_web_fetcher(fetch_port, r3_fixture["cdp_url"], attached_close="1")
+    stall.release.clear()
+    stall.arrived.clear()
+    thread = threading.Thread(
+        target=lambda: _json_post(
+            f"http://127.0.0.1:{fetch_port}/_r3/fetch",
+            {"url": f"{http_base}/stall", "raw": True},
+            timeout=180,
+        ),
+        daemon=True,
+    )
+    thread.start()
+    if not stall.arrived.wait(timeout=30):
+        raise AssertionError("stall handler not reached")
+    s1 = _p_set(cdp_port)
+    o1 = next(iter(s1 - s0))
+    map_info = json.loads(
+        urllib.request.urlopen(
+            f"http://127.0.0.1:{fetch_port}/_r3/map", timeout=5
+        ).read()
+    )
+    assert map_info["ownership_map_size"] >= 1
+    assert o1 in map_info.get("call_created", [])
+
+    _stop_process_group(child, signal.SIGTERM)
+    deadline = time.monotonic() + 95
+    while time.monotonic() < deadline:
+        if child.poll() is not None:
+            break
+        time.sleep(0.2)
+
+    assert o1 in _p_set(cdp_port)
+    assert _url_of(cdp_port, o1).startswith("http")
+
+    stall.release.set()
+    thread.join(timeout=10)

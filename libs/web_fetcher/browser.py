@@ -29,6 +29,7 @@ from .owned_targets import (
     register_target,
     session_key_lock,
     target_id_of,
+    work_lock_for_owned_target,
 )
 
 logger = logging.getLogger(__name__)
@@ -80,7 +81,7 @@ async def _resolve_attached_page(
     """Pick or create a CDP page; return ``(page, target_id, created_this_call)``."""
     ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
 
-    if reuse_tab and session_key:
+    if reuse_tab and session_key and attached_close_enabled():
         async with session_key_lock(session_key):
             bound_id = lookup_session_target(session_key)
             if bound_id:
@@ -109,7 +110,7 @@ async def _resolve_attached_page(
 
     page = await ctx.new_page()
     target_id = await target_id_of(page)
-    if target_id:
+    if target_id and attached_close_enabled():
         register_target(target_id)
     return page, target_id, True
 
@@ -156,57 +157,70 @@ async def download_with_browser(
                 browser, url, reuse_tab=False, session_key=None
             )
 
-            try:
-                # Inline PDFs render in Chrome's viewer and never fire a download event;
-                # capture navigation response bytes before waiting on expect_download.
-                resp = await page.goto(url, timeout=timeout_ms, wait_until="commit")
-                if resp is not None:
-                    body = await resp.body()
-                    if _is_pdf_bytes(body):
-                        save_path.write_bytes(body)
-                        size = len(body)
-                        logger.info(
-                            "Captured inline PDF %s → %s (%d bytes)",
-                            url,
-                            save_path,
-                            size,
+            async def _download_body() -> dict[str, object]:
+                try:
+                    # Inline PDFs render in Chrome's viewer and never fire a download event;
+                    # capture navigation response bytes before waiting on expect_download.
+                    resp = await page.goto(url, timeout=timeout_ms, wait_until="commit")
+                    if resp is not None:
+                        body = await resp.body()
+                        if _is_pdf_bytes(body):
+                            save_path.write_bytes(body)
+                            size = len(body)
+                            logger.info(
+                                "Captured inline PDF %s → %s (%d bytes)",
+                                url,
+                                save_path,
+                                size,
+                            )
+                            return {
+                                "saved_to": str(save_path),
+                                "size": size,
+                                "url": resp.url,
+                            }
+
+                    async with page.expect_download(timeout=timeout_ms) as dl_info:
+                        await page.reload(timeout=timeout_ms, wait_until="commit")
+
+                    download = await dl_info.value
+                    await download.save_as(str(save_path))
+                    size = save_path.stat().st_size
+                    logger.info("Downloaded %s → %s (%d bytes)", url, save_path, size)
+                    return {
+                        "saved_to": str(save_path),
+                        "size": size,
+                        "url": download.url,
+                    }
+
+                except Exception:
+                    # Last resort: API fetch shares CDP context cookies, bypasses viewer shell.
+                    logger.info(
+                        "Download event failed for %s — trying context.request.get",
+                        url,
+                    )
+                    api_resp = await ctx.request.get(url, timeout=timeout_ms)
+                    if not api_resp.ok:
+                        raise RuntimeError(
+                            f"Download failed for {url}: HTTP {api_resp.status}"
                         )
-                        return {
-                            "saved_to": str(save_path),
-                            "size": size,
-                            "url": resp.url,
-                        }
-
-                async with page.expect_download(timeout=timeout_ms) as dl_info:
-                    await page.reload(timeout=timeout_ms, wait_until="commit")
-
-                download = await dl_info.value
-                await download.save_as(str(save_path))
-                size = save_path.stat().st_size
-                logger.info("Downloaded %s → %s (%d bytes)", url, save_path, size)
-                return {"saved_to": str(save_path), "size": size, "url": download.url}
-
-            except Exception:
-                # Last resort: API fetch shares CDP context cookies, bypasses viewer shell.
-                logger.info(
-                    "Download event failed for %s — trying context.request.get",
-                    url,
-                )
-                api_resp = await ctx.request.get(url, timeout=timeout_ms)
-                if not api_resp.ok:
-                    raise RuntimeError(
-                        f"Download failed for {url}: HTTP {api_resp.status}"
+                    body = await api_resp.body()
+                    if not _is_pdf_bytes(body):
+                        raise RuntimeError(
+                            f"Download failed for {url}: response is not a PDF "
+                            f"({len(body)} bytes)"
+                        )
+                    save_path.write_bytes(body)
+                    size = len(body)
+                    logger.info(
+                        "API fetched PDF %s → %s (%d bytes)", url, save_path, size
                     )
-                body = await api_resp.body()
-                if not _is_pdf_bytes(body):
-                    raise RuntimeError(
-                        f"Download failed for {url}: response is not a PDF "
-                        f"({len(body)} bytes)"
-                    )
-                save_path.write_bytes(body)
-                size = len(body)
-                logger.info("API fetched PDF %s → %s (%d bytes)", url, save_path, size)
-                return {"saved_to": str(save_path), "size": size, "url": url}
+                    return {"saved_to": str(save_path), "size": size, "url": url}
+
+            work_lock = work_lock_for_owned_target(target_id)
+            if work_lock is not None:
+                async with work_lock:
+                    return await _download_body()
+            return await _download_body()
         finally:
             if created and attached_close_enabled():
                 await close_owned_page(page, target_id)
@@ -290,7 +304,6 @@ async def fetch_with_browser(
                     reuse_tab=reuse_tab,
                     session_key=session_key,
                 )
-                ctx = page.context
             else:
                 ctx = await browser.new_context(
                     user_agent=(
@@ -303,83 +316,90 @@ async def fetch_with_browser(
                 if stealth_cfg:
                     await stealth_cfg.apply_stealth_async(page)
 
-            need_navigation = page.url != url
-            if need_navigation:
-                resp = await page.goto(
-                    url, timeout=timeout_ms, wait_until="domcontentloaded"
-                )
-            else:
-                resp = None
-            status = resp.status if resp else 0
-            html = await page.content()
-
-            cf_bypassed = await handle_cf_challenge(page, html, url, cf_wait_ms)
-            if cf_bypassed:
+            async def _fetch_body() -> BrowserResult:
+                need_navigation = page.url != url
+                if need_navigation:
+                    resp = await page.goto(
+                        url, timeout=timeout_ms, wait_until="domcontentloaded"
+                    )
+                else:
+                    resp = None
+                status = resp.status if resp else 0
                 html = await page.content()
 
-            download_meta: dict[str, Any] | None = None
-            action_failure: dict[str, Any] | None = None
+                cf_bypassed = await handle_cf_challenge(page, html, url, cf_wait_ms)
+                if cf_bypassed:
+                    html = await page.content()
 
-            if wait_for:
-                try:
-                    await apply_wait_for(page, wait_for)
-                except Exception as exc:
-                    logger.warning("wait_for failed for %s: %s", url, exc)
-                    action_failure = {
-                        "error": f"wait_for failed: {exc}",
-                        "failed_at": -1,
-                        "last_url": page.url,
-                    }
+                download_meta: dict[str, Any] | None = None
+                action_failure: dict[str, Any] | None = None
 
-            if actions and not action_failure:
-                download_meta, action_failure = await _run_actions(
-                    page, actions, save_to=save_to, timeout_ms=timeout_ms
-                )
-                html = await page.content()
+                if wait_for:
+                    try:
+                        await apply_wait_for(page, wait_for)
+                    except Exception as exc:
+                        logger.warning("wait_for failed for %s: %s", url, exc)
+                        action_failure = {
+                            "error": f"wait_for failed: {exc}",
+                            "failed_at": -1,
+                            "last_url": page.url,
+                        }
 
-            title = await page.title()
-            final_url = page.url
+                if actions and not action_failure:
+                    download_meta, action_failure = await _run_actions(
+                        page, actions, save_to=save_to, timeout_ms=timeout_ms
+                    )
+                    html = await page.content()
 
-            img_bytes, img_format = await maybe_screenshot(
-                page, screenshot, screenshot_format, screenshot_quality
-            )
+                title = await page.title()
+                final_url = page.url
 
-            saved_screenshot_to: str | None = None
-            if img_bytes and save_screenshot_to:
-                saved_screenshot_to = save_screenshot_file(
-                    img_bytes, save_screenshot_to
+                img_bytes, img_format = await maybe_screenshot(
+                    page, screenshot, screenshot_format, screenshot_quality
                 )
 
-            if selector and cf_bypassed and not action_failure:
-                extracted = await _extract_by_selector(page, selector)
-                if extracted:
-                    return BrowserResult(
-                        url=final_url,
-                        title=title,
-                        content=extracted,
-                        status=status,
-                        cf_bypassed=cf_bypassed,
-                        is_html=False,
-                        screenshot=img_bytes,
-                        screenshot_format=img_format,
-                        saved_screenshot_to=saved_screenshot_to,
-                        download=download_meta,
-                        action_failure=action_failure,
+                saved_screenshot_to: str | None = None
+                if img_bytes and save_screenshot_to:
+                    saved_screenshot_to = save_screenshot_file(
+                        img_bytes, save_screenshot_to
                     )
 
-            return BrowserResult(
-                url=final_url,
-                title=title,
-                content=html,
-                status=status,
-                cf_bypassed=cf_bypassed,
-                is_html=True,
-                screenshot=img_bytes,
-                screenshot_format=img_format,
-                saved_screenshot_to=saved_screenshot_to,
-                download=download_meta,
-                action_failure=action_failure,
-            )
+                if selector and cf_bypassed and not action_failure:
+                    extracted = await _extract_by_selector(page, selector)
+                    if extracted:
+                        return BrowserResult(
+                            url=final_url,
+                            title=title,
+                            content=extracted,
+                            status=status,
+                            cf_bypassed=cf_bypassed,
+                            is_html=False,
+                            screenshot=img_bytes,
+                            screenshot_format=img_format,
+                            saved_screenshot_to=saved_screenshot_to,
+                            download=download_meta,
+                            action_failure=action_failure,
+                        )
+
+                return BrowserResult(
+                    url=final_url,
+                    title=title,
+                    content=html,
+                    status=status,
+                    cf_bypassed=cf_bypassed,
+                    is_html=True,
+                    screenshot=img_bytes,
+                    screenshot_format=img_format,
+                    saved_screenshot_to=saved_screenshot_to,
+                    download=download_meta,
+                    action_failure=action_failure,
+                )
+
+            owned_lock = work_lock_for_owned_target(target_id)
+            if owned_lock is not None:
+                async with owned_lock:
+                    return await _fetch_body()
+            return await _fetch_body()
         finally:
             retain_session = bool(reuse_tab and session_key)
             if (

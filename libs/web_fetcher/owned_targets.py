@@ -82,7 +82,7 @@ def _session_lock(key: str) -> asyncio.Lock:
 
 def register_target(target_id: str) -> None:
     """Record *target_id* as owned after successful page/target creation."""
-    if not target_id:
+    if not target_id or not attached_close_enabled():
         return
     if target_id not in _targets:
         _targets[target_id] = _TargetRecord()
@@ -177,6 +177,16 @@ async def target_id_of(page: Any) -> str | None:
     return None
 
 
+def work_lock_for_owned_target(target_id: str | None) -> asyncio.Lock | None:
+    """Return the per-target work lock when *target_id* is owned, else None."""
+    if not target_id or not is_owned(target_id):
+        return None
+    record = _targets.get(target_id)
+    if record is None:
+        return None
+    return record.lock
+
+
 async def drain_owned_targets(
     cdp_url: str,
     *,
@@ -187,6 +197,9 @@ async def drain_owned_targets(
     Iterates **map keys only**; skips keys whose per-target lock is held.
     Chrome unreachable → no-op. Returns count of targets closed.
     """
+    if not attached_close_enabled():
+        return 0
+
     if deadline is None:
         deadline = time.monotonic() + float(DRAIN_STOP_BUDGET_SEC)
 
