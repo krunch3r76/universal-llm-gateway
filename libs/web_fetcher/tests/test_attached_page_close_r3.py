@@ -363,8 +363,10 @@ def test_web_fetcher_abrupt_loss_resets_map_prior_targets_foreign(
             f"http://127.0.0.1:{fetch_port}/_r3/map", timeout=5
         ).read()
     )
-    created = set(after_lc.get("call_created", []))
-    destroyed = set(after_lc.get("call_destroyed", []))
+    created = set(after_lc.get("call_created", [])) - set(lc.get("call_created", []))
+    destroyed = set(after_lc.get("call_destroyed", [])) - set(
+        lc.get("call_destroyed", [])
+    )
     assert created and created == destroyed
     n1 = next(iter(created))
     assert n1 not in before
