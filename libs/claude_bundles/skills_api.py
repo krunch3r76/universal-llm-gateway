@@ -22,6 +22,12 @@ _BETA = "skills-2025-10-02"
 _MAX_DESCRIPTION_LEN = MAX_CLAUDE_AI_DESCRIPTION_LEN
 
 
+def adapt_delivery_skill_md(text: str, *, slug: str) -> str:
+    """Adapt rendered delivery SKILL.md for Customize-equivalent upload bytes."""
+    adapted, _ = adapt_skill_md_for_claude_ai(text, slug=slug)
+    return adapted
+
+
 def default_headers(api_key: str) -> dict[str, str]:
     return {
         "x-api-key": api_key,
