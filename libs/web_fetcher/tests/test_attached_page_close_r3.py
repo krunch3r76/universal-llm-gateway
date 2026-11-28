@@ -95,7 +95,18 @@ class _StallState:
     release = threading.Event()
 
 
-def _make_http_server(port: int) -> ThreadingHTTPServer:
+def _second_loopback_host() -> str:
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.2", 0))
+        return "127.0.0.2"
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        probe.close()
+
+
+def _make_http_server(port: int, *, host: str = "127.0.0.1") -> ThreadingHTTPServer:
     stall = _StallState()
 
     class Handler(BaseHTTPRequestHandler):
@@ -122,7 +133,7 @@ def _make_http_server(port: int) -> ThreadingHTTPServer:
         def log_message(self, *_args: Any) -> None:
             return
 
-    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    srv = ThreadingHTTPServer((host, port), Handler)
     srv.stall_state = stall  # type: ignore[attr-defined]
     thread = threading.Thread(target=srv.serve_forever, daemon=True)
     thread.start()
@@ -199,17 +210,38 @@ def _start_web_fetcher(
     return proc
 
 
+def _pids_in_pgid(pgid: int) -> list[int]:
+    result = subprocess.run(
+        ["ps", "-o", "pid=", "-g", str(pgid)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return [int(line) for line in result.stdout.split() if line.strip().isdigit()]
+
+
 def _stop_process_group(
     proc: subprocess.Popen[bytes], sig: int = signal.SIGKILL
 ) -> None:
+    """Signal the child's process group and wait for exit.
+
+    Jupiter ``web-fetcher.service`` sets ``TimeoutStopUSec=90``. SIGTERM sends
+    wait up to 90s before SIGKILL escalation; callers need not wait the full
+    budget when the child exits sooner. Abrupt SIGKILL uses a 30s reap wait only.
+    """
     try:
         os.killpg(proc.pid, sig)
     except ProcessLookupError:
         return
+    wait_s = 90.0 if sig == signal.SIGTERM else 30.0
     try:
-        proc.wait(timeout=30)
+        proc.wait(timeout=wait_s)
     except subprocess.TimeoutExpired:
-        os.killpg(proc.pid, signal.SIGKILL)
+        if sig != signal.SIGKILL:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                return
         proc.wait(timeout=10)
 
 
@@ -283,7 +315,7 @@ def _url_of(cdp_port: int, target_id: str) -> str:
 def test_web_fetcher_abrupt_loss_resets_map_prior_targets_foreign(
     r3_fixture: dict[str, Any], case: str
 ) -> None:
-    """Abrupt child loss: map resets; foreign and orphan targets survive."""
+    """Abrupt child loss resets the map; foreign/orphan targets survive (no reclamation)."""
     cdp_port = r3_fixture["cdp_port"]
     fetch_port = r3_fixture["fetch_port"]
     http_base = r3_fixture["http_base"]
@@ -330,7 +362,9 @@ def test_web_fetcher_abrupt_loss_resets_map_prior_targets_foreign(
         o1 = next(iter(s1 - s0))
 
     assert o1 in _p_set(cdp_port)
+    child_a_pgid = child_a.pid
     _stop_process_group(child_a, signal.SIGKILL)
+    assert _pids_in_pgid(child_a_pgid) == []
     stall.release.set()
     if case == "default_in_flight":
         thread.join(timeout=10)
@@ -350,7 +384,6 @@ def test_web_fetcher_abrupt_loss_resets_map_prior_targets_foreign(
     assert map_info["session_map_size"] == 0
     assert _p_set(cdp_port) == s1
 
-    before = _p_set(cdp_port)
     lc = json.loads(
         urllib.request.urlopen(
             f"http://127.0.0.1:{fetch_port}/_r3/map", timeout=5
@@ -369,9 +402,11 @@ def test_web_fetcher_abrupt_loss_resets_map_prior_targets_foreign(
     destroyed = set(after_lc.get("call_destroyed", [])) - set(
         lc.get("call_destroyed", [])
     )
-    assert created and created == destroyed
+    assert len(created) == 1
     n1 = next(iter(created))
-    assert n1 not in before
+    assert created == {n1}
+    assert destroyed == {n1}
+    assert n1 not in s1
 
     s3 = _p_set(cdp_port)
     assert s3 == s1
@@ -389,18 +424,21 @@ def test_web_fetcher_graceful_shutdown_closes_owned_not_foreign(
 ) -> None:
     """SIGTERM drain closes owned session pages; foreign pages stay open."""
     cdp_port = r3_fixture["cdp_port"]
+    host2 = _second_loopback_host()
     http_port2 = _free_port()
-    http_srv2 = _make_http_server(http_port2)
+    http_srv2 = _make_http_server(http_port2, host=host2)
     http_base1 = r3_fixture["http_base"]
-    http_base2 = f"http://127.0.0.1:{http_port2}"
+    http_base2 = f"http://{host2}:{http_port2}"
     fetch_port = _free_port()
 
     foreign1 = r3_fixture["foreign_id"]
     foreign2 = _open_cdp_page(cdp_port, f"{http_base2}/operator")
+    if host2 == "127.0.0.1":
+        pytest.skip("no distinct loopback alias for second host")
+    child = _start_web_fetcher(fetch_port, r3_fixture["cdp_url"])
     s0 = _p_set(cdp_port)
     assert foreign1 in s0 and foreign2 in s0
 
-    child = _start_web_fetcher(fetch_port, r3_fixture["cdp_url"])
     _json_post(
         f"http://127.0.0.1:{fetch_port}/_r3/fetch",
         {
@@ -410,6 +448,8 @@ def test_web_fetcher_graceful_shutdown_closes_owned_not_foreign(
             "raw": True,
         },
     )
+    mid = _p_set(cdp_port)
+    o1 = next(iter(mid - s0))
     _json_post(
         f"http://127.0.0.1:{fetch_port}/_r3/fetch",
         {
@@ -420,15 +460,20 @@ def test_web_fetcher_graceful_shutdown_closes_owned_not_foreign(
         },
     )
     after_fetch = _p_set(cdp_port)
-    assert len(after_fetch - s0) == 2
+    o2 = next(iter(after_fetch - mid))
+    assert after_fetch == s0 | {o1, o2}
 
+    stop_deadline = time.monotonic() + 90.0
     _stop_process_group(child, signal.SIGTERM)
-    deadline = time.monotonic() + 95
-    while time.monotonic() < deadline:
+    while time.monotonic() < stop_deadline:
         if child.poll() is not None:
             break
         time.sleep(0.2)
-    assert child.returncode is not None
+    assert child.poll() is not None, "child did not exit within Jupiter stop budget"
+    assert child.returncode in (
+        0,
+        -signal.SIGTERM,
+    ), f"expected clean stop exit after drain, got {child.returncode}"
 
     s2 = _p_set(cdp_port)
     assert s2 == s0
