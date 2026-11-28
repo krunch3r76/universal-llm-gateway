@@ -146,6 +146,62 @@ def _clear_dispatch_ledger_nested_cache() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _giw_confinement_hermetic_shim(
+    monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
+) -> None:
+    """Default tests bypass live confinement; harness module opts in via marker."""
+    if request.node.get_closest_marker("confinement_harness"):
+        return
+    from pathlib import Path
+
+    from services.git_integration_worker.confinement import admission as adm
+
+    def _identity_tail(tail: list[str], *, dispatch_id: str | None = None):
+        report = Path(tempfile.mkstemp(suffix=".json")[1])
+        return tail, Path(report)
+
+    import subprocess as _subprocess
+
+    def _noop_probe(**_: object) -> None:
+        return None
+
+    def _direct_run(tail, **kwargs):
+        env = kwargs.get("env")
+        if env is None:
+            # land-gate tails carry env via ``/usr/bin/env`` assignments; unwrap.
+            if tail and tail[0] == "/usr/bin/env":
+                i = 1
+                env_dict = __import__("os").environ.copy()
+                while i < len(tail) and "=" in tail[i]:
+                    key, _, val = tail[i].partition("=")
+                    env_dict[key] = val
+                    i += 1
+                tail = tail[i:]
+            else:
+                env_dict = __import__("os").environ.copy()
+        else:
+            env_dict = env
+        return _subprocess.run(
+            tail,
+            cwd=kwargs.get("cwd"),
+            capture_output=kwargs.get("capture_output", False),
+            text=kwargs.get("text", False),
+            timeout=kwargs.get("timeout"),
+            check=False,
+            env=env_dict,
+        )
+
+    monkeypatch.setattr(adm, "ensure_confinement_probe", _noop_probe)
+    monkeypatch.setattr(adm, "confined_bridge_command", _identity_tail)
+    monkeypatch.setattr(adm, "attest_confinement_spawn", lambda *a, **k: (0, 1))
+    monkeypatch.setattr(adm, "confined_subprocess_run", _direct_run)
+    import services.git_integration_worker.giw_land_pytest as land_pytest
+
+    monkeypatch.setattr(land_pytest, "ensure_confinement_probe", _noop_probe)
+    monkeypatch.setattr(land_pytest, "confined_subprocess_run", _direct_run)
+
+
+@pytest.fixture(autouse=True)
 def house_watch_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     from implement_admission.house_testing import isolate_watch_dir
 

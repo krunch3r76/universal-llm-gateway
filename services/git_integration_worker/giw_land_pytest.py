@@ -14,6 +14,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+from services.git_integration_worker.confinement.admission import (
+    confined_subprocess_run,
+    ensure_confinement_probe,
+    tail_with_worktree_env,
+)
+
 _DEFAULT_PER_TEST_TIMEOUT_S = 120
 _DEFAULT_SESSION_TIMEOUT_S = 900
 _PROBE_MODULES = (
@@ -90,16 +96,16 @@ def run_module_origin_proof(
     env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Subprocess proof that probe modules load from *worktree*."""
+    ensure_confinement_probe()
     exe = str(python or universal_python())
     merged = env if env is not None else worktree_first_environ(worktree)
-    return subprocess.run(
-        [exe, "-c", _proof_source()],
+    tail = tail_with_worktree_env([exe, "-c", _proof_source()], merged)
+    return confined_subprocess_run(
+        tail,
         cwd=str(worktree.resolve()),
         capture_output=True,
         text=True,
         timeout=60.0,
-        check=False,
-        env=merged,
     )
 
 
@@ -114,6 +120,7 @@ def run_land_gate_pytest(
     wt = worktree.resolve()
     exe = python or universal_python()
     env = worktree_first_environ(wt)
+    ensure_confinement_probe()
     proof = run_module_origin_proof(wt, python=exe, env=env)
     if proof.returncode != 0:
         return subprocess.CompletedProcess(
@@ -125,15 +132,14 @@ def run_land_gate_pytest(
     cmd: list[str] = [str(exe), "-m", "pytest", *pytest_timeout_argv(), *pytest_argv]
     if basetemp is not None:
         cmd.extend(["--basetemp", basetemp])
+    tail = tail_with_worktree_env(cmd, env)
     try:
-        proc = subprocess.run(
-            cmd,
+        proc = confined_subprocess_run(
+            tail,
             cwd=str(wt),
             capture_output=True,
             text=True,
             timeout=float(land_gate_pytest_session_timeout_s()),
-            check=False,
-            env=env,
         )
         proof_tail = proof.stderr or ""
         if proc.stderr:
