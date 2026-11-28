@@ -520,6 +520,44 @@ def test_score_resurface_in_turns_respects_cutoff() -> None:
     )
 
 
+def test_score_resurface_checks_house_paste_lane(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Attended G5 bus witness reads lane:paste when house thread has no resurface."""
+    from implement_admission.conductor_witness_g5 import _score_resurface_for_attended_g5
+
+    class _PasteLaneBus:
+        def has_score_resurface_after(
+            self,
+            *,
+            thread_id: str,
+            after_written_at: str | None,
+            **kwargs: object,
+        ) -> str:
+            _ = after_written_at, kwargs
+            return "found" if thread_id == "25476" else "not_found"
+
+    monkeypatch.setattr(
+        "implement_admission.conductor_witness_g5._paste_lane_for_house",
+        lambda _house: "25476",
+    )
+    deps = FoldDeps(
+        cortex=_StubCortex(),
+        bus=_PasteLaneBus(),
+        summon_mode="attended",
+        summoning_thread_id="25433",
+    )
+    read, thread_id = _score_resurface_for_attended_g5(
+        deps,
+        after_written_at=None,
+        slug="mcp-skills-tasks-elicitation",
+        exec_id=None,
+        review_sha=None,
+    )
+    assert read == "found"
+    assert thread_id == "25476"
+
+
 def test_score_resurface_in_turns_binds_slug_and_exec() -> None:
     turns = [
         {

@@ -51,6 +51,52 @@ def normalize_resurface_read(raw: object) -> str:
     return "unknown"
 
 
+def _paste_lane_for_house(house_thread_id: str | None) -> str | None:
+    """Active lane:paste child for a role:root summoning house, when resolvable."""
+    house = (house_thread_id or "").strip()
+    if not house:
+        return None
+    try:
+        from agent_bus_store.house_paste_lane_gate import paste_lane_for
+
+        paste = paste_lane_for(house)
+    except Exception:
+        return None
+    return str(paste).strip() if paste else None
+
+
+def _score_resurface_for_attended_g5(
+    deps: FoldDeps,
+    *,
+    after_written_at: str | None,
+    slug: str,
+    exec_id: str | None,
+    review_sha: str | None,
+) -> tuple[str, str | None]:
+    """Return (read, thread_id) for attended G5 bus half (house + paste lane)."""
+    if deps.bus is None or not deps.summoning_thread_id:
+        return "unknown", None
+    house = deps.summoning_thread_id.strip()
+    threads: list[str] = [house]
+    paste = _paste_lane_for_house(house)
+    if paste and paste not in threads:
+        threads.append(paste)
+    for thread_id in threads:
+        raw = deps.bus.has_score_resurface_after(
+            thread_id=thread_id,
+            after_written_at=after_written_at,
+            slug=slug,
+            exec_id=exec_id,
+            review_sha=review_sha,
+        )
+        read = normalize_resurface_read(raw)
+        if read == "found":
+            return read, thread_id
+        if read == "unknown":
+            return read, None
+    return "not_found", None
+
+
 def g5_implement_witness(
     *,
     tip_body: str,
@@ -234,21 +280,19 @@ def hang_g5_witness(
     summon = (deps.summon_mode or "").strip().lower().replace("-", "_")
     if summon != "attended":
         return implement
-    if deps.bus is None or not deps.summoning_thread_id:
-        return None
     after = _g3_journal_written_at(slug, files_root=files_root)
     exec_id, review_sha = tip_ratify_pins(tip_body)
-    raw = deps.bus.has_score_resurface_after(
-        thread_id=deps.summoning_thread_id,
+    resurface_read, resurface_thread = _score_resurface_for_attended_g5(
+        deps,
         after_written_at=after,
         slug=slug,
         exec_id=exec_id,
         review_sha=review_sha,
     )
-    if normalize_resurface_read(raw) != "found" or implement is None:
+    if resurface_read != "found" or implement is None or resurface_thread is None:
         return None
     return Witness(
         row="G5",
         source="bus:SCORE_RESURFACE",
-        detail=f"{deps.summoning_thread_id};{implement.source}:{implement.detail}",
+        detail=f"{resurface_thread};{implement.source}:{implement.detail}",
     )
