@@ -110,7 +110,7 @@ def _make_http_server(port: int, *, host: str = "127.0.0.1") -> ThreadingHTTPSer
     stall = _StallState()
 
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:
+        def do_GET(self) -> None:  # noqa: N802
             if self.path.startswith("/stall"):
                 stall.arrived.set()
                 stall.release.wait(timeout=120)
