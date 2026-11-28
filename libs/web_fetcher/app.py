@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import time
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -26,6 +27,18 @@ from .browser import (
     download_with_browser,
     fetch_with_browser,
     is_cf_challenge,
+)
+from .owned_targets import (
+    DRAIN_STOP_BUDGET_SEC,
+    consume_target_lifecycle,
+    drain_owned_targets,
+    ownership_map_size,
+    session_map_size,
+    target_id_of,
+    unregister_target,
+)
+from .owned_targets import (
+    close_session as close_session_target,
 )
 
 logger = logging.getLogger(__name__)
@@ -72,15 +85,38 @@ class FetchRequest(BaseModel):
     list_tabs: bool = False
 
 
+class _R3HarnessFetchRequest(BaseModel):
+    """Harness-only fetch body (not MCP / not public API)."""
+
+    url: str
+    reuse_tab: bool = False
+    session_key: str | None = None
+    raw: bool = True
+
+
 def create_app(*, headless: bool | None = None) -> FastAPI:
     """Build and return the web-fetcher FastAPI application."""
+    cdp_url_holder: list[str | None] = [
+        os.environ.get("BROWSER_CDP_URL", "").strip() or None
+    ]
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        yield
+        if cdp_url_holder[0]:
+            await drain_owned_targets(
+                cdp_url_holder[0],
+                deadline=time.monotonic() + float(DRAIN_STOP_BUDGET_SEC),
+            )
+
     app = FastAPI(
         title="Web Fetcher",
         description="Browser-based web fetching with Cloudflare bypass",
+        lifespan=lifespan,
     )
     semaphore = asyncio.Semaphore(_MAX_CONCURRENT_BROWSER)
     rate_log: list[float] = []
-    cdp_url = os.environ.get("BROWSER_CDP_URL", "").strip() or None
+    cdp_url = cdp_url_holder[0]
 
     @app.get("/health")
     async def health() -> dict[str, Any]:
@@ -90,6 +126,65 @@ def create_app(*, headless: bool | None = None) -> FastAPI:
             "headless": headless,
             "cdp_url_configured": bool(cdp_url),
         }
+
+    if os.environ.get("WEB_FETCHER_R3_TEST_HOOKS", "").strip() == "1":
+
+        @app.get("/_r3/map")
+        async def r3_map_debug() -> dict[str, Any]:
+            created, destroyed = consume_target_lifecycle()
+            return {
+                "ownership_map_size": ownership_map_size(),
+                "session_map_size": session_map_size(),
+                "call_created": sorted(created),
+                "call_destroyed": sorted(destroyed),
+            }
+
+        @app.post("/_r3/fetch")
+        async def r3_harness_fetch(req: _R3HarnessFetchRequest) -> dict[str, Any]:
+            if not cdp_url:
+                return {"error": "BROWSER_CDP_URL not configured", "url": req.url}
+            async with semaphore:
+                try:
+                    result = await fetch_with_browser(
+                        req.url,
+                        cdp_url=cdp_url,
+                        headless=headless,
+                        reuse_tab=req.reuse_tab,
+                        session_key=req.session_key,
+                    )
+                except Exception as exc:
+                    return {"error": str(exc), "url": req.url}
+                return {
+                    "url": result.url,
+                    "title": result.title,
+                    "method": "browser",
+                }
+
+        @app.post("/_r3/close_session")
+        async def close_session_route(body: dict[str, Any]) -> dict[str, Any]:
+            key = str(body.get("session_key") or "").strip()
+            if not key:
+                return {"ok": False, "error": "session_key required"}
+            if not cdp_url:
+                return {"ok": False, "error": "BROWSER_CDP_URL not configured"}
+            tid = await close_session_target(key)
+            if not tid:
+                return {"ok": True, "session_key": key, "closed": False}
+            try:
+                from playwright.async_api import async_playwright
+
+                async with async_playwright() as p:
+                    browser = await p.chromium.connect_over_cdp(cdp_url)
+                    for ctx in browser.contexts:
+                        for page in ctx.pages:
+                            if await target_id_of(page) == tid:
+                                if not page.is_closed():
+                                    await page.close()
+                                break
+            except Exception as exc:
+                logger.warning("close_session CDP close failed: %s", exc)
+            unregister_target(tid)
+            return {"ok": True, "session_key": key, "closed": True}
 
     @app.post("/fetch", openapi_extra=x_mcp("fetch", tool="web_fetcher", pipeline=True))
     async def fetch(req: FetchRequest) -> dict[str, Any]:

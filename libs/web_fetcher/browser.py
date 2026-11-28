@@ -19,6 +19,17 @@ from urllib.parse import urlparse
 
 from .actions import apply_wait_for, execute_action
 from .cloudflare import handle_cf_challenge, is_cf_challenge
+from .owned_targets import (
+    attached_close_enabled,
+    begin_call_lifecycle,
+    bind_session,
+    close_owned_page,
+    drop_session_binding,
+    lookup_session_target,
+    register_target,
+    session_key_lock,
+    target_id_of,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +70,50 @@ def _is_pdf_bytes(body: bytes) -> bool:
     return len(body) >= 4 and body[:4] == b"%PDF"
 
 
+async def _resolve_attached_page(
+    browser: Any,
+    url: str,
+    *,
+    reuse_tab: bool = False,
+    session_key: str | None = None,
+) -> tuple[Any, str | None, bool]:
+    """Pick or create a CDP page; return ``(page, target_id, created_this_call)``."""
+    ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
+
+    if reuse_tab and session_key:
+        async with session_key_lock(session_key):
+            bound_id = lookup_session_target(session_key)
+            if bound_id:
+                for page in ctx.pages:
+                    tid = await target_id_of(page)
+                    if tid == bound_id:
+                        return page, bound_id, False
+                # Stale id — drop binding; do not re-bind orphan.
+                drop_session_binding(session_key)
+
+            page = await ctx.new_page()
+            target_id = await target_id_of(page)
+            if target_id:
+                register_target(target_id)
+                bind_session(session_key, target_id)
+            return page, target_id, True
+
+    if not attached_close_enabled():
+        existing_page = next(
+            (pg for pg in ctx.pages if _same_host(pg.url, url)),
+            None,
+        )
+        if existing_page is not None:
+            tid = await target_id_of(existing_page)
+            return existing_page, tid, False
+
+    page = await ctx.new_page()
+    target_id = await target_id_of(page)
+    if target_id:
+        register_target(target_id)
+    return page, target_id, True
+
+
 async def download_with_browser(
     url: str,
     *,
@@ -87,14 +142,19 @@ async def download_with_browser(
     save_path = pathlib.Path(save_to)
     save_path.parent.mkdir(parents=True, exist_ok=True)
 
+    begin_call_lifecycle()
     async with async_playwright() as p:
         browser = await p.chromium.connect_over_cdp(cdp_url)
+        target_id: str | None = None
+        created = False
         try:
             ctx = (
                 browser.contexts[0] if browser.contexts else await browser.new_context()
             )
             await ctx.grant_permissions([])
-            page = await ctx.new_page()
+            page, target_id, created = await _resolve_attached_page(
+                browser, url, reuse_tab=False, session_key=None
+            )
 
             try:
                 # Inline PDFs render in Chrome's viewer and never fire a download event;
@@ -145,13 +205,11 @@ async def download_with_browser(
                     )
                 save_path.write_bytes(body)
                 size = len(body)
-                logger.info(
-                    "API fetched PDF %s → %s (%d bytes)", url, save_path, size
-                )
+                logger.info("API fetched PDF %s → %s (%d bytes)", url, save_path, size)
                 return {"saved_to": str(save_path), "size": size, "url": url}
         finally:
-            if not page.is_closed():
-                await page.close()
+            if created and attached_close_enabled():
+                await close_owned_page(page, target_id)
 
 
 async def fetch_with_browser(
@@ -169,6 +227,8 @@ async def fetch_with_browser(
     actions: list[dict[str, Any]] | None = None,
     save_to: str | None = None,
     save_screenshot_to: str | None = None,
+    reuse_tab: bool = False,
+    session_key: str | None = None,
 ) -> BrowserResult:
     """Fetch *url* with Chromium + stealth patches, optionally driving an action sequence.
 
@@ -209,8 +269,11 @@ async def fetch_with_browser(
     if headless is None:
         headless = not bool(os.environ.get("DISPLAY"))
 
+    begin_call_lifecycle()
     async with async_playwright() as p:
         attached_browser = bool(cdp_url)
+        target_id: str | None = None
+        created_this_call = False
         if cdp_url:
             logger.info("Attaching to live Chrome via CDP: %s", cdp_url)
             browser = await p.chromium.connect_over_cdp(cdp_url)
@@ -221,18 +284,13 @@ async def fetch_with_browser(
             )
         try:
             if attached_browser:
-                ctx = (
-                    browser.contexts[0]
-                    if browser.contexts
-                    else await browser.new_context()
+                page, target_id, created_this_call = await _resolve_attached_page(
+                    browser,
+                    url,
+                    reuse_tab=reuse_tab,
+                    session_key=session_key,
                 )
-                existing_page = next(
-                    (pg for pg in ctx.pages if _same_host(pg.url, url)),
-                    None,
-                )
-                page = (
-                    existing_page if existing_page is not None else await ctx.new_page()
-                )
+                ctx = page.context
             else:
                 ctx = await browser.new_context(
                     user_agent=(
@@ -323,6 +381,14 @@ async def fetch_with_browser(
                 action_failure=action_failure,
             )
         finally:
+            retain_session = bool(reuse_tab and session_key)
+            if (
+                attached_browser
+                and created_this_call
+                and attached_close_enabled()
+                and not retain_session
+            ):
+                await close_owned_page(page, target_id)
             if not attached_browser:
                 await browser.close()
 
