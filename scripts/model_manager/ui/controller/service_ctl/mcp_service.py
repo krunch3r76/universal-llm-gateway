@@ -70,6 +70,45 @@ async def sync_and_restart_mcp(root: Path, *, no_cache: bool = False) -> str:
     return f"MCP server synced and restarted.\n{text}"
 
 
+async def promote_mcp_accepted_pair(root: Path) -> str:
+    """Promote provisional acceptance into last-healthy (non-blocking on sync lock)."""
+    script = root / "scripts" / "sync-and-restart-mcp.sh"
+    if not script.is_file():
+        return f"Script not found: {script}"
+    if mcp_compose_args(root) is None:
+        return "Compose file not found: docker/compose/mcp-server.yml"
+    env = build_mcp_env(root)
+    import sys
+
+    data_dir = (env.get("MCP_DATA_DIR") or "").strip()
+    if not data_dir:
+        return "MCP_DATA_DIR missing from MCP config exports"
+    cmd = [
+        sys.executable,
+        "-m",
+        "deploy_identity.mcp_restart_gate",
+        "--workspace-root",
+        str(root),
+        "--mcp-data-dir",
+        data_dir,
+        "promote-accepted-pair",
+    ]
+    proc = await asyncio.create_subprocess_exec(
+        *cmd,
+        stdin=_DETACHED_STDIN,
+        env=env,
+        cwd=str(root),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    out = await proc.communicate()
+    text = out[0].decode(errors="replace") if out[0] else ""
+    if proc.returncode != 0:
+        logger.error("MCP promotion failed (exit %d):\n%s", proc.returncode, text)
+        raise RuntimeError(f"MCP promotion failed (exit {proc.returncode}).\n{text}")
+    return f"MCP accepted pair promoted.\n{text}"
+
+
 async def restore_mcp_from_last_healthy(root: Path) -> str:
     """Roll the running healthy container back to the recorded last-healthy pair."""
     script = root / "scripts" / "sync-and-restart-mcp.sh"

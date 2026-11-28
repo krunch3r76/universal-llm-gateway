@@ -152,6 +152,49 @@ def test_source_tree_sha_stable_empty_libs(tmp_path: Path) -> None:
     assert h1 == h2
 
 
+def test_source_tree_sha_cli_emits_single_digest_line(tmp_path: Path) -> None:
+    import re
+    import subprocess
+    import sys
+
+    (tmp_path / "libs").mkdir()
+    (tmp_path / "services" / "mcp-server").mkdir(parents=True)
+    gate_py = Path(__file__).resolve().parent / "mcp_restart_gate.py"
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(gate_py),
+            "--workspace-root",
+            str(tmp_path),
+            "source-tree-sha",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+    assert len(lines) == 1, proc.stdout
+    assert re.fullmatch(r"[0-9a-f]{64}", lines[0])
+
+
+def test_probe_container_stamp_snapshot_unknown_on_exec_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from deploy_identity.mcp_restart_gate import probe_container_stamp_snapshot
+
+    def _fail(*_a: object, **_k: object) -> _Proc:
+        return _Proc(1)
+
+    monkeypatch.setattr(
+        "deploy_identity.mcp_restart_gate.subprocess.run",
+        _fail,
+    )
+    state, payload = probe_container_stamp_snapshot()
+    assert state == "unknown"
+    assert payload == b""
+
+
 class _Proc:
     def __init__(self, returncode: int, stdout: str = "", stderr: str = "") -> None:
         self.returncode = returncode

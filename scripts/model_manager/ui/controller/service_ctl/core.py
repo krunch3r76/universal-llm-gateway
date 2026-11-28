@@ -552,6 +552,10 @@ class ServiceController:
         """Healthy-but-bad rollback: retag recorded image and replay last-healthy tree."""
         return await mcp_service.restore_mcp_from_last_healthy(self._root)
 
+    async def promote_mcp_accepted_pair(self) -> str:
+        """Promote staged MCP generation after sync acceptance (deferred promotion)."""
+        return await mcp_service.promote_mcp_accepted_pair(self._root)
+
     async def sync_restart_mcp(self, *, no_cache: bool = False) -> str:
         """Sync MCP source and restart — alias of ``start_mcp`` / fleet deploy path."""
         return await mcp_service.sync_and_restart_mcp(self._root, no_cache=no_cache)

@@ -1479,6 +1479,59 @@ def wait_for_healthy(timeout_s: int = HEALTH_WAIT_S) -> int:
         time.sleep(2)
 
 
+StampSnapshotState = Literal["present", "absent", "unknown"]
+
+
+def probe_container_stamp_snapshot(
+    container: str = CONTAINER_NAME,
+) -> tuple[StampSnapshotState, bytes]:
+    """Classify container stamp: unknown when docker fails (not the same as absent)."""
+    proc = subprocess.run(
+        ["docker", "exec", container, "true"],
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        return "unknown", b""
+    proc = subprocess.run(
+        ["docker", "exec", container, "test", "-f", "/app/.source_sync_stamp"],
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if proc.returncode == 1:
+        return "absent", b""
+    if proc.returncode != 0:
+        return "unknown", b""
+    proc = subprocess.run(
+        ["docker", "exec", container, "cat", "/app/.source_sync_stamp"],
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        return "unknown", b""
+    return "present", proc.stdout
+
+
+def container_path_state(
+    container: str, rel: str
+) -> Literal["present", "absent", "unknown"]:
+    """Return path presence under /app; unknown on docker error (not absent)."""
+    proc = subprocess.run(
+        ["docker", "exec", container, "test", "-e", f"/app/{rel}"],
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if proc.returncode == 0:
+        return "present"
+    if proc.returncode == 1:
+        return "absent"
+    return "unknown"
+
+
 def read_container_stamp_sha(container: str = CONTAINER_NAME) -> str | None:
     from deploy_identity.code_version import read_stamp_sha
 
@@ -1587,6 +1640,8 @@ def _cli() -> int:
     sub = parser.add_subparsers(dest="op", required=True)
 
     sub.add_parser("source-tree-sha")
+    p_snap = sub.add_parser("write-stamp-snapshot")
+    p_snap.add_argument("dest", type=Path)
     sub.add_parser("snapshot-if-healthy")
     p_probe = sub.add_parser("import-probe")
     p_probe.add_argument("--image", default=LOCAL_IMAGE)
@@ -1629,7 +1684,13 @@ def _cli() -> int:
     )
 
     if args.op == "source-tree-sha":
-        print(source_tree_sha(root))
+        sys.stdout.write(f"{source_tree_sha(root)}\n")
+        return 0
+    if args.op == "write-stamp-snapshot":
+        state, payload = probe_container_stamp_snapshot()
+        if state == "unknown":
+            return 1
+        args.dest.write_bytes(payload)
         return 0
     if args.op == "snapshot-if-healthy":
         return publish_snapshot_from_container(root, mcp_data)
@@ -1714,5 +1775,27 @@ def _cli() -> int:
     return 2
 
 
+def _reexec_argv_without_package() -> list[str] | None:
+    """Re-run this module as a script so ``source-tree-sha`` stdout stays one line."""
+    if "source-tree-sha" not in sys.argv or not __package__:
+        return None
+    tail: list[str] = []
+    i = 1
+    while i < len(sys.argv):
+        arg = sys.argv[i]
+        if arg == "-m":
+            i += 2
+            continue
+        if arg.endswith("mcp_restart_gate") and "." in arg:
+            i += 1
+            continue
+        tail.append(arg)
+        i += 1
+    return [sys.executable, str(Path(__file__).resolve()), *tail]
+
+
 if __name__ == "__main__":
+    _reexec = _reexec_argv_without_package()
+    if _reexec is not None:
+        os.execv(_reexec[0], _reexec)
     raise SystemExit(_cli())

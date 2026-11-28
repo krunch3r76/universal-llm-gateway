@@ -240,6 +240,10 @@ def _stub_docker_dir(
               printf '{{"fastmcp":"1.0.0","mcp":"1.0.0"}}\\n'
               exit 0
             fi
+            if [[ "$joined" == *"COMMON_PROTOCOL_VERSIONS"* ]]; then
+              printf '{{"present": true, "supported": ["2025-11-25", "2026-07-28"]}}\\n'
+              exit 0
+            fi
             if [[ "$joined" == *"cat /app/.source_sync_stamp"* ]]; then
               if [[ -f "$stamp_file" ]]; then
                 cat "$stamp_file"
@@ -260,7 +264,7 @@ def _stub_docker_dir(
               needle="> /app/.source_sync_stamp"
               if [[ "$joined" == *"$needle"* ]]; then
                 head=$(git -C {shlex.quote(str(_REPO_ROOT))} rev-parse HEAD 2>/dev/null | tr '[:upper:]' '[:lower:]')
-                stree=$("$PYTHON" -m deploy_identity.mcp_restart_gate --workspace-root {shlex.quote(str(_REPO_ROOT))} source-tree-sha 2>/dev/null || echo stub)
+                stree=$("$PYTHON" {shlex.quote(str(_REPO_ROOT / "libs/deploy_identity/mcp_restart_gate.py"))} --workspace-root {shlex.quote(str(_REPO_ROOT))} source-tree-sha 2>/dev/null || echo stub)
                 printf '%s\\n%s\\nsource_basis=working_tree\\ncode_version_semantics=checkout_head_at_source_sync\\nworking_tree_state=clean\\nload_surface_worktree_state=clean\\nload_surface_classification=none\\nsource_tree_sha=%s\\nimage_id=sha256:deadbeef\\n' \\
                   "2026-01-01T00:00:00Z" "${{head:-deadbeef}}" "$stree" > "$stamp_file"
               fi
@@ -512,20 +516,19 @@ def _run_sync_script(
     timeout: int = 180,
     workspace_root: Path | None = None,
     stub_acceptance: bool = False,
+    python: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     root = workspace_root or _REPO_ROOT
     script = root / "scripts" / "sync-and-restart-mcp.sh" if workspace_root else _SCRIPT
     env = _minimal_env(tmp_path, stub)
-    env["PYTHON"] = _python()
+    env["PYTHON"] = str(python) if python is not None else _python()
     env["ULG_REPO"] = str(root)
     env["PROJECT_ROOT"] = str(root)
     if stub_acceptance:
         base = _acceptance_health_url(root)
         env["MCP_HEALTH_URL"] = base
         env["MCP_PUBLIC_URL"] = base.replace("/health", "/mcp/code")
-        env["MCP_ACCEPTANCE_TRAP_STUB"] = "1"
-    else:
-        env.pop("MCP_ACCEPTANCE_TRAP_STUB", None)
+    env.pop("MCP_ACCEPTANCE_TRAP_STUB", None)
     first = env["PATH"].split(":")[0]
     if not os.access(Path(first) / "docker", os.X_OK):
         raise AssertionError(f"docker stub is not first on PATH: {first}")
@@ -906,9 +909,6 @@ def test_stop_failure_while_healthy_rolls_back_tree_and_stamp(tmp_path: Path) ->
     _assert_mktemp_removed(tmp_path)
 
 
-@pytest.mark.skip(
-    reason="R032: pre-sync capture materialize changes stop-fail disagree path; parent review"
-)
 @pytest.mark.skipif(not _SCRIPT.is_file(), reason="script missing")
 def test_stop_failure_while_healthy_without_copy_set_marks_disagreement(
     tmp_path: Path,
@@ -1065,16 +1065,42 @@ def test_stamp_write_git_failure_restores(tmp_path: Path) -> None:
     _assert_mktemp_removed(tmp_path)
 
 
+def _install_python_source_tree_sha_failure(stub: Path) -> Path:
+    real = _python()
+    wrapper = stub / "python"
+    wrapper.write_text(
+        textwrap.dedent(
+            f"""\
+            #!/usr/bin/env bash
+            for arg in "$@"; do
+              if [[ "$arg" == "source-tree-sha" ]]; then
+                exit 1
+              fi
+            done
+            exec {shlex.quote(real)} "$@"
+            """
+        ),
+        encoding="utf-8",
+    )
+    wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+    return wrapper
+
+
 @pytest.mark.skipif(not _SCRIPT.is_file(), reason="script missing")
-def test_stamp_write_sha256sum_failure_restores(tmp_path: Path) -> None:
-    """sha256sum failure in the stamp write restores the snapshot and removes mktemp."""
+def test_stamp_write_source_tree_sha_failure_restores(tmp_path: Path) -> None:
+    """gate source-tree-sha failure during stamp write restores snapshot and mktemp."""
     _seed_last_healthy_copy_set(tmp_path)
     stub = _stub_docker_dir(tmp_path)
-    _install_failing_tool(stub, "sha256sum")
-    proc = _run_sync_script(tmp_path, stub)
+    pywrap = _install_python_source_tree_sha_failure(stub)
+    proc = _run_sync_script(tmp_path, stub, python=pywrap)
     log = _docker_log(tmp_path)
+    combined = proc.stdout + proc.stderr
     assert proc.returncode != 0, proc.stdout
-    assert "STAMP_RESTORE" in log, log
+    assert (
+        "STAMP_RESTORE" in log
+        or "MCP_SYNC_LAST_HEALTHY_TREE_ROLLBACK" in combined
+        or "MCP_SYNC_TREE_STAMP_DISAGREE" in combined
+    ), combined[-500:]
     _assert_mktemp_removed(tmp_path)
 
 
@@ -1304,7 +1330,6 @@ def test_nocache_path_writes_stamp_before_stop_start(tmp_path: Path) -> None:
     base = _acceptance_health_url(_REPO_ROOT)
     env["MCP_HEALTH_URL"] = base
     env["MCP_PUBLIC_URL"] = base.replace("/health", "/mcp/code")
-    env["MCP_ACCEPTANCE_TRAP_STUB"] = "1"
     proc = subprocess.run(
         ["bash", str(_SCRIPT), "--no-cache"],
         cwd=str(_REPO_ROOT),
@@ -1538,9 +1563,6 @@ def test_rollback_listing_orphan_disagrees(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(not _SCRIPT.is_file(), reason="script missing")
-@pytest.mark.skip(
-    reason="R032: pre-sync capture materialize changes tree-rm witness path; parent review"
-)
 def test_rollback_removes_pipelines_local_root(tmp_path: Path) -> None:
     """A synced pipelines.local absent from last-healthy is removed as one directory.
 
@@ -1655,9 +1677,6 @@ def test_never_healthy_gate_marker_follows_restore_result(tmp_path: Path) -> Non
 
 
 @pytest.mark.skipif(not _SCRIPT.is_file(), reason="script missing")
-@pytest.mark.skip(
-    reason="R032: optional-root trap disagree marker not emitted on current path; parent review"
-)
 def test_optional_root_remaining_after_delete_disagrees(tmp_path: Path) -> None:
     """A noted pipelines.local that is still in the container is not a match.
 

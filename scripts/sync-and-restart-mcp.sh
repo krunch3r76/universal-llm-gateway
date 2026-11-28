@@ -61,7 +61,8 @@ if [[ -z "${OWNER_HOME}" || "${OWNER_HOME}" != /* ]]; then
 fi
 export HOME="${OWNER_HOME}"
 PYTHON="${PYTHON:-$HOME/.venvs/universal/bin/python}"
-GATE=("$PYTHON" -m deploy_identity.mcp_restart_gate --workspace-root "$WORKSPACE_ROOT")
+GATE_PY="${WORKSPACE_ROOT}/libs/deploy_identity/mcp_restart_gate.py"
+GATE=("$PYTHON" "$GATE_PY" --workspace-root "$WORKSPACE_ROOT")
 
 MCP_YAML="${MCP_YAML:-$HOME/.gateway/mcp.yaml}"
 if [[ ! -f "$MCP_YAML" ]]; then
@@ -219,7 +220,7 @@ _START_FAILED=0
 _RESTORE_HANDLER_RAN=0
 
 gate() {
-  "$PYTHON" -m deploy_identity.mcp_restart_gate \
+  "$PYTHON" "$GATE_PY" \
     --workspace-root "$WORKSPACE_ROOT" \
     --mcp-data-dir "$MCP_DATA_DIR" \
     --sync-lock-fd 9 \
@@ -232,7 +233,7 @@ gate_emit_log() {
   if [[ -n "${MCP_DATA_DIR:-}" ]]; then
     data_args=(--mcp-data-dir "$MCP_DATA_DIR")
   fi
-  "$PYTHON" -m deploy_identity.mcp_restart_gate \
+  "$PYTHON" "$GATE_PY" \
     --workspace-root "$WORKSPACE_ROOT" \
     "${data_args[@]}" \
     emit-log -- "$msg" || true
@@ -337,15 +338,9 @@ _cleanup_stamp_snapshot() {
 }
 
 snapshot_source_sync_stamp() {
-  local c=mcp-server
-  if ! docker exec "$c" true; then
+  if ! gate write-stamp-snapshot "$_SOURCE_SYNC_STAMP_SNAPSHOT"; then
     mcp_sync_error "ERROR: docker exec failed while snapshotting /app/.source_sync_stamp; not treating the stamp as absent." >&2
     return 1
-  fi
-  if docker exec "$c" test -f /app/.source_sync_stamp; then
-    docker exec "$c" cat /app/.source_sync_stamp > "$_SOURCE_SYNC_STAMP_SNAPSHOT"
-  else
-    : > "$_SOURCE_SYNC_STAMP_SNAPSHOT"
   fi
 }
 
@@ -657,10 +652,15 @@ _listing_matches() {
   done <<< "${_SYNCED_ROOT_LIST}"
   if [[ ${#absent_roots[@]} -gt 0 ]]; then
     for absent in "${absent_roots[@]}"; do
-      if docker exec mcp-server test -e "/app/${absent}"; then
-        rm -f "$expected" "$actual"
-        return 1
+      set +e
+      docker exec mcp-server test -e "/app/${absent}"
+      _rc=$?
+      set -e
+      if [[ "$_rc" -eq 1 ]]; then
+        continue
       fi
+      rm -f "$expected" "$actual"
+      return 1
     done
   fi
   # No synced root, or nothing to list, is not a silent match of two empty files.
@@ -744,11 +744,7 @@ write_source_sync_stamp() {
   stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   image_id="$(docker inspect -f '{{.Image}}' mcp-server 2>/dev/null || true)"
   code_sha="$(git -C "$WORKSPACE_ROOT" rev-parse HEAD)"
-  source_tree_sha="$(
-    find "$WORKSPACE_ROOT/libs" "$WORKSPACE_ROOT/services/mcp-server" -type f \
-      ! -path '*/__pycache__/*' ! -name '*.pyc' -print0 \
-      | sort -z | xargs -0 sha256sum | sha256sum | awk '{print $1}'
-  )"
+  source_tree_sha="$("${GATE[@]}" source-tree-sha)"
   classification="$(read_stamp_classification "$WORKSPACE_ROOT" 2>/dev/null)" || classification=""
   working_tree_state="$(printf '%s\n' "$classification" | sed -n 's/^working_tree_state=//p')"
   load_surface_worktree_state="$(printf '%s\n' "$classification" | sed -n 's/^load_surface_worktree_state=//p')"
@@ -938,7 +934,7 @@ record_checked_image_if_healthy() {
   if [[ "$status" != "healthy" ]]; then
     return 0
   fi
-  gate capture-rollback-pair-if-healthy
+  gate capture-rollback-pair-if-healthy || true
   if [[ -f "$CHECKED_IMAGE_FILE" ]]; then
     CHECKED_IMAGE_ID="$(tr -d '\n' < "$CHECKED_IMAGE_FILE")"
   fi

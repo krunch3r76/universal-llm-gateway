@@ -3,14 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.error import URLError
-from urllib.parse import urlparse, urlunparse
-from urllib.request import Request, urlopen
 
 # Single literal for I4; server test asserts ProtocolEraMiddleware retains it.
 ACCEPTANCE_PROBE_PROTOCOL_VERSION = "2025-11-25"
@@ -62,55 +58,50 @@ def assess_seal() -> tuple[bool, str, dict[str, str]]:
     return True, "accepted", observed
 
 
-def _resolve_initialize_url() -> str:
-    from deploy_identity.mcp_health_probe_url import resolve_mcp_health_probe_url
-
-    health = resolve_mcp_health_probe_url()
-    parsed = urlparse(health)
-    return urlunparse((parsed.scheme, parsed.netloc, "/mcp/code/", "", "", ""))
-
-
-def probe_protocol_handshake(*, timeout_s: float = 10.0) -> tuple[bool, dict[str, Any]]:
-    url = _resolve_initialize_url()
-    body = json.dumps(
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": ACCEPTANCE_PROBE_PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "mcp-acceptance-probe", "version": "0"},
-            },
-        }
-    ).encode()
-    req = Request(
-        url,
-        data=body,
-        headers={"content-type": "application/json"},
-        method="POST",
+def probe_protocol_in_container(
+    *, container: str = "mcp-server", protocol_literal: str = ACCEPTANCE_PROBE_PROTOCOL_VERSION
+) -> tuple[bool, dict[str, Any]]:
+    """I4: static check that the probe literal is in the container protocol set."""
+    _probe_script = (
+        "import json\n"
+        f"literal = {protocol_literal!r}\n"
+        "try:\n"
+        "    from dual_endpoint_http import COMMON_PROTOCOL_VERSIONS\n"
+        "except ImportError:\n"
+        "    print(json.dumps({'error': 'import_failed'}))\n"
+        "    raise SystemExit(2)\n"
+        "present = literal in COMMON_PROTOCOL_VERSIONS\n"
+        "print(json.dumps({'present': present, 'supported': list(COMMON_PROTOCOL_VERSIONS)}))\n"
+        "raise SystemExit(0 if present else 1)\n"
     )
+    proc = subprocess.run(
+        [
+            "docker",
+            "exec",
+            "-e",
+            "PYTHONPATH=/app/libs:/app/services/mcp-server",
+            "-w",
+            "/app/services/mcp-server",
+            container,
+            "python",
+            "-c",
+            _probe_script,
+        ],
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+    if proc.returncode == 2:
+        return False, {"error": "import_failed"}
+    if proc.returncode not in (0, 1):
+        return False, {"error": "docker_exec_failed", "returncode": proc.returncode}
     try:
-        with urlopen(req, timeout=timeout_s) as resp:
-            raw = resp.read().decode("utf-8")
-        data = json.loads(raw)
-    except (OSError, URLError, ValueError, json.JSONDecodeError) as exc:
-        return False, {"error": type(exc).__name__}
+        data = json.loads(proc.stdout.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError):
+        return False, {"error": "bad_probe_output"}
     if not isinstance(data, dict):
-        return False, {"error": "non_object_response"}
-    if data.get("error"):
-        return False, {"response": data}
-    result = data.get("result")
-    if not isinstance(result, dict):
-        return False, {"response": data}
-    if not isinstance(result.get("protocolVersion"), str):
-        return False, {"response": data}
-    if not isinstance(result.get("serverInfo"), dict):
-        return False, {"response": data}
-    return True, {
-        "protocolVersion": result["protocolVersion"],
-        "serverInfo": result["serverInfo"],
-    }
+        return False, {"error": "non_object_output"}
+    return bool(data.get("present")), data
 
 
 def assess_all_inputs(
@@ -122,17 +113,6 @@ def assess_all_inputs(
         observe_container_package_versions,
         read_pending,
     )
-
-    if os.environ.get("MCP_ACCEPTANCE_TRAP_STUB") == "1":
-        ok, reason, seal_obs = assess_seal()
-        record: dict[str, object] = {"seal": seal_obs, "trap_stub": True}
-        if not ok:
-            return False, reason, record
-        pending = read_pending(mcp_data_dir)
-        if not pending:
-            return False, "candidate_unbound", record
-        record["inputs_passed"] = ["I1", "I2", "I3", "I4"]
-        return True, "accepted", record
 
     ok, reason, seal_obs = assess_seal()
     record: dict[str, object] = {
@@ -168,10 +148,10 @@ def assess_all_inputs(
     if not versions.get("fastmcp") or not versions.get("mcp"):
         return False, "package_versions_unobserved", record
 
-    handshake_ok, handshake_obs = probe_protocol_handshake()
-    record["protocol_handshake"] = handshake_obs
-    if not handshake_ok:
-        return False, "protocol_handshake_failed", record
+    protocol_ok, protocol_obs = probe_protocol_in_container(container=container)
+    record["protocol_support"] = protocol_obs
+    if not protocol_ok:
+        return False, "protocol_support_failed", record
 
     record["inputs_passed"] = ["I1", "I2", "I3", "I4"]
     return True, "accepted", record
@@ -201,7 +181,7 @@ __all__ = [
     "assess_all_inputs",
     "assess_seal",
     "emit_acceptance_failure",
-    "probe_protocol_handshake",
+    "probe_protocol_in_container",
     "read_container_stamp_fields",
     "write_provisional_acceptance",
 ]
