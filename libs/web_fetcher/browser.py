@@ -23,12 +23,17 @@ from .owned_targets import (
     attached_close_enabled,
     begin_call_lifecycle,
     bind_session,
+    clear_session_activity,
     close_owned_page,
     drop_session_binding,
+    is_owned,
     lookup_session_target,
     register_target,
+    session_idle_expired,
     session_key_lock,
     target_id_of,
+    touch_session_activity,
+    unregister_target,
     work_lock_for_owned_target,
 )
 
@@ -77,27 +82,49 @@ async def _resolve_attached_page(
     *,
     reuse_tab: bool = False,
     session_key: str | None = None,
-) -> tuple[Any, str | None, bool]:
-    """Pick or create a CDP page; return ``(page, target_id, created_this_call)``."""
+) -> tuple[Any, str | None, bool, bool]:
+    """Pick or create a CDP page; return ``(page, target_id, created, ttl_reap)``."""
     ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
+    ttl_reap_after_call = False
 
     if reuse_tab and session_key and attached_close_enabled():
         async with session_key_lock(session_key):
+            if session_idle_expired(session_key):
+                ttl_reap_after_call = True
+                bound_id = lookup_session_target(session_key)
+                if bound_id:
+                    page_for_ttl = None
+                    for page in ctx.pages:
+                        tid = await target_id_of(page)
+                        if tid == bound_id:
+                            page_for_ttl = page
+                            break
+                    if page_for_ttl is not None:
+                        await close_owned_page(page_for_ttl, bound_id)
+                    elif is_owned(bound_id):
+                        drop_session_binding(session_key)
+                        unregister_target(bound_id)
+                    else:
+                        drop_session_binding(session_key)
+                    clear_session_activity(session_key)
+
             bound_id = lookup_session_target(session_key)
             if bound_id:
                 for page in ctx.pages:
                     tid = await target_id_of(page)
                     if tid == bound_id:
-                        return page, bound_id, False
+                        touch_session_activity(session_key)
+                        return page, bound_id, False, False
                 # Stale id — drop binding; do not re-bind orphan.
                 drop_session_binding(session_key)
+                clear_session_activity(session_key)
 
             page = await ctx.new_page()
             target_id = await target_id_of(page)
             if target_id:
                 register_target(target_id)
                 bind_session(session_key, target_id)
-            return page, target_id, True
+            return page, target_id, True, ttl_reap_after_call
 
     if not attached_close_enabled():
         existing_page = next(
@@ -106,13 +133,13 @@ async def _resolve_attached_page(
         )
         if existing_page is not None:
             tid = await target_id_of(existing_page)
-            return existing_page, tid, False
+            return existing_page, tid, False, False
 
     page = await ctx.new_page()
     target_id = await target_id_of(page)
     if target_id and attached_close_enabled():
         register_target(target_id)
-    return page, target_id, True
+    return page, target_id, True, False
 
 
 async def download_with_browser(
@@ -148,12 +175,13 @@ async def download_with_browser(
         browser = await p.chromium.connect_over_cdp(cdp_url)
         target_id: str | None = None
         created = False
+        ttl_reap = False
         try:
             ctx = (
                 browser.contexts[0] if browser.contexts else await browser.new_context()
             )
             await ctx.grant_permissions([])
-            page, target_id, created = await _resolve_attached_page(
+            page, target_id, created, ttl_reap = await _resolve_attached_page(
                 browser, url, reuse_tab=False, session_key=None
             )
 
@@ -288,6 +316,7 @@ async def fetch_with_browser(
         attached_browser = bool(cdp_url)
         target_id: str | None = None
         created_this_call = False
+        ttl_reap_after_call = False
         if cdp_url:
             logger.info("Attaching to live Chrome via CDP: %s", cdp_url)
             browser = await p.chromium.connect_over_cdp(cdp_url)
@@ -298,11 +327,13 @@ async def fetch_with_browser(
             )
         try:
             if attached_browser:
-                page, target_id, created_this_call = await _resolve_attached_page(
-                    browser,
-                    url,
-                    reuse_tab=reuse_tab,
-                    session_key=session_key,
+                page, target_id, created_this_call, ttl_reap_after_call = (
+                    await _resolve_attached_page(
+                        browser,
+                        url,
+                        reuse_tab=reuse_tab,
+                        session_key=session_key,
+                    )
                 )
             else:
                 ctx = await browser.new_context(
@@ -403,10 +434,23 @@ async def fetch_with_browser(
         finally:
             retain_session = bool(reuse_tab and session_key)
             if (
+                ttl_reap_after_call
+                and attached_browser
+                and attached_close_enabled()
+                and session_key
+            ):
+                async with session_key_lock(session_key):
+                    await close_owned_page(page, target_id)
+                    drop_session_binding(session_key)
+                    clear_session_activity(session_key)
+            elif retain_session and session_key and attached_close_enabled():
+                touch_session_activity(session_key)
+            if (
                 attached_browser
                 and created_this_call
                 and attached_close_enabled()
                 and not retain_session
+                and not ttl_reap_after_call
             ):
                 await close_owned_page(page, target_id)
             if not attached_browser:

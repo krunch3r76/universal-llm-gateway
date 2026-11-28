@@ -180,6 +180,7 @@ def _start_web_fetcher(
     cdp_url: str,
     *,
     attached_close: str = "1",
+    extra_env: dict[str, str] | None = None,
 ) -> subprocess.Popen[bytes]:
     env = os.environ.copy()
     env.update(
@@ -192,6 +193,8 @@ def _start_web_fetcher(
             "WEB_FETCHER_R3_TEST_HOOKS": "1",
         }
     )
+    if extra_env:
+        env.update(extra_env)
     proc = subprocess.Popen(
         [
             _PYTHON,
@@ -565,9 +568,7 @@ def test_attached_close_env_off_map_inert_drain_closes_zero(
     fetch_port = r3_fixture["fetch_port"]
     http_base = r3_fixture["http_base"]
 
-    child = _start_web_fetcher(
-        fetch_port, r3_fixture["cdp_url"], attached_close="0"
-    )
+    child = _start_web_fetcher(fetch_port, r3_fixture["cdp_url"], attached_close="0")
     _json_post(
         f"http://127.0.0.1:{fetch_port}/_r3/fetch",
         {
@@ -646,3 +647,158 @@ def test_attached_close_in_flight_drain_skips_locked_owned(
 
     stall.release.set()
     thread.join(timeout=10)
+
+
+@pytest.fixture
+def r3_child(r3_fixture: dict[str, Any]) -> dict[str, Any]:
+    """One web-fetcher child with attached close enabled."""
+    fetch_port = _free_port()
+    child = _start_web_fetcher(fetch_port, r3_fixture["cdp_url"], attached_close="1")
+    try:
+        yield {
+            **r3_fixture,
+            "fetch_port": fetch_port,
+            "child": child,
+            "fetch_base": f"http://127.0.0.1:{fetch_port}",
+        }
+    finally:
+        _stop_process_group(child)
+
+
+def test_attached_fetch_closes_created_page(r3_child: dict[str, Any]) -> None:
+    """Attached default: created page closed after return (count = baseline)."""
+    cdp_port = r3_child["cdp_port"]
+    http_base = r3_child["http_base"]
+    fetch_base = r3_child["fetch_base"]
+    baseline = _p_set(cdp_port)
+    _json_post(f"{fetch_base}/_r3/fetch", {"url": f"{http_base}/a", "raw": True})
+    assert _p_set(cdp_port) == baseline
+
+
+def test_attached_fetch_closes_page_on_navigation_error(
+    r3_child: dict[str, Any],
+) -> None:
+    """Navigation failure still closes owned page (count = baseline)."""
+    cdp_port = r3_child["cdp_port"]
+    fetch_base = r3_child["fetch_base"]
+    bad_port = _free_port()
+    baseline = _p_set(cdp_port)
+    # Hold port closed — no listener.
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind(("127.0.0.1", bad_port))
+    except OSError:
+        bad_port = _free_port()
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind(("127.0.0.1", bad_port))
+    try:
+        out = _json_post(
+            f"{fetch_base}/_r3/fetch",
+            {"url": f"http://127.0.0.1:{bad_port}/nope", "raw": True},
+        )
+        assert "error" in out
+        assert _p_set(cdp_port) == baseline
+    finally:
+        sock.close()
+
+
+def test_attached_fetch_does_not_navigate_foreign_same_host_page(
+    r3_child: dict[str, Any],
+) -> None:
+    """Foreign same-host operator page URL unchanged after attached fetch."""
+    cdp_port = r3_child["cdp_port"]
+    http_base = r3_child["http_base"]
+    fetch_base = r3_child["fetch_base"]
+    foreign_id = r3_child["foreign_id"]
+    before = _url_of(cdp_port, foreign_id)
+    _json_post(f"{fetch_base}/_r3/fetch", {"url": f"{http_base}/b", "raw": True})
+    assert _url_of(cdp_port, foreign_id) == before
+
+
+def test_attached_fetch_20x_page_count_returns_to_baseline(
+    r3_child: dict[str, Any],
+) -> None:
+    """Twenty fetches across three hosts restore page count to baseline."""
+    cdp_port = r3_child["cdp_port"]
+    http_base = r3_child["http_base"]
+    fetch_base = r3_child["fetch_base"]
+    baseline = _p_set(cdp_port)
+    paths = ("/a", "/b", "/c")
+    for i in range(20):
+        path = paths[i % 3]
+        _json_post(
+            f"{fetch_base}/_r3/fetch",
+            {"url": f"{http_base}{path}", "raw": True},
+        )
+    assert _p_set(cdp_port) == baseline
+
+
+def test_reuse_tab_session_key_same_target_then_ttl_close(
+    r3_child: dict[str, Any],
+) -> None:
+    """Reuse under session_key; idle past TTL evicted on next call (not close_session)."""
+    from web_fetcher import owned_targets
+
+    assert owned_targets.session_ttl_seconds() == 900.0
+
+    cdp_port = r3_child["cdp_port"]
+    http_base = r3_child["http_base"]
+    fetch_port = _free_port()
+    ttl_s = "2"
+    child = _start_web_fetcher(
+        fetch_port,
+        r3_child["cdp_url"],
+        attached_close="1",
+        extra_env={"WEB_FETCHER_SESSION_TTL_S": ttl_s},
+    )
+    fetch_base = f"http://127.0.0.1:{fetch_port}"
+    try:
+        baseline = _p_set(cdp_port)
+        body = {
+            "url": f"{http_base}/a",
+            "reuse_tab": True,
+            "session_key": "ttl-k",
+            "raw": True,
+        }
+        _json_post(f"{fetch_base}/_r3/fetch", body)
+        after_first = _p_set(cdp_port)
+        assert len(after_first - baseline) == 1
+        owned = next(iter(after_first - baseline))
+
+        _json_post(f"{fetch_base}/_r3/fetch", body)
+        assert owned in _p_set(cdp_port)
+        assert _url_of(cdp_port, owned).rstrip("/").endswith("/a")
+
+        time.sleep(float(ttl_s) + 0.5)
+        _json_post(f"{fetch_base}/_r3/fetch", body)
+        assert _p_set(cdp_port) == baseline
+    finally:
+        _stop_process_group(child)
+
+
+def test_attached_close_env_off_restores_base(r3_fixture: dict[str, Any]) -> None:
+    """WEB_FETCHER_ATTACHED_CLOSE=0: same-host reuse, pages not closed between calls."""
+    cdp_port = r3_fixture["cdp_port"]
+    http_base = r3_fixture["http_base"]
+    fetch_port = _free_port()
+    child = _start_web_fetcher(fetch_port, r3_fixture["cdp_url"], attached_close="0")
+    fetch_base = f"http://127.0.0.1:{fetch_port}"
+    try:
+        baseline = _p_set(cdp_port)
+        url = f"{http_base}/a"
+        _json_post(f"{fetch_base}/_r3/fetch", {"url": url, "raw": True})
+        mid = _p_set(cdp_port)
+        assert mid == baseline, "same-host reuse must not open a new page"
+        on_a = [
+            tid
+            for tid in mid
+            if _url_of(cdp_port, tid).rstrip("/").endswith("/a")
+        ]
+        assert len(on_a) == 1
+        reused = on_a[0]
+        _json_post(f"{fetch_base}/_r3/fetch", {"url": url, "raw": True})
+        after = _p_set(cdp_port)
+        assert after == mid
+        assert _url_of(cdp_port, reused).rstrip("/").endswith("/a")
+    finally:
+        _stop_process_group(child)

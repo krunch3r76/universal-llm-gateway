@@ -32,9 +32,12 @@ class _TargetRecord:
     created_at: float = field(default_factory=time.monotonic)
 
 
+_DEFAULT_SESSION_TTL_S = 900
+
 _targets: dict[str, _TargetRecord] = {}
 _sessions: dict[str, str] = {}
 _session_locks: dict[str, asyncio.Lock] = {}
+_session_last_activity: dict[str, float] = {}
 
 # Per-call observables for isolated restart tests (read via consume_target_lifecycle).
 _call_created: set[str] = set()
@@ -44,6 +47,17 @@ _call_destroyed: set[str] = set()
 def attached_close_enabled() -> bool:
     """Return True when default attached paths close pages this process created."""
     return os.environ.get("WEB_FETCHER_ATTACHED_CLOSE", "0").strip() == "1"
+
+
+def session_ttl_seconds() -> float:
+    """Idle session TTL (seconds); default 900 per §2c."""
+    raw = os.environ.get("WEB_FETCHER_SESSION_TTL_S", "").strip()
+    if not raw:
+        return float(_DEFAULT_SESSION_TTL_S)
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return float(_DEFAULT_SESSION_TTL_S)
 
 
 def ownership_map_size() -> int:
@@ -104,7 +118,29 @@ def bind_session(session_key: str, target_id: str) -> bool:
     if not session_key or not target_id or not is_owned(target_id):
         return False
     _sessions[session_key] = target_id
+    touch_session_activity(session_key)
     return True
+
+
+def touch_session_activity(session_key: str) -> None:
+    """Record monotonic time of last session use (TTL check at next call)."""
+    if session_key:
+        _session_last_activity[session_key] = time.monotonic()
+
+
+def clear_session_activity(session_key: str) -> None:
+    """Drop idle tracking for *session_key* after explicit eviction."""
+    _session_last_activity.pop(session_key, None)
+
+
+def session_idle_expired(session_key: str) -> bool:
+    """Return True when *session_key* exceeded idle TTL since last activity."""
+    if not session_key or session_key not in _sessions:
+        return False
+    last = _session_last_activity.get(session_key)
+    if last is None:
+        return False
+    return (time.monotonic() - last) > session_ttl_seconds()
 
 
 def lookup_session_target(session_key: str) -> str | None:
@@ -133,6 +169,7 @@ async def close_session(session_key: str) -> str | None:
     async with _session_lock(session_key):
         tid = lookup_session_target(session_key)
         drop_session_binding(session_key)
+        clear_session_activity(session_key)
         return tid
 
 
@@ -271,5 +308,6 @@ def reset_process_state_for_tests() -> None:
     _targets.clear()
     _sessions.clear()
     _session_locks.clear()
+    _session_last_activity.clear()
     _call_created.clear()
     _call_destroyed.clear()
