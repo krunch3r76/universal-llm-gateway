@@ -601,6 +601,7 @@ def test_launch_failure_rolls_back_allocating(
 ) -> None:
     """AP10 P0: one CookieSeedError; O1–O4 before any second register or hygiene."""
     from claude_bundles.cdp_cookie_seed import CookieSeedError
+    from claude_bundles.cdp_registry.models import seat_open
 
     ctx = g1_registry_isolation
     if not ctx.install_token:
@@ -628,6 +629,8 @@ def test_launch_failure_rolls_back_allocating(
     monkeypatch.setenv("ULG_REPO", str(repo))
 
     active_path = ctx.registry_root / "active.json"
+    assert reg._store.ACTIVE_JSON == active_path
+    assert ctx.tmp_path in active_path.parents
     active_path.write_text("{}\n", encoding="utf-8")
     assert reg._HELD_LOCKS == {}
     assert reg._store.load_active_read().present is True
@@ -650,7 +653,16 @@ def test_launch_failure_rolls_back_allocating(
             for child in sorted(path.rglob("*")):
                 cst = os.lstat(child)
                 blob = child.read_bytes() if child.is_file() and not child.is_symlink() else b""
-                files.append((child.relative_to(path).as_posix(), cst.st_mode, blob, cst.st_ino))
+                files.append(
+                    (
+                        child.relative_to(path).as_posix(),
+                        cst.st_mode,
+                        blob,
+                        cst.st_ino,
+                        cst.st_mtime_ns,
+                        cst.st_dev,
+                    )
+                )
         return (st.st_mode, st.st_mtime_ns, st.st_ino, st.st_dev, tuple(files))
 
     primary_before = _frame(primary)
@@ -698,14 +710,15 @@ def test_launch_failure_rolls_back_allocating(
         assert "/" not in suffix and "\\" not in suffix
         assert row["registration_id"] == rid
         assert row["status"] == "allocating"
-        assert not row.get("seat_open")
+        assert not seat_open(row)
         assert row.get("account_id", "default") == "default"
         assert int(row["port"]) == port
-        resolved = Path(row["profile"]).resolve()
+        unresolved = Path(row["profile"])
+        resolved = unresolved.resolve()
         assert Path(profile).resolve() == resolved
         assert profiles.resolve() in resolved.parents
-        cursor = resolved
-        while cursor != profiles.resolve():
+        cursor = unresolved
+        while cursor != profiles:
             assert not cursor.is_symlink()
             cursor = cursor.parent
         trash = Path(reg.RECLAIM_TRASH_DIR)
@@ -714,6 +727,7 @@ def test_launch_failure_rolls_back_allocating(
         assert _absent(resolved)
         assert _absent(dest)
         resolved.mkdir(parents=False, exist_ok=False)
+        captured["profiles_at_interrupt"] = {p.name for p in profiles.iterdir()}
         marker = resolved / "interrupted-clone.ap7"
         marker.write_bytes(nonce + b"\n" + rid.encode("utf-8"))
         frozen = _manifest(resolved)
@@ -764,15 +778,17 @@ def test_launch_failure_rolls_back_allocating(
     assert decoy.read_bytes() == captured["decoy_bytes"]
     assert _frame(primary) == primary_before
     assert _frame(preserved) == preserved_before
+    at_interrupt = captured["profiles_at_interrupt"]
     profiles_after = {p.name for p in profiles.iterdir()}
-    assert profiles_before - profiles_after == {profile.name}
-    assert profiles_after - profiles_before == set()
+    assert at_interrupt - profiles_after == {profile.name}
+    assert profiles_after - at_interrupt == set()
+    assert profiles_after == profiles_before
     assert not any(
         p.name == profile.name
         for p in Path(reg.RECLAIM_TRASH_DIR).iterdir()
         if p.name != suffix
     )
-    assert isinstance(events, list)
+    assert any(getattr(event, "signal", None) == "cdp.port.alloc_failed" for event in events)
 
 
 def test_register_lane_mints_at_sixty_three_of_sixty_four_x_clients(
