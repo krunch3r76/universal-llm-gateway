@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -595,26 +596,183 @@ def test_select_free_skips_excluded_and_listening() -> None:
     assert port == 9225
 
 
-def test_launch_failure_rolls_back_allocating(isolated_registry: Path) -> None:
-    def boom(port: int, profile: Path) -> int:
-        profile.mkdir(parents=True, exist_ok=True)
-        raise RuntimeError("chrome fail")
+def test_launch_failure_rolls_back_allocating(
+    g1_registry_isolation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AP10 P0: one CookieSeedError; O1–O4 before any second register or hygiene."""
+    from claude_bundles.cdp_cookie_seed import CookieSeedError
 
-    with pytest.raises(RuntimeError, match="chrome fail"):
-        reg.register_lane(
-            holder="a",
-            launch_chrome=boom,
-            is_listening=lambda _p: False,
-        )
-    assert reg.list_active() == []
-    assert reg._load_active() == {}
-    # Port must be reusable after rollback (no released tombstone).
-    again = reg.register_lane(
-        holder="b",
-        launch_chrome=_noop_launch,
-        is_listening=lambda _p: False,
+    ctx = g1_registry_isolation
+    if not ctx.install_token:
+        pytest.fail("g1 guard not armed: P0 identity token empty")
+
+    repo = ctx.tmp_path / "ulg-repo"
+    pins = repo / "services" / "jupiter-cdp"
+    pins.mkdir(parents=True)
+    (pins / "pins.toml").write_text("lanes = []\n", encoding="utf-8")
+    accounts = ctx.tmp_path / "accounts-ap7.yaml"
+    accounts.write_text(
+        "never:\n  - :1\n"
+        "displays:\n"
+        "  :2:\n"
+        "    owner: fixture-ap7\n"
+        "    kind: cdp_default\n"
+        "cdp_account_displays: {}\n",
+        encoding="utf-8",
     )
-    assert again.port == 9223
+    sentinel = ctx.tmp_path / "storage-sentinel-ap7"
+    sentinel.write_text("ap7\n", encoding="utf-8")
+    monkeypatch.setenv("CDP_ACCOUNTS_CONFIG_PATH", str(accounts))
+    monkeypatch.setenv("CDP_DISPLAY", ":2")
+    monkeypatch.setenv("ULG_BROWSER_STORAGE_SENTINEL", str(sentinel))
+    monkeypatch.setenv("ULG_REPO", str(repo))
+
+    active_path = ctx.registry_root / "active.json"
+    active_path.write_text("{}\n", encoding="utf-8")
+    assert reg._HELD_LOCKS == {}
+    assert reg._store.load_active_read().present is True
+    assert reg._store.load_active_read().data == {}
+
+    events: list[Any] = []
+    monkeypatch.setattr(reg._events, "emit", lambda event: events.append(event))
+
+    profiles = reg.cdp_lane.profile_for("x").parent
+    primary = reg.cdp_lane.PRIMARY_PROFILE
+    preserved = profiles / "claude-ai-chrome-profile-account-ap7-preserved"
+    preserved.mkdir()
+    (primary / "marker-primary-ap7").write_bytes(b"primary-ap7")
+    (preserved / "marker-preserved-ap7").write_bytes(b"preserved-ap7")
+
+    def _frame(path: Path) -> tuple:
+        st = os.lstat(path)
+        files = []
+        if path.is_dir() and not path.is_symlink():
+            for child in sorted(path.rglob("*")):
+                cst = os.lstat(child)
+                blob = child.read_bytes() if child.is_file() and not child.is_symlink() else b""
+                files.append((child.relative_to(path).as_posix(), cst.st_mode, blob, cst.st_ino))
+        return (st.st_mode, st.st_mtime_ns, st.st_ino, st.st_dev, tuple(files))
+
+    primary_before = _frame(primary)
+    preserved_before = _frame(preserved)
+    profiles_before = {p.name for p in profiles.iterdir()}
+
+    def _manifest(root: Path) -> tuple:
+        rows = []
+        for child in sorted(root.rglob("*")):
+            rel = child.relative_to(root).as_posix()
+            if child.is_symlink():
+                rows.append((rel, "symlink", os.readlink(child)))
+            elif child.is_dir():
+                rows.append((rel, "dir", None))
+            else:
+                rows.append((rel, "file", child.read_bytes()))
+        return tuple(rows)
+
+    def _absent(path: Path) -> bool:
+        if os.path.lexists(path):
+            return False
+        try:
+            os.lstat(path)
+        except FileNotFoundError:
+            return True
+        return False
+
+    calls: list[int] = []
+    nonce = b"ap7-p0-nonce"
+    seed_error = CookieSeedError("ap7 interrupted clone")
+    captured: dict[str, Any] = {}
+
+    def boom(port: int, profile: Path) -> int:
+        calls.append(1)
+        fresh = json.loads(active_path.read_text(encoding="utf-8"))
+        read = reg._store.load_active_read()
+        assert read.present is True
+        assert set(fresh) == set(read.data)
+        assert len(fresh) == 1
+        rid, row = next(iter(fresh.items()))
+        suffix = str(row["profile_suffix"])
+        assert suffix != rid
+        assert suffix == Path(suffix).name
+        assert suffix not in {"", ".", ".."}
+        assert "/" not in suffix and "\\" not in suffix
+        assert row["registration_id"] == rid
+        assert row["status"] == "allocating"
+        assert not row.get("seat_open")
+        assert row.get("account_id", "default") == "default"
+        assert int(row["port"]) == port
+        resolved = Path(row["profile"]).resolve()
+        assert Path(profile).resolve() == resolved
+        assert profiles.resolve() in resolved.parents
+        cursor = resolved
+        while cursor != profiles.resolve():
+            assert not cursor.is_symlink()
+            cursor = cursor.parent
+        trash = Path(reg.RECLAIM_TRASH_DIR)
+        dest = trash / suffix
+        assert dest != trash / "reg-ap7-unrelated"
+        assert _absent(resolved)
+        assert _absent(dest)
+        resolved.mkdir(parents=False, exist_ok=False)
+        marker = resolved / "interrupted-clone.ap7"
+        marker.write_bytes(nonce + b"\n" + rid.encode("utf-8"))
+        frozen = _manifest(resolved)
+        trash.mkdir(parents=True, exist_ok=True)
+        decoy = trash / "reg-ap7-unrelated"
+        decoy.write_bytes(b"decoy-ap7-unrelated")
+        captured.update(
+            rid=rid,
+            suffix=suffix,
+            profile=resolved,
+            dest=dest,
+            port=port,
+            frozen=frozen,
+            decoy_bytes=decoy.read_bytes(),
+        )
+        raise seed_error
+
+    with pytest.raises(CookieSeedError) as raised:
+        reg.register_lane(
+            holder="ap7-holder",
+            purpose="ask",
+            parent_thread=None,
+            account_id="default",
+            launch_chrome=boom,
+            is_listening=lambda _port: False,
+        )
+    assert raised.value is seed_error
+    assert calls == [1]
+
+    rid = str(captured["rid"])
+    suffix = str(captured["suffix"])
+    profile = Path(captured["profile"])
+    dest = Path(captured["dest"])
+    read = reg._store.load_active_read()
+    on_disk = json.loads(active_path.read_text(encoding="utf-8"))
+    assert read.present is True
+    assert read.source_path == active_path
+    assert read.data == {}
+    assert on_disk == {}
+    assert rid not in read.data
+    assert rid not in on_disk
+    assert _absent(profile)
+    assert dest.is_dir() and not dest.is_symlink()
+    assert _manifest(dest) == captured["frozen"]
+    trash_names = {p.name for p in Path(reg.RECLAIM_TRASH_DIR).iterdir()}
+    assert trash_names == {suffix, "reg-ap7-unrelated"}
+    decoy = Path(reg.RECLAIM_TRASH_DIR) / "reg-ap7-unrelated"
+    assert decoy.read_bytes() == captured["decoy_bytes"]
+    assert _frame(primary) == primary_before
+    assert _frame(preserved) == preserved_before
+    profiles_after = {p.name for p in profiles.iterdir()}
+    assert profiles_before - profiles_after == {profile.name}
+    assert profiles_after - profiles_before == set()
+    assert not any(
+        p.name == profile.name
+        for p in Path(reg.RECLAIM_TRASH_DIR).iterdir()
+        if p.name != suffix
+    )
+    assert isinstance(events, list)
 
 
 def test_register_lane_mints_at_sixty_three_of_sixty_four_x_clients(
