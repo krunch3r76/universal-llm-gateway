@@ -12,6 +12,14 @@
     "sessionEnd": [
       {
         "command": ".cursor/hooks/seat-write-session-end.sh"
+      },
+      {
+        "command": ".cursor/hooks/bind-stance-session-end.sh"
+      }
+    ],
+    "afterAgentResponse": [
+      {
+        "command": ".cursor/hooks/bind-stance-after-agent-response.sh"
       }
     ],
     "afterFileEdit": [

@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Cursor hook entry for BIND stance capture (Shape C spool + session-end fold).
+
+``afterAgentResponse`` reads only the ``text`` field (never ``transcript_path``).
+Malformed or empty hook JSON exits 0 without mutation.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Any
+
+from scripts.cursor.bind_stance_parse import extract_bind_markers
+from scripts.cursor.bind_stance_read import fold_and_persist
+from scripts.cursor.bind_stance_spool import append_spool_firing
+
+
+def _session_id(payload: dict[str, Any]) -> str:
+    return str(payload.get("conversation_id") or payload.get("session_id") or "")
+
+
+def handle_after_agent_response(payload: dict[str, Any]) -> int:
+    """Append BIND markers from assistant ``text`` to the session spool."""
+    session_id = _session_id(payload)
+    if not session_id:
+        return 0
+    text = payload.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return 0
+    markers = extract_bind_markers(text)
+    if not markers:
+        return 0
+    append_spool_firing(session_id, markers)
+    return 0
+
+
+def handle_session_end(payload: dict[str, Any]) -> int:
+    """Fold the session spool into one stance record on disk."""
+    session_id = _session_id(payload)
+    if not session_id:
+        return 0
+    fold_and_persist(session_id)
+    return 0
+
+
+def handle_event(event: str, payload: dict[str, Any]) -> int:
+    """Dispatch one hook event; unknown events are no-ops."""
+    if event == "afterAgentResponse":
+        return handle_after_agent_response(payload)
+    if event == "sessionEnd":
+        return handle_session_end(payload)
+    return 0
+
+
+def _load_payload(stdin: Any = None) -> dict[str, Any] | None:
+    stream = stdin if stdin is not None else sys.stdin
+    raw = stream.read()
+    if not raw.strip():
+        return None
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    return data
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Parse ``--event``, load hook JSON from stdin, and run the BIND stance handler."""
+    parser = argparse.ArgumentParser(description="BIND stance Cursor hooks")
+    parser.add_argument("--event", required=True)
+    args = parser.parse_args(argv)
+    payload = _load_payload()
+    if payload is None:
+        return 0
+    return handle_event(args.event, payload)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
