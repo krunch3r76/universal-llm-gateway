@@ -10,7 +10,7 @@ from typing import Literal
 from claude_bundles.catalog import load_skill_catalog
 from markdown_sections import list_sections, read_section
 
-OperationKind = Literal["house_resume", "liaison_event", "checkpoint_hop"]
+OperationKind = Literal["house_resume", "liaison_event", "checkpoint_hop", "mailbox_hop"]
 
 LoadedKey = tuple[str, str, str]  # slug, section_path, file_sha256
 
@@ -37,6 +37,13 @@ _OPERATION_SECTIONS: dict[OperationKind, dict[str, tuple[str, ...]]] = {
     "checkpoint_hop": {
         "checkpoint-discipline": ("Utterance", "Resume (lean default)"),
         "ide-continuity": ("Startup section load (house paths)", "Registers"),
+    },
+    "mailbox_hop": {
+        "ide-continuity": (
+            "Hop skill (a:45526)",
+            "Startup section load (house paths)",
+            "Registers",
+        ),
     },
 }
 

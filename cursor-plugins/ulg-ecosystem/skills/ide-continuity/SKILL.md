@@ -14,6 +14,17 @@ gear internally. **Conductor** = session that plays one `todo:` score until a de
 gear-3 overnight ticker (`liaison-tick.py --loop --spawn-on-wake` after `--go-under`). New unrelated `:8` missions use `cursor_bridge(op=spawn_house)` / `spawn_tab` instead of multiplexing `now_row` onto an occupied single-mission house (`16416` included). **Stage manager** =
 the one Jupiter fleet watcher (lane `15851`).
 
+## Hop skill (a:45526)
+
+Doctrine for attended IDE tab rotation on Xvfb `:8` (**`mailbox_hop`**). Section-scoped load only — obey the `SKILL SECTIONS (mailbox_hop)` block on the hop paste (`md_list` then `md_read` named sections; ¬ full-file skim).
+
+1. **Fresh mailbox per tab** — each Glass agent tab owns its own mailbox / subscription identity; successor work starts in a **new** tab message, not by reusing the departing tab as the continuity handoff channel.
+2. **Hop = subscribe on display 8** — open a new tab on display `:8` (`127.0.0.1:9338`) with a **new** agent id; `subscribe_cursor_xvfb_house` for the successor **retires** the prior subscription row for that root at the bus layer. Hop is not “open fresh tab and read CHECKPOINT.”
+3. **Never unsubscribe first; never close tabs** — hop success does **not** call `unsubscribe` on the departing tab and does **not** require closing, archiving, or pruning predecessor Glass rows. Optional `[retired]` rename only when policy/tests already allow; predecessor tabs may stay visible.
+4. **No fresh-tab-reads-checkpoint flow** — do **not** instruct the successor to load or obey a CHECKPOINT turn as the hop handoff. `liaison-ide-hop.py` may still **seal** the departing window for watermarking; that seal is not the successor's mailbox doctrine.
+
+**Process (a:45531 Shell-over-Terminal):** when the hop harness runs host-side steps, prefer explicit **`Shell`** commands over opaque Terminal attachment; BIND hook rewrites are out of scope here.
+
 ## Gear inference (Light / Attended / Overnight)
 
 Infer gear before arming loops or loading the tick-protocol body. Machine paths: **`/orchestrate` primary**; `/liaison` deprecated alias (same Impresario entry). Script names (`liaison-tick.py`, …) and registers (`attended`|`autonomous`) stay unchanged.

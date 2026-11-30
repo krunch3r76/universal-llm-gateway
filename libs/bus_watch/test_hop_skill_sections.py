@@ -20,6 +20,18 @@ def test_checkpoint_hop_plan_loads_section_bodies() -> None:
     assert overhead > 0
 
 
+def test_mailbox_hop_plan_loads_hop_skill_section() -> None:
+    block = format_skill_load_block("mailbox_hop")
+    assert "mailbox_hop" in block
+    assert "Hop skill (a:45526)" in block
+    plan = build_skill_section_plan("mailbox_hop")
+    ok_sections = [row.section for row in plan if row.status == "ok"]
+    assert any("Hop skill (a:45526)" in s for s in ok_sections)
+    bodies, overhead = measure_operation_skill_utf8("mailbox_hop")
+    assert bodies > 0
+    assert overhead > 0
+
+
 def test_stale_skip_only_when_hash_matches() -> None:
     plan = build_skill_section_plan("house_resume")
     first = next(row for row in plan if row.status == "ok")
