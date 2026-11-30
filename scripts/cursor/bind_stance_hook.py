@@ -10,7 +10,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any
+
+# Hook wrappers may exec this file with sys.path[0]=scripts/cursor; ensure repo root.
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 from scripts.cursor.bind_stance_parse import extract_bind_markers
 from scripts.cursor.bind_stance_read import fold_and_persist
