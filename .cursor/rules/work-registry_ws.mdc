@@ -2,5 +2,9 @@
 description: Work registry — read before acting on a work_key; claim and keep current
 alwaysApply: true
 ---
+# Work registry
 
-WORK REGISTRY RULE: Before acting on a work_key, read team_dispatch(op="registry", work_key_prefix=<key>). If another live row holds it, coordinate on its thread instead of duplicating. If you are not already auto-recorded (team_dispatch generate auto-records with an address), claim it: team_dispatch(op="claim", work_key, thread, seat_name, address). Keep it current with op="claim_update" (work_status, address_patch, note); finish with work_status=landed or abandoned.
+`act(work_key) ⇒ team_dispatch(op="registry", work_key_prefix=<key>) ≺ act`.
+`∃ other live row holding it ⇒ coordinate on its thread ∧ ¬duplicate`.
+`¬auto_recorded ⇒ team_dispatch(op="claim", work_key, thread, seat_name, address)` (`team_dispatch` generate auto-records with an address).
+Keep current: `op="claim_update"` (`work_status`, `address_patch`, `note`); finish: `work_status ∈ {landed, abandoned}`.

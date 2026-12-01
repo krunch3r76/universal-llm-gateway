@@ -10,6 +10,12 @@
 
 Parity: `cortex://notes/system/specs/agent-workflow-parity.md` (`project:agent-workflow-parity`).
 
+## Standing process binds
+
+See root `RULES.md` (and `.cursor/rules/cursor-environment_ws.mdc` § Glass) for
+hop-durable process rules — including: synthetic hook / exit-code proofs prefer
+the agent **Shell tool** over IDE Terminal via `open_resource`/`command:` URI.
+
 ## Working tree, not the commit
 
 `on_disk(path) ∨ loaded_by_process(path) ⇒ path ∈ ULG` (gitignored/untracked trees included). `¬report("not in the tree", from=git_ls_files)`. Check the working tree and state when a search honored gitignore.

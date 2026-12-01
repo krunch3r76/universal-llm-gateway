@@ -389,7 +389,7 @@ class EventServiceConfig:
     tcp_host: str = "127.0.0.1"
     tcp_ingest_port: int = 7101
     tcp_query_port: int = 7102
-    retention_days: int = 2
+    retention_days: int = 7
     max_sessions: int = 2
 
 
@@ -439,8 +439,9 @@ tcp:
   query_port: 7102        # HTTP query + WebSocket subscribe
 
 retention:
-  days: 2
+  days: 7
   max_sessions: 2
+  automatic: run
 """
 
 
@@ -543,7 +544,7 @@ def load_event_service_config() -> EventServiceConfig | None:
         tcp_host=str(tcp.get("host", "127.0.0.1")).strip() or "127.0.0.1",
         tcp_ingest_port=int(tcp.get("ingest_port", 7101)),
         tcp_query_port=int(tcp.get("query_port", 7102)),
-        retention_days=int(retention.get("days", 2)),
+        retention_days=int(retention.get("days", 7)),
         max_sessions=int(retention.get("max_sessions", 2)),
     )
 

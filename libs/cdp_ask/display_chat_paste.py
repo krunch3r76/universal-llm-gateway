@@ -12,7 +12,9 @@ from cdp_ask.display_chat_models import (
 )
 
 
-def _paste_status(raw: dict[str, object], *, ok: bool, reason: str) -> DisplayChatPasteStatus:
+def _paste_status(
+    raw: dict[str, object], *, ok: bool, reason: str
+) -> DisplayChatPasteStatus:
     if reason == "operator_busy":
         return "operator_busy"
     if ok and reason == "delivered":
@@ -87,3 +89,95 @@ async def execute_display_chat_paste(
         )
     )
     return response
+
+
+async def execute_cursor_glass_paste(
+    *,
+    display: str,
+    agent_id: str,
+    text: str,
+) -> dict[str, object]:
+    """Paste into the resolved Glass page through the composer service map.
+
+    The grok display-chat model rejects ``app=cursor``, and that rejection
+    was an uncaught validation error (HTTP 500) after the wake had already
+    picked the page. This path evaluates the same wake expression as display
+    8: ``submitChatMaybeAbortCurrent(agentId, text)`` once the service map is
+    mounted. A missing map refuses. It does not call the pane onSubmit.
+    """
+    from cursor_bridge.cdp_pages import list_pages
+    from cursor_bridge.wake_delivery import (
+        _paste_cursor_services,
+        _pick_page,
+        normalize_target,
+    )
+
+    target = normalize_target(display, "cursor")
+    if not target.get("ok"):
+        return {
+            "ok": False,
+            "reason": "unknown_target",
+            "pasted": False,
+            "delivered": False,
+            "submitted": False,
+            "display": str(display or ""),
+            "app": "cursor",
+            "agent_id": agent_id,
+        }
+    try:
+        pages = list_pages(str(target["origin"]))
+    except OSError as exc:
+        return {
+            "ok": False,
+            "reason": "debug_unreachable",
+            "detail": type(exc).__name__,
+            "pasted": False,
+            "delivered": False,
+            "submitted": False,
+            "display": str(target.get("display") or display),
+            "app": "cursor",
+            "agent_id": agent_id,
+        }
+    page = _pick_page(pages, "cursor")
+    if page is None:
+        return {
+            "ok": False,
+            "reason": "no_page",
+            "pasted": False,
+            "delivered": False,
+            "submitted": False,
+            "display": str(target.get("display") or display),
+            "app": "cursor",
+            "agent_id": agent_id,
+            "pages": len(pages),
+        }
+    try:
+        paste = await _paste_cursor_services(
+            str(page["web_socket_debugger_url"]),
+            text,
+            agent_id=agent_id,
+        )
+    except (TimeoutError, RuntimeError, OSError) as exc:
+        return {
+            "ok": False,
+            "reason": "paste_failed",
+            "detail": type(exc).__name__,
+            "pasted": False,
+            "delivered": False,
+            "submitted": False,
+            "display": str(target.get("display") or display),
+            "app": "cursor",
+            "agent_id": agent_id,
+        }
+    reason = str(paste.get("reason") or "")
+    submitted = bool(paste.get("ok")) and reason != "agent_running"
+    return {
+        "ok": bool(paste.get("ok")),
+        "reason": reason or ("delivered" if paste.get("ok") else "refused"),
+        "pasted": bool(paste.get("pasted") or paste.get("ok")),
+        "delivered": bool(paste.get("delivered") or paste.get("ok")),
+        "submitted": submitted,
+        "display": str(target.get("display") or display),
+        "app": "cursor",
+        "agent_id": str(paste.get("agent_id") or agent_id),
+    }

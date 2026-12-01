@@ -114,3 +114,41 @@ def test_mcp_paste_as_operator_single_wrap_on_insert(
     assert out.get("ok") is True
     assert len(inserted) == 1
     assert _counts(inserted[0]) == (1, 1, 1)
+
+
+def test_mcp_paste_as_operator_cursor_stays_on_glass_submit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cursor session paste must not relay to the grok-only route."""
+    called: dict[str, object] = {}
+
+    async def _glass(**kwargs: object) -> dict[str, object]:
+        called.update(kwargs)
+        return {
+            "ok": False,
+            "reason": "agent_running",
+            "submitted": False,
+            "pasted": False,
+            "delivered": False,
+        }
+
+    def _relay_must_not_run(*_a: object, **_k: object) -> dict[str, object]:
+        raise AssertionError("cursor paste relayed to display-chat")
+
+    monkeypatch.setattr(
+        "cdp_ask.display_chat_paste.execute_cursor_glass_paste", _glass
+    )
+    monkeypatch.setattr("tools.cursor_bridge._relay", _relay_must_not_run)
+    out = _paste_as_operator(
+        display="8",
+        app="cursor",
+        agent_id="agent-1",
+        body="BRIDGE_WAKE thread=1 turn=2",
+        grant="operator",
+        authorization_source="probe",
+        scope="",
+    )
+    assert out["reason"] == "agent_running"
+    assert out["submitted"] is False
+    assert called["display"] == "8"
+    assert called["agent_id"] == "agent-1"

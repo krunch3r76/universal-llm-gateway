@@ -909,12 +909,17 @@ def probe_glass_composer_budget_js(transcript_id: str) -> str:
 
 
 def submit_wake_line_js(line: str, agent_id: str = "") -> str:
-    """CDP expression: submit a wake line through the composer service map.
+    """CDP expression: submit a wake line.
 
-    Glass shells already expose ``workspace.instantiationService`` on the
-    window fiber. Molten mounts that same map from the target agent's
-    workspace, then both call ``submitChatMaybeAbortCurrent(agentId, text)``.
-    A missing map is a refusal. The expression does not call pane onSubmit.
+    Molten 3.32 has no ``workspace.instantiationService``. ``glassServiceMap``
+    returns null, and the expression calls ``agents.sendMessage`` through the
+    page's startup-shared module (``submitViaMountedComposerServiceMap``).
+
+    DEPRECATED (Glass-era dead code, unreachable on Molten 3.32): the branch
+    after that return still calls ``composerChatService.submitChatMaybeAbortCurrent``
+    when ``instantiationService`` is present. This build does not have that
+    service, so the branch never runs. The code is kept intact. Molten does
+    not use it. The expression does not call pane onSubmit.
     """
     text = json.dumps(line)
     aid = json.dumps(str(agent_id or "").strip())
@@ -946,6 +951,10 @@ def submit_wake_line_js(line: str, agent_id: str = "") -> str:
         "  if (!anchor) return {ok: false, reason: 'no_anchor'};\n"
         "  let byId = glassServiceMap(anchor);\n"
         "  if (!byId) return await submitViaMountedComposerServiceMap(text, agentId);\n"
+        "  // DEPRECATED: Glass-era composerChatService.submitChatMaybeAbortCurrent.\n"
+        "  // Unreachable on Molten 3.32: instantiationService is absent, so\n"
+        "  // glassServiceMap is null and the return above already took\n"
+        "  // agents.sendMessage through the startup-shared module.\n"
         "  if (!agentId && prompt) {\n"
         "    agentId = (prompt.getAttribute('data-sidebar-file-drop-editor-agent-id') || '').trim();\n"
         "  }\n"

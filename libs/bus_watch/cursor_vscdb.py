@@ -184,20 +184,11 @@ def resolve_gui_host_from_vscdb(
                 return host, meta, None, "vscdb", None
         except sqlite3.Error:
             continue
-    for path, host in bindings:
-        if not path.is_file() or not host_is_colon_eight_family(host):
-            continue
-        try:
-            if vscdb_has_any_glass_pane(path):
-                return (
-                    "orion-node",
-                    {},
-                    None,
-                    "vscdb_inferred",
-                    "other_glass_panes",
-                )
-        except sqlite3.Error:
-            continue
+    # Do NOT invent orion-node from "other panes exist on :8". Post-hop
+    # successor IDs often land before glass.agentConversationPanes.* is
+    # flushed; the old other_glass_panes heuristic overrode tick
+    # policy.gui_host=:8 and parked hops on Orion. Leave unresolved so
+    # resolve_cursor_tab_whereami can take explicit_policy_gui_host.
     if readable == 0:
         return None, {}, "db_unreadable", None, None
     return None, {}, "pane_absent", None, None

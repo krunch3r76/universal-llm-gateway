@@ -20,9 +20,10 @@ from claude_bundles.skills_ui_menu import (
     assert_add_menu_upload_ready,
     stability_guarded_add_click,
 )
-from claude_bundles.skills_ui_yours import yours_created_slugs
+from claude_bundles.skills_ui_yours import ensure_plugins_skills_tab, yours_created_slugs
 
-SKILLS_URL = "https://claude.ai/customize/skills"
+SKILLS_URL = "https://claude.ai/plugins/yours"
+SKILLS_URL_LEGACY = "https://claude.ai/customize/skills"
 DEFAULT_CDP_URL = os.environ.get("BROWSER_CDP_URL", "http://127.0.0.1:9222")
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -59,7 +60,22 @@ class NavigationGate:
 
 def _is_skills_url(url: str) -> bool:
     u = url.lower()
-    return "customize-skills" in u or "/customize/skills" in u
+    return (
+        "customize-skills" in u
+        or "/customize/skills" in u
+        or "plugins/yours" in u
+        or "settings/plugins/yours" in u
+    )
+
+
+def _is_canonical_skills_library_url(url: str) -> bool:
+    """Library surface without partial filter query (e.g. ``?filter=skills-only``)."""
+    base = url.split("#")[0].rstrip("/").lower()
+    return base in {
+        "https://claude.ai/plugins/yours",
+        "https://claude.ai/customize/skills",
+        SKILLS_URL.lower().rstrip("/"),
+    }
 
 
 def chrome_start_hint(*, port: int = 9222, profile_dir=None) -> str:
@@ -118,13 +134,22 @@ async def _is_composer_add(btn: Locator) -> bool:
 
 
 async def _visible_skills_add_button(page: Page) -> Locator | None:
-    """Customize → Skills Add (accessible name Add skill), ¬ composer Add."""
-    for loc in (
-        page.get_by_role("button", name=re.compile(r"add skill", re.I)),
-        page.locator('button[aria-label="Add skill"]'),
-        await _visible_buttons(page, re.compile(r"add skill", re.I)),
-    ):
-        btn = await _first_visible(loc)
+    """Plugins → Skills or Customize → Skills Add, ¬ composer Add."""
+    patterns: tuple[re.Pattern[str] | Locator, ...] = (
+        re.compile(r"add skill", re.I),
+    )
+    for pat in patterns:
+        for loc in (
+            page.get_by_role("button", name=pat),
+            page.locator('button[aria-label="Add skill"]'),
+            await _visible_buttons(page, pat),
+        ):
+            btn = await _first_visible(loc)
+            if btn and not await _is_composer_add(btn):
+                return btn
+    if "plugins" in page.url.lower():
+        add = page.get_by_role("button", name=re.compile(r"^add$", re.I))
+        btn = await _first_visible(add)
         if btn and not await _is_composer_add(btn):
             return btn
     return None
@@ -139,6 +164,8 @@ async def _skills_panel_visible(page: Page) -> bool:
     if "/cowork/" in url:
         browse = await _first_visible(await _visible_buttons(page, _BROWSE_LABEL))
         return browse is not None
+    if "plugins" in url:
+        return True
     return _is_skills_url(page.url)
 
 
@@ -334,9 +361,14 @@ async def _hash_cycle(page: Page) -> None:
 
 
 async def _remount_skills(page: Page) -> None:
+    from claude_bundles.skills_ui_yours import ensure_plugins_skills_tab
+
     await page.goto(SKILLS_URL, wait_until="domcontentloaded")
     await page.wait_for_timeout(2500)
+    await ensure_plugins_skills_tab(page)
     if not await _skills_panel_visible(page):
+        await page.goto(SKILLS_URL_LEGACY, wait_until="domcontentloaded")
+        await page.wait_for_timeout(2500)
         await _reopen_skills_from_hash(page)
 
 
@@ -348,8 +380,12 @@ async def open_skills_panel(
 ) -> Page:
     for tab in context.pages:
         await tab.wait_for_timeout(300)
-        if await _skills_panel_visible(tab):
+        if _is_canonical_skills_library_url(tab.url) and await _skills_panel_visible(
+            tab
+        ):
             await tab.bring_to_front()
+            if "plugins" in tab.url.lower():
+                await ensure_plugins_skills_tab(tab)
             return tab
 
     if await _page_blocked(page):
@@ -376,11 +412,17 @@ async def open_skills_panel(
     if nav_gate is None or nav_gate.remount_permitted():
         await _remount_skills(page)
         if await _skills_panel_visible(page):
+            if "plugins" in page.url.lower():
+                await ensure_plugins_skills_tab(page)
             return page
 
     for tab in context.pages:
-        if await _skills_panel_visible(tab):
+        if _is_canonical_skills_library_url(tab.url) and await _skills_panel_visible(
+            tab
+        ):
             await tab.bring_to_front()
+            if "plugins" in tab.url.lower():
+                await ensure_plugins_skills_tab(tab)
             return tab
 
     raise RuntimeError(

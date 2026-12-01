@@ -6,13 +6,11 @@ apply_tier: always
 ---
 # Core (workspace)
 
-Extends `engineering-kernel.mdc`; portable slice is `rule:engineering-conduct`. This file is the hub-environment remainder.
+Extends `engineering-kernel.mdc`; portable slice is `rule:engineering-conduct`. This file = hub-environment remainder. Venv ∧ PYTHONPATH: `python-universal-venv_ulg`.
 
-Venv `$HOME/.venvs/universal` (3.12); `libs/` on PYTHONPATH via `sitecustomize.py` (`from process_ipc.core import ...`).
+**`tmp/` is ephemeral** — ¬ persist ∧ ¬ commit ∧ ¬ referenced from durable knowledge (rules, cortex notes, journal entries). `tmp/prompts/` holds specs/handoffs; `tmp/summaries/` ∧ `/tmp/summaries/` = lead-seat scratch, never a cursor-sdk deliverable. Durable knowledge → `cortex://` ∨ `workspaces://`.
 
-**`tmp/` is ephemeral** — ¬ persist, ¬ commit. `tmp/prompts/` holds specs/handoffs; `tmp/summaries/` and `/tmp/summaries/` are lead-seat scratch, never a cursor-sdk deliverable. Durable knowledge → `cortex://` or `workspaces://`.
-
-**Observability:** Event Service first (`scripts/query-events --op <name>`; MCP `observability(...)`); logs are fallback. Sole maintainers: gateway, stargate, inference_djinn, process_ipc, event_bus, logging, transport, protocol.
+**Observability:** Event Service first (`scripts/query-events --op <name>`; MCP `observability(...)`); logs (`/tmp/logs/<service>/`) = fallback. Sole maintainers: gateway, stargate, inference_djinn, process_ipc, event_bus, logging, transport, protocol.
 
 ## Lifecycle authority — by WHAT and SCOPE, ¬ tool name
 
@@ -20,6 +18,6 @@ Venv `$HOME/.venvs/universal` (3.12); `libs/` on PYTHONPATH via `sitecustomize.p
 
 | Allowed | Forbidden | Gated |
 |---|---|---|
-| read / analyze / search / propose; fleet lifecycle via `manage`; routine in-tree commits; `systemctl --user` on auxiliary units | `systemctl` at system scope; `systemctl` / `pkill` / `docker restart|stop` against any fleet service; shell mutations outside the edit/commit flow | `git_integrate` / `git_land` |
+| read / analyze / search / propose; fleet lifecycle via `manage`; routine in-tree commits; `systemctl --user` on auxiliary units | `systemctl` at system scope; `systemctl` / `pkill` / `docker restart` / `docker stop` against any fleet service; shell mutations outside the edit/commit flow | `git_integrate` / `git_land` |
 
 Output: artifacts (code, UML, verification), ¬ summaries unless asked. Close: `session-close.mdc`.

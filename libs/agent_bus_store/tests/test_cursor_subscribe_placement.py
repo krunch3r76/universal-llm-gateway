@@ -71,7 +71,8 @@ def test_display_override_bypasses_mismatch() -> None:
     assert event["reason"] == "operator confirmed xvfb"
 
 
-def test_inferred_basis_allows_supplied_display_eight(tmp_path, monkeypatch) -> None:
+def test_pane_absent_keeps_supplied_display_eight(tmp_path, monkeypatch) -> None:
+    """Sibling :8 panes must not invent orion; supplied display=8 still binds."""
     import sqlite3
 
     db = tmp_path / "state.vscdb"
@@ -89,4 +90,4 @@ def test_inferred_basis_allows_supplied_display_eight(tmp_path, monkeypatch) -> 
     )
     assert display == "8"
     assert event is None
-    assert meta["placement_basis"] == "vscdb_inferred"
+    assert meta["placement_basis"] == "unresolved"

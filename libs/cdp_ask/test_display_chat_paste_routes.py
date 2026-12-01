@@ -226,3 +226,55 @@ def test_display_chat_paste_operator_busy_status(
     assert body["submitted"] is False
     assert len(emitted_events) == 1
     assert emitted_events[0]["payload"]["ok"] is False
+
+
+def test_display_chat_paste_cursor_uses_composer_submit(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cursor paste must finish through the Glass composer, not HTTP 500."""
+    glass = AsyncMock(
+        return_value={
+            "ok": False,
+            "reason": "agent_running",
+            "pasted": False,
+            "delivered": False,
+            "submitted": False,
+            "display": "8",
+            "app": "cursor",
+            "agent_id": "agent-1",
+        }
+    )
+    monkeypatch.setattr("cdp_ask.display_chat_paste.execute_cursor_glass_paste", glass)
+    resp = client.post(
+        "/v1/display-chat/paste",
+        json={
+            "display": "8",
+            "app": "cursor",
+            "agent_id": "agent-1",
+            "text": "BRIDGE_WAKE thread=1 turn=2",
+            "grant": "operator",
+            "authorization_source": "probe",
+        },
+    )
+    assert resp.status_code == 409
+    body = resp.json()
+    assert body["reason"] == "agent_running"
+    assert body["submitted"] is False
+    glass.assert_awaited_once()
+
+
+def test_display_chat_paste_invalid_app_is_409_not_500(client: TestClient) -> None:
+    resp = client.post(
+        "/v1/display-chat/paste",
+        json={
+            "display": "8",
+            "app": "not-a-client",
+            "agent_id": "agent-1",
+            "text": "hello",
+            "grant": "operator",
+            "authorization_source": "probe",
+        },
+    )
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "invalid_paste_request"

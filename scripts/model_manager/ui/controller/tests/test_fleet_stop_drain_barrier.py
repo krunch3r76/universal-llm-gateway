@@ -18,28 +18,26 @@ from scripts.model_manager.ui.controller.fleet_local_drain import drain_stop_git
 from scripts.model_manager.ui.model.service_state import ServiceStatus
 
 _CTL = Path(__file__).resolve().parents[1]
-_FLEET_PY = _CTL / "fleet.py"
+_FLEET_STOP_PHASE_PY = _CTL / "fleet_stop_phase.py"
 _FLEET_LOCAL_PY = _CTL / "fleet_local.py"
 _FLEET_DRAIN_PY = _CTL / "fleet_local_drain.py"
 
 
 @pytest.mark.offline
 def test_fleet_stop_awaits_drain_barrier_before_remote_taskgroup() -> None:
-    """_stop_fleet_before_operation must call drain barrier before TaskGroup remotes."""
-    source = _FLEET_PY.read_text(encoding="utf-8")
+    """stop_fleet_before_operation must call drain barrier before TaskGroup remotes."""
+    source = _FLEET_STOP_PHASE_PY.read_text(encoding="utf-8")
     tree = ast.parse(source)
-    method = None
+    fn = None
     for node in tree.body:
-        if isinstance(node, ast.ClassDef) and node.name == "FleetOrchestrator":
-            for item in node.body:
-                if (
-                    isinstance(item, ast.AsyncFunctionDef)
-                    and item.name == "_stop_fleet_before_operation"
-                ):
-                    method = item
-                    break
-    assert method is not None, "_stop_fleet_before_operation missing"
-    body_src = ast.get_source_segment(source, method) or ""
+        if (
+            isinstance(node, ast.AsyncFunctionDef)
+            and node.name == "stop_fleet_before_operation"
+        ):
+            fn = node
+            break
+    assert fn is not None, "stop_fleet_before_operation missing"
+    body_src = ast.get_source_segment(source, fn) or ""
     barrier_at = body_src.find("drain_local_barriers_before_stop")
     taskgroup_at = body_src.find("asyncio.TaskGroup")
     assert barrier_at >= 0, "drain barrier call missing"

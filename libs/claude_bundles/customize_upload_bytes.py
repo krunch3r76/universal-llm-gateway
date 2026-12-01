@@ -27,6 +27,22 @@ def customize_upload_bytes(repo: Path, slug: str) -> bytes:
         return upload_path.read_bytes()
 
 
+def build_staged_mtime_map(
+    repo: Path, *, slugs: list[str] | None = None
+) -> dict[str, float]:
+    """Latest mtime (epoch) of staged upload bytes per slug (render or life_local SOT)."""
+    from claude_bundles.staging_paths import claude_ai_bundle_dir
+
+    root = repo.resolve()
+    targets = slugs if slugs is not None else claude_ai_target_slugs()
+    out: dict[str, float] = {}
+    for slug in targets:
+        md = claude_ai_bundle_dir(root, slug) / "SKILL.md"
+        if md.is_file():
+            out[slug.lower()] = md.stat().st_mtime
+    return out
+
+
 def build_staged_bytes_map(
     repo: Path, *, slugs: list[str] | None = None
 ) -> dict[str, bytes]:

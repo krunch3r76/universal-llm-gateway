@@ -87,7 +87,7 @@ def _resolve_dispatch_home_root(root: Path | None = None) -> Path:
 
 _DISPATCH_HOME_ROOT = _default_dispatch_home_root()
 _DEFAULT_DISPATCH_HOME_RETENTION_DAYS = int(
-    os.environ.get("CURSOR_DISPATCH_HOME_RETENTION_DAYS", "14")
+    os.environ.get("CURSOR_DISPATCH_HOME_RETENTION_DAYS", "7")
 )
 
 

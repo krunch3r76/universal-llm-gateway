@@ -81,9 +81,10 @@ def test_cursor_subscribe_display_mismatch_422(client: TestClient) -> None:
     assert detail["supplied_display"] == "8"
 
 
-def test_cursor_subscribe_inferred_other_panes_accepts_display_eight(
+def test_cursor_subscribe_pane_absent_accepts_display_eight(
     client: TestClient, tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Missing successor pane must not invent orion; display=8 still subscribes."""
     import sqlite3
 
     thread = _thread("cursor-inferred-other")
@@ -109,7 +110,7 @@ def test_cursor_subscribe_inferred_other_panes_accepts_display_eight(
     assert resp.status_code == 200
     assert resp.json()["row"]["display"] == "8"
     evidence = str(resp.json()["row"].get("evidence") or "")
-    assert "placement_basis:vscdb_inferred" in evidence
+    assert "placement_basis:vscdb_inferred" not in evidence
 
 
 def test_cursor_subscribe_display_override_emits_event(client: TestClient) -> None:

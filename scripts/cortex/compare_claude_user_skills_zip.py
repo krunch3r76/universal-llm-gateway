@@ -21,7 +21,10 @@ from claude_bundles.container_skills_zip import (  # noqa: E402
     compare_user_zip,
     zip_tree_inventory,
 )
-from claude_bundles.customize_upload_bytes import build_staged_bytes_map  # noqa: E402
+from claude_bundles.customize_upload_bytes import (  # noqa: E402
+    build_staged_bytes_map,
+    build_staged_mtime_map,
+)
 from claude_bundles.resolver import claude_ai_target_slugs  # noqa: E402
 
 
@@ -42,6 +45,7 @@ def print_compare(zip_path: Path, repo: Path, *, as_json: bool) -> int:
         zip_path,
         catalog=set(claude_ai_target_slugs()),
         staged_bytes=build_staged_bytes_map(repo),
+        staged_mtimes=build_staged_mtime_map(repo),
     )
     if as_json:
         print(json.dumps(plan.as_dict(), indent=2))
@@ -58,9 +62,15 @@ def print_compare(zip_path: Path, repo: Path, *, as_json: bool) -> int:
         print(f"missing_from_user ({len(plan.missing)}):")
         for slug in plan.missing:
             print(f"  {slug}")
+    if plan.ui_newer:
+        print(f"ui_newer ({len(plan.ui_newer)}) — skip replace:")
+        for slug in plan.ui_newer:
+            print(f"  {slug}")
     if plan.stale:
         print(f"stale_content ({len(plan.stale)}):")
         for slug, zlen, llen in plan.stale_sizes:
+            if slug not in plan.stale:
+                continue
             print(f"  {slug}: zip={zlen} staged={llen}")
     if plan.mirrored():
         print("OK user zip is a 1:1 catalog mirror (names + upload SKILL.md hashes)")

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Cursor hook entry for BIND stance capture (Shape C spool + session-end fold).
+"""Cursor hook entry for BIND stance capture (Shape C).
 
+Primary fold runs inside ``afterAgentResponse`` right after spool append.
+``stop`` is optional catch-up; ``sessionEnd`` remains a backup fold.
 ``afterAgentResponse`` reads only the ``text`` field (never ``transcript_path``).
-Malformed or empty hook JSON exits 0 without mutation.
+Malformed or empty hook JSON exits 0 without mutation. Empty stdout always
+(no ``followup_message``). Fail-open: every handler returns 0.
 """
 
 from __future__ import annotations
@@ -27,8 +30,16 @@ def _session_id(payload: dict[str, Any]) -> str:
     return str(payload.get("conversation_id") or payload.get("session_id") or "")
 
 
+def _fold_catch_up(session_id: str) -> None:
+    """Fold spool → record; swallow all errors (fail-open)."""
+    try:
+        fold_and_persist(session_id)
+    except Exception:
+        return
+
+
 def handle_after_agent_response(payload: dict[str, Any]) -> int:
-    """Append BIND markers from assistant ``text`` to the session spool."""
+    """Append BIND markers, then fold-persist (primary every-turn path)."""
     session_id = _session_id(payload)
     if not session_id:
         return 0
@@ -38,16 +49,30 @@ def handle_after_agent_response(payload: dict[str, Any]) -> int:
     markers = extract_bind_markers(text)
     if not markers:
         return 0
-    append_spool_firing(session_id, markers)
+    try:
+        append_spool_firing(session_id, markers)
+    except Exception:
+        return 0
+    # Fold after append so persist does not race a later stop/sessionEnd.
+    _fold_catch_up(session_id)
     return 0
 
 
 def handle_session_end(payload: dict[str, Any]) -> int:
-    """Fold the session spool into one stance record on disk."""
+    """Backup fold when the composer session ends."""
     session_id = _session_id(payload)
     if not session_id:
         return 0
-    fold_and_persist(session_id)
+    _fold_catch_up(session_id)
+    return 0
+
+
+def handle_stop(payload: dict[str, Any]) -> int:
+    """Optional catch-up fold on every stop (blind to status / loop_count)."""
+    session_id = _session_id(payload)
+    if not session_id:
+        return 0
+    _fold_catch_up(session_id)
     return 0
 
 
@@ -57,6 +82,8 @@ def handle_event(event: str, payload: dict[str, Any]) -> int:
         return handle_after_agent_response(payload)
     if event == "sessionEnd":
         return handle_session_end(payload)
+    if event == "stop":
+        return handle_stop(payload)
     return 0
 
 
@@ -82,7 +109,11 @@ def main(argv: list[str] | None = None) -> int:
     payload = _load_payload()
     if payload is None:
         return 0
-    return handle_event(args.event, payload)
+    # Fail-open wrapper: never let an unexpected raise become a non-zero exit.
+    try:
+        return handle_event(args.event, payload)
+    except Exception:
+        return 0
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ from deploy_identity.code_version import resolve_code_version
 from deploy_identity.tree_state import peek_tree_state, refresh_tree_state
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from universal_protocol.errors import ProtocolError
 
 from cdp_ask.attended_operator import (
@@ -747,7 +747,29 @@ def create_app(*, store: ExecutionStore | None = None) -> FastAPI:
                     "grant (operator|explicit) and authorization_source are required",
                 ),
             )
-        req = DisplayChatPasteRequest.model_validate(body)
+        app_name = str(body.get("app") or "").strip().lower().replace("_", "-")
+        if app_name in {"cursor", "cursor-ide", "cursor-agents"}:
+            from cdp_ask.display_chat_paste import execute_cursor_glass_paste
+
+            glass = await execute_cursor_glass_paste(
+                display=str(body.get("display") or "").strip().lstrip(":"),
+                agent_id=str(body.get("agent_id") or "").strip(),
+                text=str(body.get("text") or ""),
+            )
+            return JSONResponse(
+                status_code=200 if glass.get("ok") else 409,
+                content=glass,
+            )
+        try:
+            req = DisplayChatPasteRequest.model_validate(body)
+        except ValidationError:
+            return JSONResponse(
+                status_code=409,
+                content=_chat_session_refuse_body(
+                    "invalid_paste_request",
+                    "display-chat paste request was rejected",
+                ),
+            )
         result = await execute_display_chat_paste(req)
         if not result.ok:
             if result.status == "operator_busy":

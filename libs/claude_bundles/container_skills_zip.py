@@ -8,6 +8,7 @@ never treat as catalog extras.
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import re
 import zipfile
@@ -29,10 +30,11 @@ class UserZipCompare:
     extra: list[str]
     missing: list[str]
     stale: list[str]
+    ui_newer: list[str] = field(default_factory=list)
     stale_sizes: list[tuple[str, int, int]] = field(default_factory=list)
 
     def mirrored(self) -> bool:
-        return not self.extra and not self.missing and not self.stale
+        return not self.extra and not self.missing and not self.stale and not self.ui_newer
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -70,11 +72,17 @@ def zip_tree_inventory(zip_path: Path) -> dict[str, list[str]]:
     return {tree: sorted(tree_slugs(names, tree)) for tree in TREES}
 
 
+def _zip_entry_epoch(zinfo: zipfile.ZipInfo) -> float:
+    y, mo, d, h, mi, s = zinfo.date_time
+    return datetime.datetime(y, mo, d, h, mi, s, tzinfo=datetime.UTC).timestamp()
+
+
 def compare_user_zip(
     zip_path: Path,
     *,
     catalog: set[str],
     staged_bytes: dict[str, bytes],
+    staged_mtimes: dict[str, float] | None = None,
 ) -> UserZipCompare:
     """Diff ``skills/user/`` vs catalog slugs and staged upload-byte hashes.
 
@@ -95,7 +103,9 @@ def compare_user_zip(
         missing = sorted(s for s in catalog_l if s not in user)
         match: list[str] = []
         stale: list[str] = []
+        ui_newer: list[str] = []
         stale_sizes: list[tuple[str, int, int]] = []
+        mtimes = staged_mtimes or {}
         for slug in sorted(catalog_l):
             key = skill_md_key("user", slug)
             if key not in names:
@@ -108,9 +118,14 @@ def compare_user_zip(
                 continue
             if hashlib.sha256(zb).hexdigest() == hashlib.sha256(local).hexdigest():
                 match.append(slug)
+                continue
+            zip_ts = _zip_entry_epoch(zf.getinfo(key))
+            local_ts = mtimes.get(slug, 0.0)
+            if local_ts and zip_ts > local_ts + 1.0:
+                ui_newer.append(slug)
             else:
                 stale.append(slug)
-                stale_sizes.append((slug, len(zb), len(local)))
+            stale_sizes.append((slug, len(zb), len(local)))
     return UserZipCompare(
         user=sorted(user),
         catalog=sorted(catalog_l),
@@ -118,6 +133,7 @@ def compare_user_zip(
         extra=extra,
         missing=missing,
         stale=stale,
+        ui_newer=ui_newer,
         stale_sizes=stale_sizes,
     )
 

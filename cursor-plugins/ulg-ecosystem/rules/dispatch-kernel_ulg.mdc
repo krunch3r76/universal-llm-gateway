@@ -6,36 +6,40 @@ apply_tier: required_gate
 ---
 # Dispatch kernel
 
-**Invariant:** `lean_context ⇒ dispatch(heavy read | author | implement) off-seat; lead orchestrates`.
-**Tier A** (`conductor`): ≤2 targeted reads to packetize; 0 in-seat edits, ssh/host ops, pytest; hop ≤35–40 turns or 2–3 milestones. **Tier B** (investigate/confer/sketch/review): scoped recon when ≥3 unknown loci; 0 implement writes or service mutations; split the remainder via `nest_under` or parent return. **Tier C** leaf homes omit this rule.
+**Invariant:** `lean_context ⇒ dispatch(heavy read | author | implement) off-seat ∧ lead orchestrates`.
+**Tier A** (`conductor`): ≤2 targeted reads to packetize; 0 in-seat edits ∧ 0 ssh/host ops ∧ 0 pytest; hop ≤35–40 turns ∨ 2–3 milestones.
+**Tier B** (investigate/confer/sketch/review): scoped recon when ≥3 unknown loci; 0 implement writes ∧ 0 service mutations; split the remainder via `nest_under` ∨ parent return.
+**Tier C** leaf homes omit this rule.
 
 ## Read side — `team_dispatch` over `Task`
 
-`loci_unknown ∨ ≥3_files ∨ 2nd_speculative_grep ⇒ team_dispatch(op="generate", seat="cursor-sdk", lane="B")` — ¬ Cursor `Task` subagents (`team_dispatch` expands the pool).
-`sparse(work_item) ⇒ recon ≺ implement` (`require_implement_ready` guards implement, ¬ conductor). Exempt: `mechanical`/`trivial`, or a dense spec with `files_expected` + AC. Bugfix on pattern P ⇒ sweep (`[quality:bug-class-sweep]`).
+`loci_unknown ∨ ≥3_files ∨ 2nd_speculative_grep ⇒ team_dispatch(op="generate", seat="cursor-sdk", lane="B")` ∧ ¬ Cursor `Task` subagents (`team_dispatch` expands the pool).
+`sparse(work_item) ⇒ recon ≺ implement` (`require_implement_ready` guards implement, ¬ conductor). Exempt: `mechanical` ∨ `trivial` ∨ dense spec with `files_expected` + AC.
+`bugfix(pattern P) ⇒ sweep(P)` (`[quality:bug-class-sweep]`).
 
 ## Ladder + binder order
 
-Mechanical implement: `lane="B"` `contract=implement` `model=cursor/composer-2.5` (omit `model=` resolves `workflows.mechanical_implement`, `cursor/composer-2.5`); throwaway worktree per top-level generate; `lane="A"` only on scope refusal or explicit shared-master request. Autonomous.
-Investigate omit-model is `cursor/grok-4.7` (`workflows.investigate`); judgment contracts use `workflows.auto_judgment` (grok). Conductor omit-model is `cursor/composer-2.5` (`workflows.conductor_drive`). Conductor effort is `contract_effort.conductor` (low). `OPEN FORK:` only. Autonomous.
-Independent check: width-seat critic **`cdp/opus-5.5`** (`impresario.critic`). CDP vs `anthropic/*` preference: consult-routing § CDP transport. No CDP host ⇒ `cdp_fail_route=anthropic` and dispatch `anthropic/claude-sonnet-5-5`.
-Live checkout: `cursor/grok-4.7` `contract=freeform` on cursor-sdk (explicit file:line pin, not the omit-model default).
-Binder: `cdp/opus-5.5` → `cdp/fable` (consult only) → **`anthropic/*` fallback** (`allowed_critics`; `anthropic/claude-fable-5-1` only when Kaywan asks). `seat_unsure ⇒ consult(independent_binder)`; `binder_unsure ⇒ human`. `cdp/` admit fails ⇒ no wait/retry; `cdp_fail_route`: `anthropic`, `nested-grok`, or `operator` (worker + `parent_thread` → web-anthropic). ¬ Cowork Ask.
+- **Mechanical implement:** `lane="B"` `contract=implement` `model=cursor/composer-2.5` (omit `model=` ⇒ `workflows.mechanical_implement`, same model); throwaway worktree per top-level generate; `lane="A"` only on scope refusal ∨ explicit shared-master request. Autonomous.
+- **Omit-model:** investigate = `cursor/grok-4.7` (`workflows.investigate`); judgment contracts = `workflows.auto_judgment` (grok); conductor = `cursor/composer-2.5` (`workflows.conductor_drive`), effort `contract_effort.conductor` (low). `OPEN FORK:` only. Autonomous.
+- **Independent check:** width-seat critic **`cdp/opus-5.5`** (`impresario.critic`, the critic default). CDP vs `anthropic/*`: consult-routing § CDP transport. `¬CDP host ⇒ cdp_fail_route=anthropic ∧ dispatch(anthropic/claude-sonnet-5-5)`.
+- **Live checkout:** `cursor/grok-4.7` `contract=freeform` on cursor-sdk (explicit file:line pin, ¬ the omit-model default).
+- **Binder:** `cdp/opus-5.5` → `cdp/fable` (consult only) → **`anthropic/*` fallback** (`allowed_critics`; `anthropic/claude-fable-5-1` only when Kaywan asks). `seat_unsure ⇒ consult(independent_binder)`; `binder_unsure ⇒ human`. `fail(cdp/ admit) ⇒ ¬wait ∧ ¬retry`; `cdp_fail_route ∈ {anthropic, nested-grok, operator (worker + parent_thread → web-anthropic)}`. ¬ Cowork Ask.
+
 detail: skill `consult-routing` § Dispatch kernel.
 
 ## Hard walls
 
-- Critic default `cdp/opus-5.5` (`impresario.critic`); CDP routing § Ladder. `anthropic/*` API needs healthy credit gate.
-- maestro and its house are paused indefinitely — do not route to maestro.
+- `anthropic/*` API ⇒ healthy credit gate.
+- maestro ∧ its house are paused indefinitely ⇒ ¬route(maestro).
 - Non-primary `cursor/*` bind ⇒ **operator-gated** unless a standing rule/skill names the default.
 - `judgment_closed ∧ mechanical_remainder ⇒ split`: bind (`none`) → nested `cursor-sdk` implement (`nest_under` lease holder).
-- Before **any** `team_dispatch`: consult-routing gate; `busy_status` shows `agent_bus` + `stargate` + `git_integration_worker` up.
-- Same input failed twice ⇒ no more retries of that input; one attempt of a different kind (replace the input) is allowed before REPEATED_FAILURE; a third retry of the same input is forbidden.
+- `∀ team_dispatch`: consult-routing gate ≺ fire ∧ `busy_status` shows `agent_bus` + `stargate` + `git_integration_worker` up.
+- `failed×2(same input) ⇒ ¬retry(that input)`; one attempt of a different kind (replace the input) is allowed ≺ REPEATED_FAILURE; ¬ third retry of the same input.
 - `operator_names(param) ∧ ¬admits(param) ⇒ report(failure) ∧ wait`.
 
 ## Runbook binding
 
-`cite(runbook:<id>) ⇒ load(section*) ∧ execute(seat-bound_steps)` before turn end. Partial cite ⇒ that section only. Skills/rules say *when*; the runbook owns *how*. Cite-from-memory = arm-without-relay.
+`cite(runbook:<id>) ⇒ load(section*) ∧ execute(seat-bound_steps)` ≺ turn end. Partial cite ⇒ that section only. Skills/rules say *when*; the runbook owns *how*. Cite-from-memory = arm-without-relay.
 
 ## Front door
 
@@ -47,4 +51,4 @@ detail: skill `consult-routing` § Dispatch kernel.
     aperture; threadless ⇒ ¬mint work lane (`/orchestrate` births role:root; `checkpoint` = lean fire)
 ```
 
-B legs spawn T0 conductor; the materializer refuses a non-todo `source_ref`. CHECKPOINT = reconstitution index only. `seat=cursor-sdk` closeout is silent SOP; operator-only ⇒ `status:needs-attended` + one recommended answer. Mutating Task prompts ⇒ inject kernel (`task-subagent-parity_ulg`). Native IDE Task ⇒ `/reasoning-posture` + Use-line unless closed procedure.
+B legs spawn T0 conductor; the materializer refuses a non-todo `source_ref`. CHECKPOINT = reconstitution index only. `seat=cursor-sdk` closeout = silent SOP; `operator-only ⇒ status:needs-attended ∧ one recommended answer`. `mutating Task prompt ⇒ inject kernel` (`task-subagent-parity_ulg`). `native IDE Task ⇒ /reasoning-posture ∧ Use-line` unless closed procedure.

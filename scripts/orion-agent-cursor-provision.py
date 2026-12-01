@@ -58,8 +58,10 @@ Type=simple
 ExecStart={cursor_bin} \\
   --user-data-dir={profile} \\
   --remote-debugging-port={_CDP_PORT} \\
+  --remote-debugging-address=127.0.0.1 \\
   --remote-allow-origins=* \\
-  --window-size=1920,1200 --window-position=0,0
+  --window-size=1920,1200 --window-position=0,0 \\
+  --glass
 {env_block}
 Restart=always
 RestartSec=3
@@ -75,7 +77,9 @@ def render_desktop_entry(*, home: Path) -> str:
     cursor_bin = runtime_cursor_bin(home)
     exec_line = (
         f"{cursor_bin} --user-data-dir={profile} "
-        f"--remote-debugging-port={_CDP_PORT} --remote-allow-origins=* %F"
+        f"--remote-debugging-port={_CDP_PORT} "
+        f"--remote-debugging-address=127.0.0.1 "
+        f"--remote-allow-origins=* --glass %F"
     )
     return f"""[Desktop Entry]
 Name=Cursor Glass (debug)

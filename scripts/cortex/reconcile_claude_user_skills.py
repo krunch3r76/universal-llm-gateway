@@ -20,7 +20,10 @@ if str(_REPO / "libs") not in sys.path:
     sys.path.insert(0, str(_REPO / "libs"))
 
 from claude_bundles.container_skills_zip import compare_user_zip  # noqa: E402
-from claude_bundles.customize_upload_bytes import build_staged_bytes_map  # noqa: E402
+from claude_bundles.customize_upload_bytes import (  # noqa: E402
+    build_staged_bytes_map,
+    build_staged_mtime_map,
+)
 from claude_bundles.resolver import claude_ai_target_slugs  # noqa: E402
 from claude_bundles.skills_ui_panel import DEFAULT_CDP_URL  # noqa: E402
 
@@ -33,6 +36,7 @@ def _plan(zip_path: Path, repo: Path):
         zip_path,
         catalog=set(claude_ai_target_slugs()),
         staged_bytes=build_staged_bytes_map(repo),
+        staged_mtimes=build_staged_mtime_map(repo),
     )
 
 
@@ -123,6 +127,8 @@ def main() -> int:
             print("upload: " + ",".join(plan.missing))
         if plan.stale:
             print("replace: " + ",".join(plan.stale))
+        if plan.ui_newer:
+            print("FLAG ui_newer (skip replace): " + ",".join(plan.ui_newer))
     if not args.apply and not args.dry_run:
         return 0 if plan.mirrored() else 1
     # Empty user/ means the dump omitted Customize bodies — not "everything missing".

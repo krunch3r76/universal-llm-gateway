@@ -77,7 +77,7 @@ def cursor_sdk_timeout_retain_s() -> int:
     raw = os.environ.get("CURSOR_SDK_TIMEOUT_RETAIN_S")
     if raw is not None and raw.strip():
         return max(0, int(raw))
-    days = int(os.environ.get("CURSOR_DISPATCH_HOME_RETENTION_DAYS", "14"))
+    days = int(os.environ.get("CURSOR_DISPATCH_HOME_RETENTION_DAYS", "7"))
     return days * 86400
 
 

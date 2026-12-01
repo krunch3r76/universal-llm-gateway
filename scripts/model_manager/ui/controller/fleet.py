@@ -8,11 +8,11 @@ coarse fleet.* observation events (push, already consumed by the Event Service).
 
 Local-phase helpers live in fleet_local.py and remote-node helpers in
 fleet_remote.py (free functions taking sink/ctl/root) so each module stays ≤300 SLOC.
+Stop-before-restart/build lives in fleet_stop_phase.py.
 """
 
 from __future__ import annotations
 
-import asyncio
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
@@ -21,20 +21,19 @@ from scripts.model_manager.observation_event import emit_fleet_operation_started
 
 from .fleet_decision_events import record_fleet_operation_completed
 from .fleet_local import (
+    build_local_image,
     parallel_build,
     restart_local_services,
-    stop_local_services,
     wait_event_service_healthy,
 )
-from .fleet_local_drain import drain_local_barriers_before_stop
 from .fleet_remote import (
     _MASTER_ROW_KEY,
     _parse_remote_targets,
     deploy_remotes_parallel,
-    stop_remote_before_operation,
     verify_relay_connection,
 )
 from .fleet_single_flight import claim_fleet_operation, release_fleet_operation
+from .fleet_stop_phase import StopPhaseResult, stop_fleet_before_operation
 from .restart_window_ctl import clear_fleet_windows, open_fleet_window
 from .topology import list_remotes
 
@@ -42,6 +41,15 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from .service_ctl.core import ServiceController
+
+# Re-export for callers/tests that imported StopPhaseResult from fleet.
+__all__ = [
+    "FleetOrchestrator",
+    "FleetProgressSink",
+    "FleetResult",
+    "NullFleetSink",
+    "StopPhaseResult",
+]
 
 
 @runtime_checkable
@@ -153,13 +161,16 @@ class FleetOrchestrator:
                 reason=f"fleet {operation}",
             )
 
-            stopped_ok = await self._stop_fleet_before_operation(
-                "rebuild" if build else "restart"
+            stop_phase = await stop_fleet_before_operation(
+                ctl,
+                self._sink,
+                "rebuild" if build else "restart",
             )
+            failures.extend(stop_phase.failures)
             if build:
-                await self._run_build_path(scope, stopped_ok, failures)
+                await self._run_build_path(scope, stop_phase, failures)
             else:
-                await self._run_restart_path(scope, stopped_ok, failures)
+                await self._run_restart_path(scope, stop_phase, failures)
         finally:
             # Emit/clear may await; clear activity in an inner finally so a cancel
             # or hung emit cannot leave fleet_deploy pinned on the quit drain.
@@ -190,12 +201,13 @@ class FleetOrchestrator:
         )
 
     async def _run_build_path(
-        self, scope: str, stopped_ok: bool, failures: list[str]
+        self, scope: str, stop_phase: StopPhaseResult, failures: list[str]
     ) -> None:
         """Rebuild+Deploy branch: build images, restart locals, verify relays."""
         mk = _MASTER_ROW_KEY
-        if not stopped_ok:
-            failures.append("stop_before_build")
+        if not stop_phase.proceed:
+            if "stop_before_build" not in failures:
+                failures.append("stop_before_build")
             self._sink.focus(mk)
             self._sink.line(
                 mk,
@@ -203,12 +215,22 @@ class FleetOrchestrator:
             )
             return
 
-        local_build_ok, remote_results = await parallel_build(
-            self._ctl, self._root, self._sink, scope
-        )
-        for hostname, ok in remote_results.items():
-            if not ok:
-                failures.append(f"remote_build:{hostname}")
+        if stop_phase.skip_remote_deploy:
+            self._sink.focus(mk)
+            self._sink.line(
+                mk,
+                "⚠ Skipping remote build/deploy — remote stop phase failed; "
+                "continuing local rebuild only.",
+            )
+            local_build_ok = await build_local_image(self._ctl, self._sink, scope)
+            remote_results: dict[str, bool] = {}
+        else:
+            local_build_ok, remote_results = await parallel_build(
+                self._ctl, self._root, self._sink, scope
+            )
+            for hostname, ok in remote_results.items():
+                if not ok:
+                    failures.append(f"remote_build:{hostname}")
         if not local_build_ok:
             failures.append("local_build")
             self._sink.focus(mk)
@@ -235,12 +257,13 @@ class FleetOrchestrator:
             )
 
     async def _run_restart_path(
-        self, scope: str, stopped_ok: bool, failures: list[str]
+        self, scope: str, stop_phase: StopPhaseResult, failures: list[str]
     ) -> None:
         """Sync+Restart branch: restart locals, then sync/restart remotes."""
         mk = _MASTER_ROW_KEY
-        if not stopped_ok:
-            failures.append("stop_before_restart")
+        if not stop_phase.proceed:
+            if "stop_before_restart" not in failures:
+                failures.append("stop_before_restart")
             self._sink.focus(mk)
             self._sink.line(
                 mk,
@@ -263,87 +286,17 @@ class FleetOrchestrator:
             )
             return
 
+        if stop_phase.skip_remote_deploy:
+            self._sink.focus(mk)
+            self._sink.line(
+                mk,
+                "⚠ Skipping remote sync/restart — remote stop phase failed.",
+            )
+            return
+
         remote_results = await deploy_remotes_parallel(
             build=False, scope=scope, sink=self._sink, root=self._root
         )
         for hostname, ok in remote_results.items():
             if not ok:
                 failures.append(f"remote_restart:{hostname}")
-
-    async def _stop_fleet_before_operation(self, operation: str) -> bool:
-        """Bring local and remote edge processes down before fleet operations.
-
-        Drain-gated locals (e.g. git_integration_worker) clear first while peers
-        and remotes stay up. Only after barriers succeed do peer + remote stops
-        run in parallel.
-        """
-        mk = _MASTER_ROW_KEY
-        self._sink.focus(mk)
-        self._sink.line(
-            mk,
-            f"Waiting for drain barriers before {operation} "
-            "(fleet stays up until drain completes)...",
-        )
-        barrier_results = await drain_local_barriers_before_stop(self._ctl, self._sink)
-        if any(not ok for _, ok, _, _ in barrier_results):
-            failed = [n for n, ok, _, _ in barrier_results if not ok]
-            self._sink.status(mk, "✗ drain barrier failed")
-            self._sink.line(
-                mk,
-                f"Drain barrier failed ({', '.join(failed)}); "
-                "aborted peer/remote stop — fleet remains up.",
-            )
-            return False
-
-        targets = _parse_remote_targets(list_remotes())
-        results: dict[str, bool] = {}
-
-        self._sink.status(mk, f"⟳ stopping before {operation}...")
-        for hostname, _ in targets:
-            self._sink.status(hostname, f"⟳ stopping before {operation}...")
-
-        async with asyncio.TaskGroup() as tg:
-            local_stop = tg.create_task(
-                self._stop_local_before_operation(
-                    operation,
-                    barriers_done=True,
-                    prior_results=barrier_results,
-                )
-            )
-            for hostname, address in targets:
-                tg.create_task(
-                    stop_remote_before_operation(
-                        hostname=hostname,
-                        address=address,
-                        operation=operation,
-                        results=results,
-                        sink=self._sink,
-                    )
-                )
-
-        return local_stop.result() and all(results.values())
-
-    async def _stop_local_before_operation(
-        self,
-        operation: str,
-        *,
-        barriers_done: bool = False,
-        prior_results: list[tuple[str, bool, str, float]] | None = None,
-    ) -> bool:
-        """Stop local services and fail closed if anything stays up."""
-        mk = _MASTER_ROW_KEY
-        self._sink.focus(mk)
-        self._sink.line(mk, f"Stopping local services before {operation}...")
-        failures = await stop_local_services(
-            self._ctl,
-            self._sink,
-            barriers_done=barriers_done,
-            prior_results=prior_results,
-        )
-        if failures:
-            self._sink.status(mk, "✗ stop failed")
-            self._sink.line(mk, f"Stop failed: {', '.join(failures)}")
-            return False
-        self._sink.status(mk, "○ stopped, next phase pending")
-        self._sink.line(mk, f"All local services stopped before {operation}.")
-        return True

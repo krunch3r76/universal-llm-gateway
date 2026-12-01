@@ -60,9 +60,10 @@ def test_whereami_reads_real_sqlite_unpatched(
     assert out["basis"] == "vscdb"
 
 
-def test_whereami_other_glass_pane_heuristic_orion(
+def test_whereami_other_glass_panes_no_longer_invents_orion(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Sibling panes on :8 must not invent gui_host=orion-node (hop misroute)."""
     db = tmp_path / "state.vscdb"
     with sqlite3.connect(db) as conn:
         conn.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)")
@@ -72,10 +73,39 @@ def test_whereami_other_glass_pane_heuristic_orion(
         )
     monkeypatch.setenv("CURSOR_VSCDB_PATHS", f"{db}|:8")
     out = resolve_cursor_tab_whereami(transcript_id=_REAL_TID)
-    assert out["basis"] == "vscdb_inferred"
-    assert out["inference_reason"] == "other_glass_panes"
-    assert out["gui_host"] == "orion-node"
-    assert out["subscription_display"] == "orion-node"
+    assert out["gui_host"] is None
+    assert out["basis"] == "unresolved"
+    assert out["limitation"] == "pane_absent"
+    assert "inference_reason" not in out
+
+
+def test_whereami_pane_absent_falls_through_to_tick_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Post-hop IDs missing from VSCDB honor policy.gui_host (display :8 houses)."""
+    db = tmp_path / "state.vscdb"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)")
+        conn.execute(
+            "INSERT INTO ItemTable VALUES (?, ?)",
+            ("glass.agentConversationPanes.other-id", b"{}"),
+        )
+    monkeypatch.setenv("CURSOR_VSCDB_PATHS", f"{db}|:8")
+    tick = tmp_path / "liaison-25557.tick.json"
+    tick.write_text('{"policy": {"gui_host": ":8"}}', encoding="utf-8")
+    from bus_watch import fable_lock as fl
+
+    old = fl.WATCH_DIR
+    fl.WATCH_DIR = tmp_path
+    try:
+        out = resolve_cursor_tab_whereami(
+            transcript_id=_REAL_TID, root_id="25557"
+        )
+    finally:
+        fl.WATCH_DIR = old
+    assert out["basis"] == "root_policy"
+    assert out["gui_host"] == ":8"
+    assert out["subscription_display"] == "8"
 
 
 def test_explicit_policy_gui_host_requires_tick_file(tmp_path: Path) -> None:
@@ -113,9 +143,14 @@ def test_whereami_unknown_gui_host_from_env(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 def test_whereami_env_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SSH_CONNECTION", "1.2.3.4 22 5.6.7.8 9")
-    monkeypatch.delenv("DISPLAY", raising=False)
-    monkeypatch.delenv("CURSOR_VSCDB_PATHS", raising=False)
+    monkeypatch.setattr(
+        "bus_watch.cursor_tab_whereami.gui_host_from_process_env",
+        lambda: "orion-node",
+    )
+    monkeypatch.setattr(
+        "bus_watch.cursor_tab_whereami.probe_vscdb_readability",
+        lambda: {"vscdbs_checked": [], "readable_count": 0, "readable_paths": []},
+    )
     out = resolve_cursor_tab_whereami(
         transcript_id=_REAL_TID,
         use_process_env=True,

@@ -381,6 +381,26 @@ def _paste_as_operator(
             "grant (operator|explicit) and authorization_source are required",
         )
     app_s = (app or "grok").strip().lower().replace("_", "-")
+    if app_s in {"cursor", "cursor-ide", "cursor-agents"}:
+        import asyncio
+
+        from cdp_ask.display_chat_paste import execute_cursor_glass_paste
+
+        glass = asyncio.run(
+            execute_cursor_glass_paste(
+                display=disp.lstrip(":"),
+                agent_id=aid,
+                text=text,
+            )
+        )
+        record(
+            "mcp.cursor_bridge.paste_as_operator",
+            display=disp.lstrip(":"),
+            ok=bool(glass.get("ok")),
+            agent_id=aid,
+            route="local:cursor_glass_on_submit",
+        )
+        return {**glass, "op": "paste_as_operator"}
     if app_s in {"grok", "grok-bot", "grokbot"}:
         import asyncio
 

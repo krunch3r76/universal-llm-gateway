@@ -22,6 +22,11 @@
         "command": ".cursor/hooks/bind-stance-after-agent-response.sh"
       }
     ],
+    "stop": [
+      {
+        "command": ".cursor/hooks/bind-stance-stop.sh"
+      }
+    ],
     "afterFileEdit": [
       {
         "command": ".cursor/hooks/register-seat-write.sh"

@@ -47,8 +47,11 @@ UnsetEnvironment=WAYLAND_DISPLAY
 UnsetEnvironment=COSMIC_RENDER_DEVICE
 Environment=LIBGL_ALWAYS_SOFTWARE=1
 # Fused user runtime: Cursor 3.32+ rejects --remote-debugging-port on the package ELF.
-ExecStart={cursor_bin} --user-data-dir={profile} --remote-debugging-port={_CDP_PORT} --window-size=1920,1200 --window-position=0,0 --ozone-platform=x11 --disable-gpu --disable-gpu-compositing
-ExecStartPost={venv_python} {maximize} {_DISPLAY}
+# Pin 127.0.0.1: Chromium defaults to 0.0.0.0 and collides with cdp-gateway-forwarder on 172.18.0.1:9338.
+# --glass: Agents Window only (not the IDE workbench).
+ExecStart={cursor_bin} --user-data-dir={profile} --remote-debugging-port={_CDP_PORT} --remote-debugging-address=127.0.0.1 --window-size=1920,1200 --window-position=0,0 --ozone-platform=x11 --disable-gpu --disable-gpu-compositing --glass
+# '-' so a maximize X error never fails the unit (glass stays up with CDP).
+ExecStartPost=-{venv_python} {maximize} {_DISPLAY}
 {env_block}
 Restart=always
 RestartSec=3

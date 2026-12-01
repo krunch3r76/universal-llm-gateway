@@ -1,8 +1,8 @@
 """Filesystem layout for BIND stance spool and folded records under DATA_DIR.
 
-Cursor ``afterAgentResponse`` / ``sessionEnd`` hooks append per-session spool
-lines and fold them into one stance JSON per session; paths stay outside the
-seat-write ledger DB.
+Cursor ``afterAgentResponse`` appends per-session spool lines and folds them
+into one stance JSON per session (primary path). ``stop`` / ``sessionEnd``
+are catch-up / backup folds. Paths stay outside the seat-write ledger DB.
 """
 
 from __future__ import annotations
