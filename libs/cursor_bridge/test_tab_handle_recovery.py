@@ -30,7 +30,9 @@ def test_submit_wake_line_js_uses_resolve_composer_for_agent() -> None:
 
 def test_rename_js_uses_resolve_composer_and_tab_ready_flag() -> None:
     js = rename_composer_title_js("agent-1", "20993 slug")
-    assert "resolveComposerForAgent" in js
+    assert "onCommitRename" in js
+    assert "findGlassSidebarRowByAgentId" in js
+    assert "resolveComposerForAgent" in js  # legacy fallback
     assert "tab_ready_rehandshake" in js
 
 

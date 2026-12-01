@@ -91,12 +91,51 @@ _PROBE_JS = r"""
     const raw = (el.innerText || '').trim();
     return raw.split('\n')[0].trim();
   };
+  const sessionIdFromGlassHref = (href) => {
+    const rawHref = String(href || '').trim();
+    if (!rawHref) return '';
+    const q = rawHref.indexOf('?');
+    if (q < 0) return '';
+    let raw = rawHref.slice(q + 1);
+    try { raw = decodeURIComponent(raw); } catch (_) {}
+    try {
+      if (raw.startsWith('{')) {
+        const obj = JSON.parse(raw);
+        return String((obj && (obj.sessionId || obj.agentId)) || '').trim();
+      }
+    } catch (_) {}
+    const m = raw.match(/(?:^|[?&])sessionId=([^&]+)/);
+    if (!m) return '';
+    try { return decodeURIComponent(m[1]).trim(); } catch (_) { return String(m[1] || '').trim(); }
+  };
   const rowAgentId = (el) => {
-    if (el.getAttribute && el.getAttribute('data-agent-id')) {
-      return el.getAttribute('data-agent-id').trim();
+    if (!el) return '';
+    const key = (el.getAttribute && el.getAttribute('data-sidebar-item-key') || '').trim();
+    if (key) return key;
+    const legacy = (el.getAttribute && (
+      el.getAttribute('data-sidebar-file-drop-agent-id')
+      || el.getAttribute('data-agent-id')
+    ) || '').trim();
+    if (legacy) return legacy;
+    const btn = el.querySelector ? el.querySelector('[data-agent-id], [data-sidebar-item-key]') : null;
+    if (btn) {
+      const bid = (
+        btn.getAttribute('data-sidebar-item-key')
+        || btn.getAttribute('data-agent-id')
+        || ''
+      ).trim();
+      if (bid) return bid;
     }
-    const btn = el.querySelector ? el.querySelector('[data-agent-id]') : null;
-    return btn ? (btn.getAttribute('data-agent-id') || '').trim() : '';
+    const anchors = [];
+    if (el.getAttribute && el.getAttribute('href')) anchors.push(el);
+    if (el.querySelectorAll) {
+      for (const a of el.querySelectorAll('a[href]')) anchors.push(a);
+    }
+    for (const a of anchors) {
+      const sid = sessionIdFromGlassHref(a.getAttribute && a.getAttribute('href'));
+      if (sid) return sid;
+    }
+    return '';
   };
   const rowSelected = (el) => {
     if (el.getAttribute('aria-selected') === 'true') return true;
@@ -134,11 +173,7 @@ _PROBE_JS = r"""
         ? (trig.textContent || '').replace(/\s+/g, ' ').trim()
         : rowTitle(el);
       if (!line || line.length > 120) continue;
-      const aid = (
-        el.getAttribute('data-sidebar-file-drop-agent-id')
-        || el.getAttribute('data-agent-id')
-        || ''
-      ).trim();
+      const aid = rowAgentId(el);
       const sel =
         el.getAttribute('data-active') === 'true'
         || !!(trig && trig.getAttribute('aria-current') === 'page')
@@ -680,75 +715,81 @@ async def select_sidebar_target(
     expected_agent_id: str = "",
     timeout_s: float = 5.0,
 ) -> dict[str, Any]:
-    """Click a sidebar row by ``data-agent-id`` or exact title in the page DOM."""
+    """Click a sidebar row by Molten/legacy agent id or exact title in the page DOM."""
     import websockets
 
+    from cursor_bridge.glass_services_js import GLASS_SIDEBAR_ROW_ID_FN
+
     js = (
-        r"""
-((targetId, targetTitle) => {
-  const rowTitle = (el) => {
-    const titled = el.querySelector('[class*="agent-item__title"]');
-    if (titled) {
-      const text = (titled.textContent || '').replace(/\s+/g, ' ').trim();
-      if (text) return text;
-    }
-    const glassTrig = el.querySelector('.ui-sidebar-menu-button-trigger[role="button"]');
-    if (glassTrig) {
-      const text = (glassTrig.textContent || '').replace(/\s+/g, ' ').trim();
-      if (text) return text;
-    }
-    const raw = (el.innerText || '').trim();
-    return raw.split('\n')[0].trim();
-  };
-  const rowNodes = () =>
-    document.querySelectorAll('[data-perf-id="glass-sidebar-agent-row"]').length > 0
-      ? document.querySelectorAll('[data-perf-id="glass-sidebar-agent-row"]')
-      : document.querySelectorAll('[role=listitem], [role=treeitem]');
-  const rowClickTarget = (el) =>
-    el.querySelector('.ui-sidebar-menu-button-trigger[role="button"]')
-    || el.querySelector('button[data-agent-id]')
-    || el.querySelector('button, a, [role=button]')
-    || el;
-  const rowAgentId = (el, btn) =>
-    (el.getAttribute && (
-      el.getAttribute('data-sidebar-file-drop-agent-id')
-      || el.getAttribute('data-agent-id')
-    ) || '').trim()
-    || (btn.getAttribute && btn.getAttribute('data-agent-id') || '').trim();
-  let titleMatches = 0;
-  for (const el of rowNodes()) {
-    const title = rowTitle(el);
-    if (targetTitle && title === targetTitle) titleMatches += 1;
-  }
-  if (targetTitle && titleMatches > 1 && !targetId) {
-    return {clicked: false, reason: 'ambiguous_title'};
-  }
-  for (const el of rowNodes()) {
-    const btn = rowClickTarget(el);
-    const aid = rowAgentId(el, btn);
-    const title = rowTitle(el);
-    if (targetId && aid === targetId) {
-      btn.click();
-      return {clicked: true, matched_by: 'agent_id', title, agent_id: aid};
-    }
-    if (!targetId && targetTitle && title === targetTitle) {
-      btn.click();
-      return {clicked: true, matched_by: 'title', title, agent_id: aid};
-    }
-  }
-  if (targetId && targetTitle && titleMatches === 1) {
-    for (const el of rowNodes()) {
-      const btn = rowClickTarget(el);
-      const aid = rowAgentId(el, btn);
-      const title = rowTitle(el);
-      if (title === targetTitle) {
-        btn.click();
-        return {clicked: true, matched_by: 'title_fallback', title, agent_id: aid};
-      }
-    }
-  }
-  return {clicked: false};
-})("""
+        "((targetId, targetTitle) => {\n"
+        f"{GLASS_SIDEBAR_ROW_ID_FN}\n"
+        "  const rowTitle = (el) => {\n"
+        "    const titled = el.querySelector('[class*=\"agent-item__title\"]');\n"
+        "    if (titled) {\n"
+        "      const text = (titled.textContent || '').replace(/\\s+/g, ' ').trim();\n"
+        "      if (text) return text;\n"
+        "    }\n"
+        "    const glassTrig = el.querySelector('.ui-sidebar-menu-button-trigger[role=\"button\"]');\n"
+        "    if (glassTrig) {\n"
+        "      const text = (glassTrig.textContent || '').replace(/\\s+/g, ' ').trim();\n"
+        "      if (text) return text;\n"
+        "    }\n"
+        "    const raw = (el.innerText || '').trim();\n"
+        "    return raw.split('\\n')[0].trim();\n"
+        "  };\n"
+        "  const rowNodes = () => {\n"
+        "    const glass = document.querySelectorAll('[data-perf-id=\"glass-sidebar-agent-row\"]');\n"
+        "    if (glass.length > 0) return glass;\n"
+        "    const keyed = document.querySelectorAll('li[data-sidebar-item-key], [data-sidebar-item-key]');\n"
+        "    if (keyed.length > 0) return keyed;\n"
+        "    return document.querySelectorAll('[role=listitem], [role=treeitem]');\n"
+        "  };\n"
+        "  const rowClickTarget = (el) =>\n"
+        "    el.querySelector('.ui-sidebar-menu-button-trigger[role=\"button\"]')\n"
+        "    || el.querySelector('a[href*=\"sessionId\"], a[href*=\"chat/agent\"]')\n"
+        "    || el.querySelector('button[data-agent-id]')\n"
+        "    || el.querySelector('button, a, [role=button]')\n"
+        "    || el;\n"
+        "  let titleMatches = 0;\n"
+        "  for (const el of rowNodes()) {\n"
+        "    const title = rowTitle(el);\n"
+        "    if (targetTitle && title === targetTitle) titleMatches += 1;\n"
+        "  }\n"
+        "  if (targetTitle && titleMatches > 1 && !targetId) {\n"
+        "    return {clicked: false, reason: 'ambiguous_title'};\n"
+        "  }\n"
+        "  if (targetId) {\n"
+        "    const byId = findGlassSidebarRowByAgentId(targetId);\n"
+        "    if (byId) {\n"
+        "      const btn = rowClickTarget(byId);\n"
+        "      const aid = glassSidebarAgentId(byId);\n"
+        "      const title = rowTitle(byId);\n"
+        "      btn.click();\n"
+        "      return {clicked: true, matched_by: 'agent_id', title, agent_id: aid};\n"
+        "    }\n"
+        "  }\n"
+        "  for (const el of rowNodes()) {\n"
+        "    const btn = rowClickTarget(el);\n"
+        "    const aid = glassSidebarAgentId(el);\n"
+        "    const title = rowTitle(el);\n"
+        "    if (!targetId && targetTitle && title === targetTitle) {\n"
+        "      btn.click();\n"
+        "      return {clicked: true, matched_by: 'title', title, agent_id: aid};\n"
+        "    }\n"
+        "  }\n"
+        "  if (targetId && targetTitle && titleMatches === 1) {\n"
+        "    for (const el of rowNodes()) {\n"
+        "      const btn = rowClickTarget(el);\n"
+        "      const aid = glassSidebarAgentId(el);\n"
+        "      const title = rowTitle(el);\n"
+        "      if (title === targetTitle) {\n"
+        "        btn.click();\n"
+        "        return {clicked: true, matched_by: 'title_fallback', title, agent_id: aid};\n"
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        "  return {clicked: false};\n"
+        "})("
         + json.dumps(expected_agent_id)
         + ", "
         + json.dumps(expected_title)
