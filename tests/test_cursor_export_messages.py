@@ -358,6 +358,48 @@ def test_messages_only_and_stdout_cleaned(
     assert len(wrapped["messages"]) == 1
 
 
+def test_dialogue_role_gate_on_default_and_raw(
+    export_mod, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    tid = "33333333-3333-3333-3333-333333333333"
+    jsonl = tmp_path / "t.jsonl"
+    _write_jsonl(jsonl, _basic_records())
+    polluted = [
+        {"role": "user", "content": "hi"},
+        {"role": "thinking", "content": "must not appear"},
+        {"role": "assistant", "content": "ok"},
+    ]
+
+    original_extract = extract_turns_from_jsonl
+
+    def fake_extract(path, **kwargs):
+        env = original_extract(path, **kwargs)
+        return env.model_copy(update={"messages": polluted})
+
+    monkeypatch.setattr(export_mod, "extract_turns_from_jsonl", fake_extract)
+    for flag in ([], ["--raw"]):
+        code, out, _ = _run(export_mod, monkeypatch, jsonl, tid, [*flag, "--stdout"])
+        assert code == 0
+        payload = json.loads(out)
+        msgs = payload if isinstance(payload, list) else payload["messages"]
+        roles = {m.get("role") for m in msgs}
+        assert roles <= {"user", "assistant"}
+        assert "must not appear" not in out
+
+
+def test_filter_dialogue_role_messages_unit(export_mod) -> None:
+    from cursor_bridge.cortex_transcript_temp import filter_dialogue_role_messages
+
+    kept = filter_dialogue_role_messages(
+        [
+            {"role": "user", "content": "u"},
+            {"role": "system", "content": "drop"},
+            {"role": "assistant", "content": "a"},
+        ]
+    )
+    assert [m["role"] for m in kept] == ["user", "assistant"]
+
+
 def test_help_mentions_dialogue_only_and_raw() -> None:
     import subprocess
 

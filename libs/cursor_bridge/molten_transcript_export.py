@@ -1,0 +1,327 @@
+"""Export a Molten Agents session transcript to Cortex temp JSON.
+
+Default path is a shell write under ``cortex://tmp/cursor-transcripts/``
+(``CORTEX_FILES_ROOT`` / torus mcp-data bind). The GUI ``pickChatExport`` /
+Save As explorer route is retained only as an explicit fallback and must not
+block the hop/desk export default.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from continuity_tape.messages import seal_messages_sha256
+
+from cursor_bridge.cortex_transcript_temp import (
+    cortex_files_root,
+    filter_dialogue_role_messages,
+    normalize_session_id,
+    write_transcript_json,
+)
+from cursor_bridge.cursor_agents_hop import (
+    _eval_await,
+    cursor_debug_url_for_gui_host,
+    list_pages,
+    pick_chat_page,
+)
+
+
+def _row_to_message(row: dict[str, Any]) -> dict[str, Any] | None:
+    kind = str(row.get("kind") or "").strip().lower()
+    text = str(row.get("text") or "")
+    if kind == "user":
+        return {"role": "user", "content": text}
+    if kind == "assistant":
+        return {"role": "assistant", "content": text}
+    return None
+
+
+def messages_from_conversation_rows(rows: list[Any]) -> list[dict[str, Any]]:
+    """Keep user/assistant rows only (dialogue-shaped Molten export)."""
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        msg = _row_to_message(row)
+        if msg is not None:
+            out.append(msg)
+    return filter_dialogue_role_messages(out)
+
+
+def kind_counts_from_rows(rows: list[Any]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        kind = str(row.get("kind") or "unknown").strip().lower() or "unknown"
+        counts[kind] = counts.get(kind, 0) + 1
+    return counts
+
+
+def redact_conversation_fetch_payload(payload: Any) -> dict[str, Any]:
+    """Strip row bodies from CDP ``conversation.open`` payloads for CLI/errors."""
+    if not isinstance(payload, dict):
+        return {}
+    out: dict[str, Any] = {}
+    for key, value in payload.items():
+        if key == "rows":
+            continue
+        if key in ("detail", "fallback_of") and isinstance(value, dict):
+            out[key] = redact_conversation_fetch_payload(value)
+        else:
+            out[key] = value
+    rows = payload.get("rows")
+    if isinstance(rows, list):
+        out["row_count"] = int(payload.get("rowCount") or len(rows))
+        out["kind_counts"] = kind_counts_from_rows(rows)
+    elif "rowCount" in payload and "row_count" not in out:
+        out["row_count"] = payload["rowCount"]
+    return out
+
+
+def redact_export_result_for_cli(result: dict[str, Any]) -> dict[str, Any]:
+    """Remove non-dialogue row text from export CLI / error surfaces."""
+    if not isinstance(result, dict):
+        return {}
+    out = dict(result)
+    for key in ("detail", "fallback_of"):
+        if key in out:
+            nested = out[key]
+            if isinstance(nested, dict):
+                out[key] = redact_conversation_fetch_payload(nested)
+    return out
+
+
+def build_export_payload(
+    session_id: str,
+    messages: list[dict[str, Any]],
+    *,
+    source: str,
+    gui_host: str | None = None,
+) -> dict[str, Any]:
+    """Build the continuity-style wrapper written to Cortex temp."""
+    observed = datetime.now(UTC).isoformat()
+    return {
+        "transcript_id": session_id,
+        "jsonl_path": None,
+        "meta": {
+            "surface": "molten",
+            "tools": "none",
+            "tools_available": False,
+            "extras": False,
+            "turn_count": sum(1 for m in messages if m.get("role") == "user"),
+            "message_count": len(messages),
+            "truncated": False,
+            "messages_sha256": seal_messages_sha256(messages),
+            "transcript_id": session_id,
+            "session_id": session_id,
+            "chat_url": None,
+            "observed_at": observed,
+            "source": source,
+            "gui_host": gui_host,
+            "path_kind": "shell_write",
+        },
+        "messages": messages,
+    }
+
+
+def write_export_json(payload: dict[str, Any], out_path: Path | None = None) -> dict[str, Any]:
+    """Shell-write payload under Cortex temp; return path and ``cortex://`` URI."""
+    written = write_transcript_json(
+        payload,
+        out_path=out_path,
+        transcript_id=str(payload.get("transcript_id") or ""),
+    )
+    written["written_sha256"] = written.get("file_sha256")
+    written["cortex_files_root"] = str(cortex_files_root())
+    return written
+
+
+_FETCH_ROWS_JS = r"""
+(async () => {
+  const args = %s;
+  const hrefs = Array.from(document.querySelectorAll('link[rel=modulepreload]'))
+    .map((el) => String(el.getAttribute('href') || '').trim())
+    .filter((href) => /startup-shared-[^/]+\.js$/.test(href));
+  if (hrefs.length !== 1) return {ok: false, reason: 'startup_shared', hrefs};
+  const ns = await import(hrefs[0]);
+  const bridgePat = /^function \w+\(\)\{return \w+\(\)\.link\.bridges\}$/;
+  let accessor = null;
+  let matches = 0;
+  for (const key of Object.keys(ns)) {
+    const exp = ns[key];
+    if (typeof exp !== 'function') continue;
+    if (bridgePat.test(Function.prototype.toString.call(exp))) {
+      matches += 1;
+      accessor = exp;
+    }
+  }
+  if (matches !== 1 || !accessor) return {ok: false, reason: 'no_link_bridges'};
+  let bridges;
+  try { bridges = accessor(); } catch (e) {
+    return {ok: false, reason: 'no_link_bridges'};
+  }
+  if (!bridges.conversation || typeof bridges.conversation.open !== 'function') {
+    return {ok: false, reason: 'no_conversation_open'};
+  }
+  const viewId = crypto.randomUUID();
+  let opened;
+  try {
+    opened = await bridges.conversation.open({
+      viewId,
+      sessionId: args.sessionId,
+    });
+  } catch (e) {
+    return {ok: false, reason: 'conversation_open_rejected', detail: String(e && e.message || e)};
+  }
+  const rows = (opened && opened.rows) || [];
+  return {
+    ok: true,
+    rowCount: rows.length,
+    rows: rows.map((r) => ({
+      kind: r && r.kind,
+      text: String((r && r.text) || ''),
+      status: r && r.status,
+    })),
+  };
+})()
+"""
+
+
+_EXPLORER_FALLBACK_JS = r"""
+(async () => {
+  const args = %s;
+  const hrefs = Array.from(document.querySelectorAll('link[rel=modulepreload]'))
+    .map((el) => String(el.getAttribute('href') || '').trim())
+    .filter((href) => /startup-shared-[^/]+\.js$/.test(href));
+  if (hrefs.length !== 1) return {ok: false, reason: 'startup_shared', hrefs};
+  const ns = await import(hrefs[0]);
+  const bridgePat = /^function \w+\(\)\{return \w+\(\)\.link\.bridges\}$/;
+  let accessor = null;
+  let matches = 0;
+  for (const key of Object.keys(ns)) {
+    const exp = ns[key];
+    if (typeof exp !== 'function') continue;
+    if (bridgePat.test(Function.prototype.toString.call(exp))) {
+      matches += 1;
+      accessor = exp;
+    }
+  }
+  if (matches !== 1 || !accessor) return {ok: false, reason: 'no_link_bridges'};
+  const bridges = accessor();
+  if (!bridges.transfer || typeof bridges.transfer.pickChatExport !== 'function') {
+    return {ok: false, reason: 'no_pick_chat_export'};
+  }
+  // Opens the Save As explorer — last-resort only; do not await exportChat.
+  try {
+    const picked = await bridges.transfer.pickChatExport({sessionId: args.sessionId});
+    return {ok: true, path_kind: 'explorer_fallback', picked};
+  } catch (e) {
+    return {ok: false, reason: 'pick_chat_export_rejected', detail: String(e && e.message || e)};
+  }
+})()
+"""
+
+
+async def _eval_on_gui(gui_host: str | None, expression: str, timeout_s: float) -> Any:
+    origin = cursor_debug_url_for_gui_host(gui_host)
+    pages = list_pages(origin, timeout_s=min(timeout_s, 5.0))
+    page = pick_chat_page(pages)
+    if page is None:
+        return {"ok": False, "reason": "no_page", "pages": len(pages)}
+    ws_url = page["web_socket_debugger_url"]
+    import websockets
+
+    async with websockets.connect(ws_url, max_size=4_000_000) as ws:
+        return await _eval_await(ws, 1, expression, timeout_s)
+
+
+def fetch_molten_conversation_rows(
+    session_id: str,
+    *,
+    gui_host: str | None = "orion-node",
+    timeout_s: float = 20.0,
+) -> dict[str, Any]:
+    """Pull ``conversation.open`` rows for ``session_id`` via Molten CDP."""
+    expr = _FETCH_ROWS_JS % json.dumps({"sessionId": session_id})
+    return asyncio.run(_eval_on_gui(gui_host, expr, timeout_s))
+
+
+def explorer_export_fallback(
+    session_id: str,
+    *,
+    gui_host: str | None = "orion-node",
+    timeout_s: float = 8.0,
+) -> dict[str, Any]:
+    """Last resort: open Molten Save As via ``pickChatExport`` (may hang on UI)."""
+    expr = _EXPLORER_FALLBACK_JS % json.dumps({"sessionId": session_id})
+    return asyncio.run(_eval_on_gui(gui_host, expr, timeout_s))
+
+
+def export_molten_transcript(
+    session_id: str,
+    *,
+    gui_host: str | None = "orion-node",
+    out_path: Path | None = None,
+    allow_explorer_fallback: bool = False,
+    timeout_s: float = 20.0,
+) -> dict[str, Any]:
+    """Export Molten dialogue to Cortex temp JSON (shell-write default).
+
+    ``allow_explorer_fallback`` opens the GUI Save As picker only when the
+    CDP row fetch fails. Prefer leaving it false for hop/desk automation.
+    """
+    raw = str(session_id or "").strip()
+    try:
+        sid = normalize_session_id(raw)
+    except ValueError:
+        return {
+            "ok": False,
+            "session_id": raw,
+            "reason": "session_id_invalid",
+            "path_kind": "shell_write",
+        }
+    fetched = fetch_molten_conversation_rows(
+        sid, gui_host=gui_host, timeout_s=timeout_s
+    )
+    if not isinstance(fetched, dict) or not fetched.get("ok"):
+        if allow_explorer_fallback:
+            fb = explorer_export_fallback(sid, gui_host=gui_host, timeout_s=min(timeout_s, 8.0))
+            fb.setdefault("session_id", sid)
+            fb["fallback_of"] = redact_conversation_fetch_payload(fetched)
+            return fb
+        return {
+            "ok": False,
+            "session_id": sid,
+            "reason": (fetched or {}).get("reason") if isinstance(fetched, dict) else "bad_fetch",
+            "detail": redact_conversation_fetch_payload(fetched),
+            "path_kind": "shell_write",
+        }
+
+    messages = messages_from_conversation_rows(list(fetched.get("rows") or []))
+    if not messages:
+        rows = list(fetched.get("rows") or [])
+        return {
+            "ok": False,
+            "session_id": sid,
+            "reason": "no_dialogue_messages",
+            "row_count": fetched.get("rowCount"),
+            "path_kind": "shell_write",
+            "detail": redact_conversation_fetch_payload(fetched),
+            "kind_counts": kind_counts_from_rows(rows),
+        }
+    payload = build_export_payload(
+        sid,
+        messages,
+        source="molten.conversation.open",
+        gui_host=gui_host,
+    )
+    written = write_export_json(payload, out_path=out_path)
+    written["session_id"] = sid
+    written["row_count"] = fetched.get("rowCount")
+    written["gui_host"] = gui_host
+    return written

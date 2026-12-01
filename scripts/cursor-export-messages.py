@@ -3,9 +3,10 @@
 
 Default export is **dialogue-only**: ``strict_dialogue`` extraction, then
 ``exclude_ide_catalog_turns`` and ``elide_ide_catalog_blocks`` (same ordering as
-tape pour, without turn-one excise), then re-seal ``messages_sha256`` and
-``message_count``. Pass ``--raw`` to skip that cleaning and match the pre-change
-wrapper export (extract seal only; no catalog eliders).
+tape pour, without turn-one excise), a final ``user``/``assistant`` role gate,
+then re-seal ``messages_sha256`` and ``message_count``. Pass ``--raw`` to skip
+catalog eliders (``strict_dialogue`` off) but exported ``messages`` still use
+roles ``user`` or ``assistant`` only.
 
 Resolves ``~/.cursor/projects/*/agent-transcripts/<id>/<id>.jsonl`` via
 ``cortex_store.transcript_assembly.locate_cursor_transcript_jsonl``, then
@@ -52,6 +53,7 @@ from continuity_tape.messages import (  # noqa: E402
     seal_messages_sha256,
 )
 from cortex_store.transcript_assembly import locate_cursor_transcript_jsonl  # noqa: E402
+from cursor_bridge.cortex_transcript_temp import filter_dialogue_role_messages  # noqa: E402
 
 # Ephemeral exports under CORTEX_FILES_ROOT so MCP fs(cortex://…) can read them on
 # orion; same bind as cortex-api (see dispatch_ops._shared FILES_ROOT).
@@ -165,8 +167,13 @@ def main(argv: list[str] | None = None) -> int:
         transcript_id=tid,
         strict_dialogue=strict_dialogue,
     )
+    messages = list(envelope.messages)
     if not args.raw:
-        messages = apply_dialogue_only_clean(list(envelope.messages))
+        messages = apply_dialogue_only_clean(messages)
+    messages = filter_dialogue_role_messages(messages)
+    if not args.raw:
+        envelope = reseal_envelope(envelope, messages)
+    elif messages != list(envelope.messages):
         envelope = reseal_envelope(envelope, messages)
     if args.messages_only:
         payload: object = envelope.messages
