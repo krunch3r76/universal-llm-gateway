@@ -79,11 +79,13 @@ Primary delivery is an explicit slug line, not a paste. Caller composes:
    ```
    SCOPE-LOCK (conformance before merits)
    Question: <exact decision, operator's words — verbatim when operator-seeded>
-   Out of scope: <the load-bearing negative>
+   Frame: find any path that achieves this, including ones that bypass the assumed surface.
+   Out of scope: <omit unless the operator explicitly requests a narrowing constraint>
    Good answer looks like: <deliverable shape, so "answered" is checkable>
    Origin: operator-seeded <verbatim seed> | agent-initiated
    Reviewer rule: FIRST output is a scope check — does the deliverable answer
-   Question and stay inside Out-of-scope? Verdict: RATIFY | REVISE | SCOPE-DRIFT.
+   Question? A path that bypasses the assumed surface is in scope unless
+   Out-of-scope was explicitly requested. Verdict: RATIFY | REVISE | SCOPE-DRIFT.
    On SCOPE-DRIFT, STOP and return — do not review off-scope content on its merits.
    ```
    Pin shapes: **solution pin** (Question names the decision → aperture over L1/L2) · **question-space pin** (Question is meta → run L0 first, may propose a tightened Question). ¬ free-float without a pin.

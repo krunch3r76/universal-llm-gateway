@@ -25,14 +25,15 @@ def test_mailbox_hop_plan_loads_hop_skill_section() -> None:
 
     block = format_skill_load_block("mailbox_hop")
     assert "mailbox_hop" in block
-    assert "Hop skill (a:45526)" in block
+    assert "Hop skill (a:45526)" not in block
+    assert "liaison-ide-hop.py" not in block
     plan = build_skill_section_plan("mailbox_hop")
     hop_rows = [
         row
         for row in plan
         if row.slug == "ide-continuity"
         and row.status == "ok"
-        and "Hop skill (a:45526)" in row.section
+        and row.section == "Startup section load (house paths)"
     ]
     assert len(hop_rows) >= 1
     assert hop_rows[0].body_utf8_bytes > 0

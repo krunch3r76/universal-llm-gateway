@@ -2,19 +2,22 @@
 
 Callers are the ``display-chat-wake`` pipeline step. The debug port is
 chosen from ``app`` and ``display``; the sidebar observation comes from
-``probe_surface``. When ``select=True`` (default) and the target row is
-present in the sidebar, the step can switch to that row provided the
-currently active chat's composer is empty. A Cursor target whose own agent
-is mid-turn, or whose workspace instance cannot be resolved, is refused
-before any row click (``agent_running`` / ``workspace_unresolved``) so the
-wake is held instead of starting a second run. A match pastes
-``BRIDGE_WAKE thread=<id> turn=<n>`` into that app's composer, submits it,
-and verifies delivery. A Glass timer win is not a refusal: the submit
-went out and was not confirmed, so the result keeps ``pasted`` true,
-``delivered`` false, and ``race_winner`` ``timer``. ``classify_display``
-maps that shape to unknown, which holds the re-wake off. Any other failure
-returns ``ok`` false with ``pasted`` false. This module does not fail a
-pipeline run.
+``probe_surface``. When a Cursor wake carries ``agent_id``, delivery uses
+``bridges.agents.sendMessage`` for that session only: no display switch
+lock, no sidebar click, and no visible-draft refusal; ``sendMessage`` success
+is treated as delivery under the per-session paste lock. Otherwise, when
+``select=True`` (default) and the target row is present in the sidebar, the
+step can switch to that row provided the currently active chat's composer is
+empty. A Cursor target whose own agent is mid-turn, or whose workspace
+instance cannot be resolved, is refused before any row click
+(``agent_running`` / ``workspace_unresolved``) so the wake is held instead of
+starting a second run. A match pastes ``BRIDGE_WAKE thread=<id> turn=<n>``
+into that app's composer, submits it, and verifies delivery. A Glass timer
+win is not a refusal: the submit went out and was not confirmed, so the
+result keeps ``pasted`` true, ``delivered`` false, and ``race_winner``
+``timer``. ``classify_display`` maps that shape to unknown, which holds the
+re-wake off. Any other failure returns ``ok`` false with ``pasted`` false.
+This module does not fail a pipeline run.
 """
 
 from __future__ import annotations
@@ -331,6 +334,13 @@ async def deliver_wake(
 
     lock_id = paste_lock_key(agent_id=aid_s, thread=thread_s)
     async with agent_paste_lock(target["display"], lock_id):
+        if target["app"] == "cursor" and aid_s:
+            return await _deliver_cursor_send_message_wake(
+                target=target,
+                thread_s=thread_s,
+                aid_s=aid_s,
+                line=line,
+            )
         return await _deliver_locked(
             target=target,
             thread_s=thread_s,
@@ -340,6 +350,92 @@ async def deliver_wake(
             select=bool(select),
             line=line,
         )
+
+
+async def _deliver_cursor_send_message_wake(
+    *,
+    target: dict[str, Any],
+    thread_s: str,
+    aid_s: str,
+    line: str,
+) -> dict[str, Any]:
+    """Molten path: ``sendMessage`` by session id without switching tabs."""
+    disp, app = target["display"], target["app"]
+    try:
+        pages = list_pages(target["origin"])
+    except URLError as exc:
+        return _refuse(
+            "debug_unreachable", display=disp, app=app, detail=type(exc).__name__
+        )
+    page = _pick_page(pages, app)
+    if page is None:
+        return _refuse("no_page", display=disp, app=app, pages=len(pages))
+    ws_url = page["web_socket_debugger_url"]
+    paste_res = await _cursor_send_message_wake(ws_url, line, agent_id=aid_s)
+    if not paste_res.get("ok"):
+        return _refuse(
+            str(paste_res.get("reason") or "send_rejected"),
+            display=disp,
+            app=app,
+            agent_id=aid_s,
+            detail=paste_res.get("detail"),
+            transport=paste_res.get("transport"),
+        )
+    delivered = bool(paste_res.get("delivered"))
+    return {
+        "ok": delivered,
+        "reason": "match" if delivered else "delivery_unconfirmed",
+        "state": "match",
+        "pasted": True,
+        "delivered": delivered,
+        "selected": False,
+        "display": disp,
+        "app": app,
+        "agent_id": aid_s,
+        "expected_agent_id": aid_s,
+        "wake": line,
+        "transport": paste_res.get("transport"),
+        "message_id": paste_res.get("message_id"),
+        "thread_id": thread_s,
+    }
+
+
+async def _cursor_send_message_wake(
+    ws_url: str, line: str, *, agent_id: str
+) -> dict[str, Any]:
+    import websockets
+
+    from cursor_bridge.molten_composer_submit_js import send_message_wake_expression
+
+    expression = send_message_wake_expression(line, agent_id)
+    try:
+        async with websockets.connect(ws_url, max_size=2_000_000) as ws:
+            await ws.send(
+                json.dumps(
+                    {
+                        "id": 1,
+                        "method": "Runtime.evaluate",
+                        "params": {
+                            "expression": expression,
+                            "awaitPromise": True,
+                            "returnByValue": True,
+                        },
+                    }
+                )
+            )
+            raw = await asyncio.wait_for(_response(ws, 1), 5.0)
+    except (TimeoutError, RuntimeError, OSError):
+        raise
+    except Exception as exc:
+        return {
+            "ok": False,
+            "reason": "paste_failed",
+            "detail": type(exc).__name__,
+        }
+    value = ((raw.get("result") or {}).get("result") or {}).get("value")
+    if not isinstance(value, dict):
+        return {"ok": False, "reason": "paste_failed"}
+    return value
 
 
 async def _deliver_locked(

@@ -8,6 +8,21 @@ that module, resolves the bridges accessor, and calls
 
 from __future__ import annotations
 
+import json
+
+
+def send_message_wake_expression(line: str, agent_id: str) -> str:
+    """CDP expression: ``sendMessage`` wake with no tab switch or DOM composer."""
+    text = json.dumps(line)
+    aid = json.dumps(str(agent_id or "").strip())
+    return (
+        "(async () => {\n"
+        f"{MOLTEN_COMPOSER_SERVICE_MAP_FN}\n"
+        f"  return await submitViaMountedComposerServiceMap({text}, {aid});\n"
+        "})()"
+    )
+
+
 MOLTEN_COMPOSER_SERVICE_MAP_FN = r"""
 async function submitViaMountedComposerServiceMap(text, agentId) {
   const want = String(agentId || '').trim();

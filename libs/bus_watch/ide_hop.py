@@ -391,7 +391,7 @@ def build_ide_hop_message(
         "",
         f"Liaison IDE hop ({register} register){tip_suffix}. "
         f"Primary liaison skill: {primary_liaison_slug('ide')} — section loads only (see below). "
-        "Load ide-continuity § Hop skill (a:45526) per SKILL SECTIONS (mailbox_hop); "
+        "Use the hop skill. SKILL SECTIONS (mailbox_hop) load register and startup only; "
         "¬ fresh-tab-reads-checkpoint handoff.",
         skill_block,
         (
@@ -399,12 +399,9 @@ def build_ide_hop_message(
             "or when budget.stop_class == 'CONTEXT_BUDGET' "
             f"(tool-result tokens >= {_IDE_TOOL_RESULT_TOKENS_THRESHOLD} when Glass measures them, "
             f"else tool_calls >= {_IDE_TOOL_CALLS_THRESHOLD}; backstop tool_calls >= {_IDE_TOOL_CALLS_BACKSTOP}; "
-            "or used_tokens >= 55%), run liaison-ide-hop (mailbox_hop subscribe on :8) on this Glass "
-            f"({host_label}) interface "
-            f'via: "$HOME/.venvs/universal/bin/python" scripts/liaison-ide-hop.py '
-            f'--root {root_id} --row "{row}" --transcript-id <uuid> '
-            f"--gui-host {host_label} --force "
-            "(include --force when the operator explicitly requested the hop)."
+            "or used_tokens >= 55%), Use the hop skill. "
+            f"Root {root_id}. Glass host {host_label}. "
+            "Do not run scripts/liaison-ide-hop.py."
         ),
         (
             "This house's Glass hop model is policy.hop_model_query "

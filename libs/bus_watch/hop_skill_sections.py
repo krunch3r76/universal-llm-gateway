@@ -40,7 +40,6 @@ _OPERATION_SECTIONS: dict[OperationKind, dict[str, tuple[str, ...]]] = {
     },
     "mailbox_hop": {
         "ide-continuity": (
-            "Hop skill (a:45526)",
             "Startup section load (house paths)",
             "Registers",
         ),

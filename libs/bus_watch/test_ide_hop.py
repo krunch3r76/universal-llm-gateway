@@ -180,9 +180,11 @@ def test_build_ide_hop_message_includes_hop_xvfb_line() -> None:
         register="attended",
     )
     assert "HOP:" in msg
-    assert "--gui-host :8" in msg
+    assert "Use the hop skill" in msg
+    assert "Glass host :8" in msg
+    assert "Do not run scripts/liaison-ide-hop.py" in msg
     assert 'budget.stop_class == \'CONTEXT_BUDGET\'' in msg
-    assert "--root 18291" in msg
+    assert "Root 18291" in msg
     assert "policy.hop_model_knobs" in msg
     assert "createAgent on :8 and orion-node" in msg
 
@@ -248,8 +250,8 @@ def test_build_ide_hop_message_uses_orion_gui_host() -> None:
         register="attended",
         gui_host="orion-node",
     )
-    assert "--gui-host orion-node" in msg
-    assert "(orion-node)" in msg
+    assert "Use the hop skill" in msg
+    assert "Glass host orion-node" in msg
 
 
 def test_fire_ide_hop_defaults_gui_host_to_eight_dry_run() -> None:

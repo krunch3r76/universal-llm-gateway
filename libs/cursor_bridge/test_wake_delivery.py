@@ -634,43 +634,39 @@ async def test_cursor_human_draft_blocks_selection(
 
 
 @pytest.mark.asyncio
-async def test_composer_empty_probe_notifies_wake_redrive(
+async def test_cursor_agent_id_wake_uses_send_message_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    surface = classify_surface(
-        [],
-        [
-            {
-                "text": "15851 slug",
-                "selected": True,
-                "agent_id": "agent-1",
-            }
-        ],
-        composer_draft="",
-    )
-    notified: list[dict] = []
+    sent: list[tuple[str, str, str]] = []
 
-    def _notify(**kwargs: object) -> int:
-        notified.append(dict(kwargs))
-        return 1
+    async def _send(ws_url: str, line: str, *, agent_id: str) -> dict[str, Any]:
+        sent.append((ws_url, line, agent_id))
+        return {
+            "ok": True,
+            "delivered": True,
+            "transport": "link_bridges",
+            "message_id": "msg-1",
+        }
 
-    monkeypatch.setattr(
-        "bus_watch.endpoint_wake_composer_defer.notify_composer_empty_for_target",
-        _notify,
-    )
     monkeypatch.setattr(
         wd,
         "list_pages",
         lambda _origin: [
-            {"title": "Cursor Agents", "web_socket_debugger_url": "ws://x"}
+            {"title": "Grok Build", "web_socket_debugger_url": "ws://x"}
         ],
     )
-    monkeypatch.setattr(wd, "probe_surface", AsyncMock(return_value=surface))
-    monkeypatch.setattr(
-        wd,
-        "_paste_cursor_services",
-        AsyncMock(return_value={"ok": True, "delivered": True}),
-    )
+    monkeypatch.setattr(wd, "_cursor_send_message_wake", _send)
+    switch_depth: list[int] = []
+
+    async def _track_lock(disp: str) -> Any:
+        _DISPLAY_SWITCH_DEPTH[disp] = _DISPLAY_SWITCH_DEPTH.get(disp, 0) + 1
+        switch_depth.append(_DISPLAY_SWITCH_DEPTH[disp])
+        try:
+            yield
+        finally:
+            _DISPLAY_SWITCH_DEPTH[disp] -= 1
+
+    monkeypatch.setattr(wd, "display_switch_lock", _track_lock)
 
     out = await deliver_wake(
         display="8",
@@ -681,8 +677,9 @@ async def test_composer_empty_probe_notifies_wake_redrive(
         turn=290,
     )
     assert out.get("delivered") is True
-    assert len(notified) == 1
-    assert notified[0]["thread_scope"] == "15851"
+    assert out.get("transport") == "link_bridges"
+    assert sent and sent[0][2] == "agent-1"
+    assert switch_depth == []
 
 
 @pytest.mark.asyncio

@@ -296,6 +296,10 @@ skills:
   handoff-prompt-authoring:
     surface_class: cursor_only
     mcp_surface_required: none
+  hop:
+    # Invoked when the operator says hop. Export, point, voice.mint.
+    surface_class: cursor_only
+    mcp_surface_required: code
   hypothesize-simulate:
     surface_class: shared_sync
     mcp_surface_required: none
