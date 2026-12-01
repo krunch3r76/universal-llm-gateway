@@ -2035,21 +2035,15 @@ async def test_prune_skips_newer_than_departing_by_sidebar_index() -> None:
     )
 
 
-def test_finalize_xvfb_hop_sidebar_prune_before_rename() -> None:
-    calls: list[str] = []
-    prune_kwargs: dict[str, object] = {}
-
-    def fake_prune(*a, **k):  # type: ignore[no-untyped-def]
-        calls.append("prune")
-        prune_kwargs.update(k)
-        return {"ok": True}
-
-    def fake_rename(*a, **k):  # type: ignore[no-untyped-def]
-        calls.append("rename")
-        return {"ok": True}
+def test_finalize_xvfb_hop_sidebar_subscribe_only_no_prune() -> None:
+    sub_calls: list[tuple] = []
 
     def fake_sub(*a, **k):  # type: ignore[no-untyped-def]
+        sub_calls.append((*a, k))
         return {"ok": True}
+
+    def fake_prune(*a, **k):  # type: ignore[no-untyped-def]
+        raise AssertionError("hop finalize must not prune predecessor tabs")
 
     with (
         patch(
@@ -2059,21 +2053,19 @@ def test_finalize_xvfb_hop_sidebar_prune_before_rename() -> None:
             "cursor_bridge.cursor_agents_hop.prune_cursor_agents_predecessors",
             fake_prune,
         ),
-        patch(
-            "cursor_bridge.cursor_agents_hop.rename_agent_row_in_sidebar", fake_rename
-        ),
-        patch(
-            "bus_watch.ide_hop.read_lock", return_value={"holder": "ide:holder-uuid"}
-        ),
     ):
-        ide_hop.finalize_xvfb_hop_sidebar(
+        out = ide_hop.finalize_xvfb_hop_sidebar(
             "10479",
             departing_agent_id="dep-1",
             landed_agent_id="land-1",
             slug_fragment="slug",
         )
-    assert calls == ["prune", "rename"]
-    assert prune_kwargs.get("keep_recent_predecessors") == 0
+    assert out.get("ok") is True
+    assert len(sub_calls) == 1
+    assert sub_calls[0][1] == "land-1"
+    assert out.get("departing_agent_id") == "dep-1"
+    assert "archived_departing_tab" not in out
+    assert "renamed_departing_tab" not in out
 
 
 @pytest.mark.asyncio

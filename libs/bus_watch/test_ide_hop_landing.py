@@ -46,11 +46,12 @@ def test_focus_title_defaults_to_the_agents_window_and_honours_policy() -> None:
 def test_hop_header_line_is_the_landing_marker() -> None:
     message = build_ide_hop_message("10479", row="x", arm_labels=[], tip_cp_ordinal=147)
     assert hop_header_line(message).startswith(
-        "Liaison IDE hop (attended register) tip_cp=147"
+        "Liaison IDE hop (attended register) tip_cp=147."
     )
+    assert "fresh-tab-reads-checkpoint" in message
     assert "Hop only when autonomous follow-up remains" in message
     assert "STAY" in message
-    assert "SKILL SECTIONS (checkpoint_hop)" in message
+    assert "SKILL SECTIONS (mailbox_hop)" in message
     assert "LOAD liaison-cursor" in message
     assert "team_dispatch(seat=cursor-sdk, job=implement, lane=B)" in message
     assert "repo-write goals → cursor-auto" not in message

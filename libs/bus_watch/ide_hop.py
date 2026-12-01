@@ -1,11 +1,12 @@
 """IDE keystroke hop for the attended liaison seat.
 
 The attended liaison lives in one Cursor IDE tab whose context grows every
-turn, and every turn re-sends that context. A hop ends the tab right after a
-CHECKPOINT and opens a fresh tab on the graphical host that resumes the same
-root (``resume <R>``), rebuilds watcher start+tail (pollers torn down on the
-departing tab) plus the ``--loop --heartbeat 1200``, and continues the cadence
-Plan -> Dispatch -> Hop -> Arm -> Harvest.
+turn, and every turn re-sends that context. A hop opens a **new** Glass tab on
+``:8`` (``mailbox_hop`` / a:45526) that subscribes as the successor mailbox for
+the same root (``resume <R>`` first), re-arms live watcher labels, and continues
+the cadence Plan -> Dispatch -> Hop -> Arm -> Harvest. Departing tabs stay
+visible; subscribe upsert retires the prior bus row — never unsubscribe-first,
+never close tabs for hop success.
 
 This is a third rotation next to the conductor row-hop and the headless
 cursor-sdk successor in ``spawn_on_wake``: it is seat-level, attended, and
@@ -370,7 +371,6 @@ def build_ide_hop_message(
             f"ARM: none live — Plan from the digest "
             f"(`scripts/liaison-tick.py --root {root_id} --once`)."
         ]
-    tip = f" tip_cp={tip_cp_ordinal}" if tip_cp_ordinal is not None else ""
     if judgment_posture == "in_seat":
         judgment_line = _IN_SEAT_JUDGMENT
         peer_house_line = _PEER_HOUSE_IN_SEAT
@@ -382,19 +382,24 @@ def build_ide_hop_message(
     host_label = str(gui_host or ":8").strip() or ":8"
     hop_query = policy_hop_model_query(root_id)
     hop_knobs_json = json.dumps(policy_hop_model_knobs(root_id), separators=(",", ":"))
-    skill_block = format_skill_load_block("checkpoint_hop").rstrip()
+    skill_block = format_skill_load_block("mailbox_hop").rstrip()
+    tip_suffix = (
+        f" tip_cp={tip_cp_ordinal}" if tip_cp_ordinal is not None else ""
+    )
     lines = [
         f"resume {root_id}",
         "",
-        f"Liaison IDE hop ({register} register){tip}. "
-        f"Primary liaison skill: {primary_liaison_slug('ide')} — section loads only (see below).",
+        f"Liaison IDE hop ({register} register){tip_suffix}. "
+        f"Primary liaison skill: {primary_liaison_slug('ide')} — section loads only (see below). "
+        "Load ide-continuity § Hop skill (a:45526) per SKILL SECTIONS (mailbox_hop); "
+        "¬ fresh-tab-reads-checkpoint handoff.",
         skill_block,
         (
             "HOP: When the operator tells this tab to hop (`hop`, `ide-hop`, `hop now`) "
             "or when budget.stop_class == 'CONTEXT_BUDGET' "
             f"(tool-result tokens >= {_IDE_TOOL_RESULT_TOKENS_THRESHOLD} when Glass measures them, "
             f"else tool_calls >= {_IDE_TOOL_CALLS_THRESHOLD}; backstop tool_calls >= {_IDE_TOOL_CALLS_BACKSTOP}; "
-            "or used_tokens >= 55%), immediately seal and hop on this Glass "
+            "or used_tokens >= 55%), run liaison-ide-hop (mailbox_hop subscribe on :8) on this Glass "
             f"({host_label}) interface "
             f'via: "$HOME/.venvs/universal/bin/python" scripts/liaison-ide-hop.py '
             f'--root {root_id} --row "{row}" --transcript-id <uuid> '
@@ -1095,22 +1100,14 @@ def finalize_xvfb_hop_sidebar(
     slug_fragment: str = "",
     gui_host: str | None = None,
 ) -> dict[str, Any]:
-    """Prune predecessors, rename departing Glass row, subscribe successor."""
-    from cursor_bridge.cursor_agents_hop import (
-        cursor_debug_url_for_gui_host,
-        prune_cursor_agents_predecessors,
-        rename_agent_row_in_sidebar,
-    )
-
+    """Subscribe successor on :8 first; never unsubscribe departing tab for hop ok."""
     from bus_watch.cursor_xvfb_subscription import (
         cursor_xvfb_display_for_gui_host,
-        parse_ide_holder_agent_id,
         subscribe_cursor_xvfb_house,
     )
 
     resolved_host = str(gui_host or policy_gui_host(root_id) or ":8").strip() or ":8"
     display = cursor_xvfb_display_for_gui_host(resolved_host)
-    debug_url = cursor_debug_url_for_gui_host(resolved_host)
 
     out: dict[str, Any] = {"ok": True, "root_id": root_id, "display": display}
     if landed_agent_id:
@@ -1121,24 +1118,12 @@ def finalize_xvfb_hop_sidebar(
             bound_by="ide-hop-finalize",
             evidence="libs/bus_watch/ide_hop.finalize_xvfb_hop_sidebar",
         )
+    # a:45526 — hop ok does not prune/archive/close predecessor tabs; optional
+    # rename lives in ide_hop_retire / holder-claim cleanup, not hop success.
     if departing_agent_id:
-        lock = read_lock(root_id)
-        holder_aid = parse_ide_holder_agent_id(str(lock.get("holder") or "")) or ""
-        out["archived_departing_tab"] = prune_cursor_agents_predecessors(
-            root_id,
-            active_agent_id=landed_agent_id,
-            departing_agent_id=departing_agent_id,
-            holder_agent_id=holder_aid,
-            keep_recent_predecessors=0,
-            wait_until_idle_s=0.0,
-            debug_url=debug_url,
-        )
-        retired_title = f"[retired] {root_id} {slug_fragment}".strip()
-        out["renamed_departing_tab"] = rename_agent_row_in_sidebar(
-            departing_agent_id,
-            retired_title,
-            debug_url=debug_url,
-        )
+        out["departing_agent_id"] = departing_agent_id
+    if slug_fragment:
+        out["slug_fragment"] = slug_fragment
     from bus_watch.impresario_ear_common import (
         hop_watermark_key,
         hop_watermark_present,
