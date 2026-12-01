@@ -6,6 +6,7 @@ import json
 
 from cursor_bridge.chat_target import stale_wake_lines_js
 from cursor_bridge.glass_agent_run_state import AGENT_RUN_STATE_FN
+from cursor_bridge.molten_composer_submit_js import MOLTEN_COMPOSER_SERVICE_MAP_FN
 
 GLASS_SERVICE_MAP_FN = r"""
 function glassServiceMap(startEl) {
@@ -908,12 +909,20 @@ def probe_glass_composer_budget_js(transcript_id: str) -> str:
 
 
 def submit_wake_line_js(line: str, agent_id: str = "") -> str:
-    """CDP expression: submit a wake line via Glass chat service only, then clear draft."""
+    """CDP expression: submit a wake line through the composer service map.
+
+    Glass shells already expose ``workspace.instantiationService`` on the
+    window fiber. Molten mounts that same map from the target agent's
+    workspace, then both call ``submitChatMaybeAbortCurrent(agentId, text)``.
+    A missing map is a refusal. The expression does not call pane onSubmit.
+    """
     text = json.dumps(line)
     aid = json.dumps(str(agent_id or "").strip())
     return (
         "(async () => {\n"
         f"{GLASS_SERVICE_MAP_FN}\n"
+        f"{GLASS_SIDEBAR_ROW_ID_FN}\n"
+        f"{MOLTEN_COMPOSER_SERVICE_MAP_FN}\n"
         f"{RESOLVE_WORKSPACE_SERVICES_FN}\n"
         f"{RESOLVE_COMPOSER_FOR_AGENT_FN}\n"
         f"{AGENT_RUN_STATE_FN}\n"
@@ -935,8 +944,8 @@ def submit_wake_line_js(line: str, agent_id: str = "") -> str:
         "  const prompt = document.querySelector(promptSel);\n"
         "  const anchor = document.querySelector('[data-perf-id=\"glass-sidebar-agent-row\"]') || prompt;\n"
         "  if (!anchor) return {ok: false, reason: 'no_anchor'};\n"
-        "  const byId = glassServiceMap(anchor);\n"
-        "  if (!byId) return {ok: false, reason: 'no_services'};\n"
+        "  let byId = glassServiceMap(anchor);\n"
+        "  if (!byId) return await submitViaMountedComposerServiceMap(text, agentId);\n"
         "  if (!agentId && prompt) {\n"
         "    agentId = (prompt.getAttribute('data-sidebar-file-drop-editor-agent-id') || '').trim();\n"
         "  }\n"

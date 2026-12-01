@@ -62,9 +62,7 @@ _CURSOR_TARGETS: dict[tuple[str, str], str] = {
 _WINDOW_TITLE = {"cursor": "Grok Build", "grok": "Grok Bot"}
 # Display :8 Molten 3.32.24 reports "Grok Build". Other shells use
 # "Grok Build Agents" or legacy "Cursor Agents".
-_CURSOR_GLASS_TITLES = frozenset(
-    {"Grok Build", "Grok Build Agents", "Cursor Agents"}
-)
+_CURSOR_GLASS_TITLES = frozenset({"Grok Build", "Grok Build Agents", "Cursor Agents"})
 _GROK_COMPOSER_SELECTOR = '[aria-label="Prompt"][contenteditable="true"]'
 
 
@@ -112,7 +110,12 @@ def normalize_target(display: object, app: object) -> dict[str, Any]:
     if name == "grok":
         port = cdp_port_for_display(disp)
         if port is None:
-            return {"ok": False, "reason": "unknown_target", "display": disp, "app": name}
+            return {
+                "ok": False,
+                "reason": "unknown_target",
+                "display": disp,
+                "app": name,
+            }
         origin = container_cdp_origin(f"http://127.0.0.1:{port}")
         return {"ok": True, "display": disp, "app": name, "origin": origin}
     origin = _CURSOR_TARGETS.get((name, disp))
@@ -640,7 +643,12 @@ async def _deliver_locked(
 async def _paste_cursor_services(
     ws_url: str, line: str, *, agent_id: str = ""
 ) -> dict[str, Any]:
-    """Submit a wake line through Glass composer services (no Input.*).
+    """Submit a wake line through the composer service map (no Input.*).
+
+    Display 8 evaluates the expression on port 9338. Glass reads the map
+    from the window fiber. Molten mounts it from the target agent's
+    workspace, then both call ``submitChatMaybeAbortCurrent(agentId, text)``.
+    A missing map refuses. The evaluate does not call the pane onSubmit.
 
     A ``race_winner`` of ``timer`` is returned with ``pasted`` true and
     ``delivered`` false. Other ``ok`` false evaluations stay refusals and
@@ -651,21 +659,32 @@ async def _paste_cursor_services(
     from cursor_bridge.glass_services_js import submit_wake_line_js
 
     expression = submit_wake_line_js(line, agent_id)
-    async with websockets.connect(ws_url, max_size=2_000_000) as ws:
-        await ws.send(
-            json.dumps(
-                {
-                    "id": 1,
-                    "method": "Runtime.evaluate",
-                    "params": {
-                        "expression": expression,
-                        "awaitPromise": True,
-                        "returnByValue": True,
-                    },
-                }
+    try:
+        async with websockets.connect(ws_url, max_size=2_000_000) as ws:
+            await ws.send(
+                json.dumps(
+                    {
+                        "id": 1,
+                        "method": "Runtime.evaluate",
+                        "params": {
+                            "expression": expression,
+                            "awaitPromise": True,
+                            "returnByValue": True,
+                        },
+                    }
+                )
             )
-        )
-        raw = await asyncio.wait_for(_response(ws, 1), 5.0)
+            raw = await asyncio.wait_for(_response(ws, 1), 5.0)
+    except (TimeoutError, RuntimeError, OSError):
+        raise
+    except Exception as exc:
+        return {
+            "ok": False,
+            "reason": "paste_failed",
+            "detail": type(exc).__name__,
+            "pasted": False,
+            "delivered": False,
+        }
     value = ((raw.get("result") or {}).get("result") or {}).get("value")
     if isinstance(value, dict) and value.get("race_winner") == "timer":
         return {
