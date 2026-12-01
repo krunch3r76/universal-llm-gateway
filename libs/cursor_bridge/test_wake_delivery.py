@@ -530,6 +530,29 @@ def test_submit_wake_line_js_no_input_events() -> None:
     assert "Input.dispatchKeyEvent" not in js
 
 
+def test_submit_wake_line_js_mounts_service_map_without_pane_on_submit() -> None:
+    """Molten fallthrough uses startup-shared link bridges, not pane onSubmit."""
+    js = submit_wake_line_js("BRIDGE_WAKE thread=1 turn=2", "agent-1")
+    mounted = "return await submitViaMountedComposerServiceMap(text, agentId);"
+    assert mounted in js
+    assert js.index(mounted) < js.index("await resolveComposerForAgent(byId, agentId)")
+    assert "startup-shared" in js
+    assert "agents.sendMessage" in js
+    assert "no_link_bridges" in js
+    assert "transport: 'link_bridges'" in js
+    assert "mountMoltenComposerServiceMap" not in js
+    assert "no_composer_service_map" not in js
+    idx_molten_fn = js.index("async function submitViaMountedComposerServiceMap")
+    idx_molten_end = js.index("}", idx_molten_fn)
+    molten_body = js[idx_molten_fn:idx_molten_end]
+    assert "submitChatMaybeAbortCurrent" not in molten_body
+    assert "moltenSubmitOpenComposer" not in js
+    assert "props.onSubmit" not in js
+    assert "execCommand" not in js
+    assert "insertContent" not in js
+    assert "glass-composer-send" not in js
+
+
 def test_submit_wake_line_js_resolves_workspace_scoped_services() -> None:
     js = submit_wake_line_js("BRIDGE_WAKE thread=1 turn=2", "agent-1")
     assert "resolveWorkspaceServices" in js
