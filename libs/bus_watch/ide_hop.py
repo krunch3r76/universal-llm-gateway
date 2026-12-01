@@ -383,10 +383,13 @@ def build_ide_hop_message(
     hop_query = policy_hop_model_query(root_id)
     hop_knobs_json = json.dumps(policy_hop_model_knobs(root_id), separators=(",", ":"))
     skill_block = format_skill_load_block("mailbox_hop").rstrip()
+    tip_suffix = (
+        f" tip_cp={tip_cp_ordinal}" if tip_cp_ordinal is not None else ""
+    )
     lines = [
         f"resume {root_id}",
         "",
-        f"Liaison IDE hop ({register} register). "
+        f"Liaison IDE hop ({register} register){tip_suffix}. "
         f"Primary liaison skill: {primary_liaison_slug('ide')} — section loads only (see below). "
         "Load ide-continuity § Hop skill (a:45526) per SKILL SECTIONS (mailbox_hop); "
         "¬ fresh-tab-reads-checkpoint handoff.",

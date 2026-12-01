@@ -46,7 +46,7 @@ def test_focus_title_defaults_to_the_agents_window_and_honours_policy() -> None:
 def test_hop_header_line_is_the_landing_marker() -> None:
     message = build_ide_hop_message("10479", row="x", arm_labels=[], tip_cp_ordinal=147)
     assert hop_header_line(message).startswith(
-        "Liaison IDE hop (attended register)."
+        "Liaison IDE hop (attended register) tip_cp=147."
     )
     assert "fresh-tab-reads-checkpoint" in message
     assert "Hop only when autonomous follow-up remains" in message

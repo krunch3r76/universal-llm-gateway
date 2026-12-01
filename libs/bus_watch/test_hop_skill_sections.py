@@ -21,12 +21,24 @@ def test_checkpoint_hop_plan_loads_section_bodies() -> None:
 
 
 def test_mailbox_hop_plan_loads_hop_skill_section() -> None:
+    from bus_watch import hop_skill_sections as hss
+
     block = format_skill_load_block("mailbox_hop")
     assert "mailbox_hop" in block
     assert "Hop skill (a:45526)" in block
     plan = build_skill_section_plan("mailbox_hop")
-    ok_sections = [row.section for row in plan if row.status == "ok"]
-    assert any("Hop skill (a:45526)" in s for s in ok_sections)
+    hop_rows = [
+        row
+        for row in plan
+        if row.slug == "ide-continuity"
+        and row.status == "ok"
+        and "Hop skill (a:45526)" in row.section
+    ]
+    assert len(hop_rows) >= 1
+    assert hop_rows[0].body_utf8_bytes > 0
+    skill_path = hss._skill_path("ide-continuity", "ide-continuity")
+    assert skill_path is not None
+    assert "cursor-plugins/ulg-ecosystem/skills" in str(skill_path)
     bodies, overhead = measure_operation_skill_utf8("mailbox_hop")
     assert bodies > 0
     assert overhead > 0
