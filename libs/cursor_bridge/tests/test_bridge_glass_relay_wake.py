@@ -77,6 +77,42 @@ def test_relay_wake_tab_resolves_bound_thread(bus_db: None) -> None:
     assert out.get("gui_host") == ":8"
 
 
+def test_relay_wake_tab_agent_id_accepts_grok_build_title() -> None:
+    """Display :8 Molten reports title 'Grok Build', not 'Grok Build Agents'."""
+    from cursor_bridge.bridge_glass_relay import relay_wake_tab
+
+    pages = [
+        {"title": "about:blank", "web_socket_debugger_url": "ws://blank/1"},
+        {"title": "Grok Build", "web_socket_debugger_url": "ws://agents/1"},
+    ]
+    target = {
+        "ok": True,
+        "origin": "http://127.0.0.1:9338",
+        "display": "8",
+        "app": "cursor",
+    }
+    with (
+        patch("cursor_bridge.cdp_pages.list_pages", return_value=pages),
+        patch(
+            "cursor_bridge.bridge_glass_relay.subscription_display_for_gui_host",
+            return_value="8",
+        ),
+        patch("cursor_bridge.bridge_glass_relay.normalize_target", return_value=target),
+        patch(
+            "cursor_bridge.bridge_glass_relay.asyncio.run",
+            return_value={"ok": True, "reason": "delivered"},
+        ),
+        patch("spawn_ledger.spawn_endpoint_house_ledger.record_tab_wake"),
+    ):
+        out = relay_wake_tab(
+            gui_host=":8",
+            agent_id="723224a2-ea2a-5b32-a19c-70e2ae09430e",
+            body="wake",
+        )
+    assert out.get("ok") is True
+    assert out.get("error") != "no_page"
+
+
 def test_relay_wake_tab_agent_id_no_single_page_fallback() -> None:
     from cursor_bridge.bridge_glass_relay import relay_wake_tab
 

@@ -59,9 +59,12 @@ _CURSOR_TARGETS: dict[tuple[str, str], str] = {
     ("cursor", "orion-node"): "http://127.0.0.1:19338",
     ("cursor", "jupiter"): "http://127.0.0.1:19339",
 }
-_WINDOW_TITLE = {"cursor": "Grok Build Agents", "grok": "Grok Bot"}
-# Agents Window CDP page title is "Grok Build Agents" (3.32+ was "Grok Build"; legacy "Cursor Agents").
-_CURSOR_GLASS_TITLES = frozenset({"Grok Build Agents"})
+_WINDOW_TITLE = {"cursor": "Grok Build", "grok": "Grok Bot"}
+# Display :8 Molten 3.32.24 reports "Grok Build". Other shells use
+# "Grok Build Agents" or legacy "Cursor Agents".
+_CURSOR_GLASS_TITLES = frozenset(
+    {"Grok Build", "Grok Build Agents", "Cursor Agents"}
+)
 _GROK_COMPOSER_SELECTOR = '[aria-label="Prompt"][contenteditable="true"]'
 
 

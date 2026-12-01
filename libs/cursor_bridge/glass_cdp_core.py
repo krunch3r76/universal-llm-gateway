@@ -18,13 +18,13 @@ def _pick_page_for_wake(
 
     if not agent_id:
         return _pick_page(pages, app)
-    from cursor_bridge.wake_delivery import _WINDOW_TITLE
+    from cursor_bridge.wake_delivery import _titles_for_app
 
-    wanted = _WINDOW_TITLE.get(app, "")
+    titles = _titles_for_app(app)
     named = [
         p
         for p in pages
-        if p.get("title") == wanted and p.get("web_socket_debugger_url")
+        if p.get("title") in titles and p.get("web_socket_debugger_url")
     ]
     if len(named) == 1:
         return named[0]

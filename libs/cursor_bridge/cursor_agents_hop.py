@@ -22,9 +22,11 @@ from cursor_bridge.glass_services_js import (
     launch_new_agent_tab_js,
 )
 
-# Agents Window CDP page title is now "Grok Build Agents" (3.32+ was "Grok Build"; legacy "Cursor Agents").
-_GLASS_CDP_PAGE_TITLE = "Grok Build Agents"
-_CURSOR_GLASS_TITLES = frozenset({_GLASS_CDP_PAGE_TITLE})
+# Display :8 Molten 3.32.24 reports "Grok Build". Keep the other shell titles.
+_GLASS_CDP_PAGE_TITLE = "Grok Build"
+_CURSOR_GLASS_TITLES = frozenset(
+    {_GLASS_CDP_PAGE_TITLE, "Grok Build Agents", "Cursor Agents"}
+)
 
 
 def cursor_debug_url_for_gui_host(gui_host: str | None) -> str:
@@ -62,7 +64,7 @@ def _model_pick_from_glass_launch(
 def pick_chat_page(
     pages: list[dict[str, str]], *, surface: str = "cursor"
 ) -> dict[str, str] | None:
-    """Pick the debug page for ``surface`` (cursor → Grok Build Agents shell)."""
+    """Pick the debug page for ``surface`` (cursor → Grok Build shell)."""
     del surface  # cursor-only for now
     named = [
         p
