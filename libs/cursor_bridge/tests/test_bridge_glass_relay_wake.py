@@ -45,7 +45,7 @@ def test_relay_wake_tab_resolves_bound_thread(bus_db: None) -> None:
     )
     pages = [
         {"title": "Other App", "web_socket_debugger_url": "ws://focused/1"},
-        {"title": "Cursor Agents", "web_socket_debugger_url": "ws://agents/1"},
+        {"title": "Grok Build Agents", "web_socket_debugger_url": "ws://agents/1"},
     ]
     target = {
         "ok": True,

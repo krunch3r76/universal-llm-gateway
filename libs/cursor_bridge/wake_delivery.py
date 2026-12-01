@@ -59,7 +59,9 @@ _CURSOR_TARGETS: dict[tuple[str, str], str] = {
     ("cursor", "orion-node"): "http://127.0.0.1:19338",
     ("cursor", "jupiter"): "http://127.0.0.1:19339",
 }
-_WINDOW_TITLE = {"cursor": "Cursor Agents", "grok": "Grok Bot"}
+_WINDOW_TITLE = {"cursor": "Grok Build Agents", "grok": "Grok Bot"}
+# Agents Window CDP page title is "Grok Build Agents" (3.32+ was "Grok Build"; legacy "Cursor Agents").
+_CURSOR_GLASS_TITLES = frozenset({"Grok Build Agents"})
 _GROK_COMPOSER_SELECTOR = '[aria-label="Prompt"][contenteditable="true"]'
 
 
@@ -151,16 +153,29 @@ def _refuse(reason: str, **extra: Any) -> dict[str, Any]:
     return {"ok": False, "reason": reason, "pasted": False, "delivered": False, **extra}
 
 
-def _pick_page(pages: list[dict[str, str]], app: str) -> dict[str, str] | None:
+def _titles_for_app(app: str) -> frozenset[str]:
+    if app == "cursor":
+        return _CURSOR_GLASS_TITLES
     wanted = _WINDOW_TITLE.get(app, "")
+    return frozenset({wanted}) if wanted else frozenset()
+
+
+def _pick_page(pages: list[dict[str, str]], app: str) -> dict[str, str] | None:
+    titles = _titles_for_app(app)
     named = [
         p
         for p in pages
-        if p.get("title") == wanted and p.get("web_socket_debugger_url")
+        if p.get("title") in titles and p.get("web_socket_debugger_url")
     ]
     if len(named) == 1:
         return named[0]
-    usable = [p for p in pages if p.get("web_socket_debugger_url")]
+    usable = [
+        p
+        for p in pages
+        if p.get("web_socket_debugger_url")
+        and (p.get("title") or "") != "about:blank"
+        and (p.get("url") or "") != "about:blank"
+    ]
     return usable[0] if len(usable) == 1 else None
 
 
