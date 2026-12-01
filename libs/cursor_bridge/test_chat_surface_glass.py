@@ -44,6 +44,11 @@ def test_probe_js_falls_back_to_composer_editor_agent_id() -> None:
     assert "promptElEarly" in _PROBE_JS
 
 
+def test_probe_js_molten_sidebar_item_key_and_session_href() -> None:
+    assert "data-sidebar-item-key" in _PROBE_JS
+    assert "sessionIdFromGlassHref" in _PROBE_JS
+
+
 def test_probe_js_glass_message_fallback_selectors() -> None:
     assert "data-testid='assistant-message'" in _PROBE_JS
     assert "data-message-author-role" in _PROBE_JS

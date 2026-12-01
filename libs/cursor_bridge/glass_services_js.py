@@ -32,6 +32,215 @@ function glassServiceMap(startEl) {
 }
 """
 
+# Cursor 3.32 Grok Build / Molten dropped workspace.instantiationService on the
+# Agents Window page. New-agent creation goes through layout.openNewAgentPage.
+MOLTEN_OPEN_NEW_AGENT_FN = r"""
+function findMoltenLayout(startEl) {
+  const fiberKey = (el) => Object.keys(el || {}).find((k) => k.startsWith('__reactFiber$')) || null;
+  const starts = [];
+  if (startEl) starts.push(startEl);
+  for (const el of document.querySelectorAll('[data-perf-id="glass-sidebar-agent-row"]')) starts.push(el);
+  const prompt = document.querySelector('[aria-label="Prompt"][contenteditable="true"]');
+  if (prompt) starts.push(prompt);
+  if (document.body) starts.push(document.body);
+  for (const anchor of starts) {
+    let el = anchor;
+    if (!fiberKey(el) && el.parentElement) el = el.parentElement;
+    const fk = fiberKey(el);
+    if (!fk) continue;
+    let f = el[fk];
+    for (let i = 0; i < 300 && f; i++, f = f.return) {
+      let c = f.dependencies && f.dependencies.firstContext;
+      let ci = 0;
+      while (c && ci < 60) {
+        const mv = c.memoizedValue;
+        if (mv && typeof mv.openNewAgentPage === 'function') return mv;
+        c = c.next;
+        ci++;
+      }
+    }
+  }
+  return null;
+}
+function moltenRepoSection(el) {
+  let node = el;
+  for (let i = 0; i < 12 && node; i++, node = node.parentElement) {
+    const scope = node.getAttribute && (
+      node.getAttribute('data-sidebar-section')
+      || node.getAttribute('data-sidebar-motion-scope')
+    );
+    if (scope) return String(scope);
+  }
+  // React props often carry the section when the DOM attribute is absent.
+  const fiberKey = (n) => Object.keys(n || {}).find((k) => k.startsWith('__reactFiber$')) || null;
+  let cur = el;
+  for (let d = 0; d < 8 && cur; d++, cur = cur.parentElement) {
+    const fk = fiberKey(cur);
+    if (!fk) continue;
+    let f = cur[fk];
+    for (let i = 0; i < 20 && f; i++, f = f.return) {
+      const p = f.memoizedProps;
+      if (!p) continue;
+      const scope = p['data-sidebar-section'] || p['data-sidebar-motion-scope'];
+      if (scope) return String(scope);
+    }
+  }
+  return '';
+}
+function pickMoltenNewAgentButton() {
+  // Prefer the hub checkout over tempworkspace. Two ULG rows exist on Orion:
+  // local NFS and ssh:io of the same path — prefer ssh:io (where the attended
+  // Beta Agents Window lives), then local NFS, then any ULG label.
+  const preferred = [
+    'repository:ssh:io:/mnt/torus/projects/universal-llm-gateway',
+    'repository:/mnt/torus/projects/universal-llm-gateway',
+  ];
+  const btns = Array.from(document.querySelectorAll('[aria-label^="New Agent in "]'));
+  const ranked = [];
+  for (const el of btns) {
+    const aria = el.getAttribute('aria-label') || '';
+    const section = moltenRepoSection(el);
+    if (/tempworkspace/i.test(aria) || /tempworkspace/i.test(section)) continue;
+    let score = 100;
+    const prefIdx = preferred.indexOf(section);
+    if (prefIdx >= 0) score = prefIdx;
+    else if (/universal-llm-gateway/i.test(aria) || /universal-llm-gateway/i.test(section)) score = 50;
+    else continue;
+    ranked.push({el, aria, section, score});
+  }
+  ranked.sort((a, b) => a.score - b.score);
+  return ranked[0] || null;
+}
+async function moltenOpenNewAgentAndSubmit(text) {
+  // Repo-scoped "New Agent in …" binds the worker cwd. Bare openNewAgentPage()
+  // lands in tempworkspace on Orion Glass.
+  const picked = pickMoltenNewAgentButton();
+  let method = '';
+  let section = '';
+  if (picked) {
+    picked.el.click();
+    method = 'new-agent-in-repo+glass-composer-send';
+    section = picked.section || picked.aria;
+  } else {
+    const layout = findMoltenLayout(
+      document.querySelector('[data-perf-id="glass-sidebar-agent-row"]')
+        || document.querySelector('[aria-label="Prompt"][contenteditable="true"]')
+    );
+    if (!layout) return {ok: false, reason: 'no_services', detail: 'no_molten_layout_or_repo_button'};
+    try { layout.openNewAgentPage(); } catch (e) {
+      return {ok: false, reason: 'no_services', detail: String((e && e.message) || e)};
+    }
+    method = 'openNewAgentPage+glass-composer-send';
+    section = 'unscoped_fallback';
+  }
+  await new Promise((r) => setTimeout(r, 500));
+  const prompt = document.querySelector('[aria-label="Prompt"][contenteditable="true"]');
+  if (!prompt) return {ok: false, reason: 'no_prompt', transport: 'molten_open_new_agent', method, section};
+  prompt.focus();
+  document.execCommand('selectAll', false, null);
+  document.execCommand('insertText', false, text);
+  await new Promise((r) => setTimeout(r, 150));
+  const send = document.querySelector('[data-perf-id="glass-composer-send"]');
+  if (!send || send.disabled) {
+    return {ok: false, reason: 'no_send', transport: 'molten_open_new_agent', method, section,
+      draft: (prompt.innerText || '').slice(0, 120)};
+  }
+  send.click();
+  await new Promise((r) => setTimeout(r, 800));
+  return {
+    ok: true,
+    delivered: true,
+    transport: 'molten_open_new_agent',
+    method,
+    section,
+    draft_cleared: !(prompt.innerText || '').trim(),
+  };
+}
+"""
+
+# Molten 3.32 Agents Window: composers are sidebar rows on the Grok Build shell.
+# Identity is LI[data-sidebar-item-key=<uuid>] and/or
+# href workspace:view:chat/agent?{"sessionId":"<uuid>"} (sessionId == agent_id).
+# Legacy data-agent-id / data-sidebar-file-drop-agent-id may still appear pre-3.32.
+GLASS_SIDEBAR_ROW_ID_FN = r"""
+function sessionIdFromGlassHref(href) {
+  const rawHref = String(href || '').trim();
+  if (!rawHref) return '';
+  const q = rawHref.indexOf('?');
+  if (q < 0) return '';
+  let raw = rawHref.slice(q + 1);
+  try { raw = decodeURIComponent(raw); } catch (_) {}
+  try {
+    if (raw.startsWith('{')) {
+      const obj = JSON.parse(raw);
+      return String((obj && (obj.sessionId || obj.agentId)) || '').trim();
+    }
+  } catch (_) {}
+  const m = raw.match(/(?:^|[?&])sessionId=([^&]+)/);
+  if (!m) return '';
+  try { return decodeURIComponent(m[1]).trim(); } catch (_) { return String(m[1] || '').trim(); }
+}
+function glassSidebarAgentId(el) {
+  if (!el) return '';
+  const key = (el.getAttribute && el.getAttribute('data-sidebar-item-key') || '').trim();
+  if (key) return key;
+  const legacy = (el.getAttribute && (
+    el.getAttribute('data-sidebar-file-drop-agent-id')
+    || el.getAttribute('data-agent-id')
+  ) || '').trim();
+  if (legacy) return legacy;
+  const anchors = [];
+  if (el.getAttribute && el.getAttribute('href')) anchors.push(el);
+  if (el.querySelectorAll) {
+    for (const a of el.querySelectorAll('a[href]')) anchors.push(a);
+  }
+  for (const a of anchors) {
+    const sid = sessionIdFromGlassHref(a.getAttribute && a.getAttribute('href'));
+    if (sid) return sid;
+  }
+  if (el.closest) {
+    const li = el.closest('li[data-sidebar-item-key]');
+    if (li && li !== el) {
+      const k = (li.getAttribute('data-sidebar-item-key') || '').trim();
+      if (k) return k;
+    }
+  }
+  return '';
+}
+function findGlassSidebarRowByAgentId(target) {
+  const want = String(target || '').trim();
+  if (!want) return null;
+  const rows = document.querySelectorAll(
+    '[data-perf-id="glass-sidebar-agent-row"], li[data-sidebar-item-key], [data-sidebar-item-key]'
+  );
+  for (const el of rows) {
+    if (glassSidebarAgentId(el) !== want) continue;
+    return (el.closest && el.closest('[data-perf-id="glass-sidebar-agent-row"]')) || el;
+  }
+  return null;
+}
+function findMoltenCommitRename(row) {
+  const fiberKey = (n) => Object.keys(n || {}).find((k) => k.startsWith('__reactFiber$')) || null;
+  const starts = [];
+  if (row) starts.push(row);
+  if (row && row.parentElement) starts.push(row.parentElement);
+  for (const start of starts) {
+    let el = start;
+    if (!fiberKey(el) && el.parentElement) el = el.parentElement;
+    const fk = fiberKey(el);
+    if (!fk) continue;
+    let f = el[fk];
+    for (let i = 0; i < 300 && f; i++, f = f.return) {
+      const p = f.memoizedProps;
+      if (p && typeof p.onCommitRename === 'function' && p.agent) {
+        return { onCommitRename: p.onCommitRename, agent: p.agent };
+      }
+    }
+  }
+  return null;
+}
+"""
+
 
 RESOLVE_WORKSPACE_SERVICES_FN = r"""
 function resolveWorkspaceServices(rootMap, agentId) {
@@ -467,6 +676,7 @@ def launch_new_agent_tab_js(
     return (
         "(async () => {\n"
         f"{GLASS_SERVICE_MAP_FN}\n"
+        f"{MOLTEN_OPEN_NEW_AGENT_FN}\n"
         f"{RESOLVE_WORKSPACE_SERVICES_FN}\n"
         f"{_resolve_catalog_js()}\n"
         f"{LOAD_PARAMETER_DEFINITIONS_FN}\n"
@@ -486,7 +696,18 @@ def launch_new_agent_tab_js(
         ' || document.querySelector(\'[aria-label="Prompt"][contenteditable="true"]\');\n'
         "  if (!anchor) return {ok: false, reason: 'no_anchor'};\n"
         "  const byId = glassServiceMap(anchor);\n"
-        "  if (!byId) return {ok: false, reason: 'no_services'};\n"
+        "  if (!byId) {\n"
+        "    // Grok Build / Molten: no instantiationService — open + DOM send.\n"
+        "    // Catalog/modelConfigService is also absent; do not refuse on\n"
+        "    // strictCatalogModel here or spawn_tab can never land on Molten.\n"
+        "    if (modelLabel) {\n"
+        "      modelPick = { status: 'catalog_unavailable', requested: String(modelLabel || '').trim(),\n"
+        "        applied_model_id: null, tried: [String(modelLabel || '').trim()],\n"
+        "        detail: 'molten_fallback_no_model_config_service' };\n"
+        "    }\n"
+        "    const molten = await moltenOpenNewAgentAndSubmit(text);\n"
+        "    return withModelPick(molten);\n"
+        "  }\n"
         "  const agentRepositoryService = byId.get('agentRepositoryService');\n"
         "  const glassActiveAgentService = byId.get('glassActiveAgentService');\n"
         "  const composerService = byId.get('composerService');\n"
@@ -775,23 +996,33 @@ def submit_wake_line_js(line: str, agent_id: str = "") -> str:
 
 
 def rename_composer_title_js(agent_id: str, title: str) -> str:
-    """Persist sidebar title through Glass composer services."""
+    """Persist sidebar title via Molten onCommitRename (3.32+) or Glass services."""
     aid = json.dumps(agent_id.strip())
     new_title = json.dumps(title.strip())
     return (
         "(async () => {\n"
+        f"{GLASS_SIDEBAR_ROW_ID_FN}\n"
         f"{GLASS_SERVICE_MAP_FN}\n"
         f"{RESOLVE_WORKSPACE_SERVICES_FN}\n"
         f"{RESOLVE_COMPOSER_FOR_AGENT_FN}\n"
         f"  const target = {aid};\n"
         f"  const newTitle = {new_title};\n"
-        "  const row = Array.from(document.querySelectorAll('[data-perf-id=\"glass-sidebar-agent-row\"]'))\n"
-        "    .find((el) => (el.getAttribute('data-sidebar-file-drop-agent-id')\n"
-        "      || el.getAttribute('data-agent-id') || '').trim() === target);\n"
-        "  const anchor = row || document.querySelector('[data-perf-id=\"glass-sidebar-agent-row\"]');\n"
-        "  if (!anchor) return {ok: false, reason: 'row_not_found'};\n"
-        "  const byId = glassServiceMap(anchor);\n"
-        "  if (!byId) return {ok: false, reason: 'no_services'};\n"
+        "  const row = findGlassSidebarRowByAgentId(target);\n"
+        "  if (!row) return {ok: false, reason: 'row_not_found'};\n"
+        "  const labelEl = row.querySelector('[class*=\"agent-item__title\"]')\n"
+        "    || row.querySelector('.ui-sidebar-menu-button-trigger[role=\"button\"]');\n"
+        "  const prevTitle = labelEl\n"
+        "    ? (labelEl.textContent || '').replace(/\\s+/g, ' ').trim()\n"
+        "    : ((row.getAttribute('aria-label') || '').split(',')[0].trim());\n"
+        "  const molten = findMoltenCommitRename(row);\n"
+        "  if (molten) {\n"
+        "    molten.onCommitRename(molten.agent, newTitle);\n"
+        "    return {ok: true, id: target, editor_agent_id: target,\n"
+        "      previous_title: prevTitle, new_title: newTitle,\n"
+        "      persist_path: 'onCommitRename', tab_ready_rehandshake: true};\n"
+        "  }\n"
+        "  const byId = glassServiceMap(row);\n"
+        "  if (!byId) return {ok: false, reason: 'no_onCommitRename'};\n"
         "  const resolved = await resolveComposerForAgent(byId, target);\n"
         "  if (!resolved.ok) return resolved;\n"
         "  const composerId = resolved.agent_id;\n"
@@ -802,8 +1033,6 @@ def rename_composer_title_js(agent_id: str, title: str) -> str:
         "  if (!composerService || !composerDataService) {\n"
         "    return {ok: false, reason: 'missing_services'};\n"
         "  }\n"
-        "  const labelEl = row && row.querySelector('[class*=\"agent-item__title\"]');\n"
-        "  const prevTitle = labelEl ? (labelEl.textContent || '').trim() : '';\n"
         "  handle.setData('name', newTitle);\n"
         "  composerDataService.setAllComposersData(\n"
         "    'allComposers',\n"

@@ -18,10 +18,13 @@ from cursor_bridge.cdp_pages import list_pages
 from cursor_bridge.cursor_window_config import cdp_origin_for_gui_host
 from cursor_bridge.glass_services_js import (
     GLASS_SERVICE_MAP_FN,
+    GLASS_SIDEBAR_ROW_ID_FN,
     launch_new_agent_tab_js,
 )
 
+# Cursor 3.32+ rebrands Agents Window CDP page title to "Grok Build".
 _CURSOR_AGENTS_TITLE = "Cursor Agents"
+_CURSOR_GLASS_TITLES = frozenset({_CURSOR_AGENTS_TITLE, "Grok Build"})
 
 
 def cursor_debug_url_for_gui_host(gui_host: str | None) -> str:
@@ -59,16 +62,23 @@ def _model_pick_from_glass_launch(
 def pick_chat_page(
     pages: list[dict[str, str]], *, surface: str = "cursor"
 ) -> dict[str, str] | None:
-    """Pick the debug page for ``surface`` (cursor → Cursor Agents title)."""
+    """Pick the debug page for ``surface`` (cursor → Glass Agents / Grok Build)."""
     del surface  # cursor-only for now
     named = [
         p
         for p in pages
-        if p.get("title") == _CURSOR_AGENTS_TITLE and p.get("web_socket_debugger_url")
+        if p.get("title") in _CURSOR_GLASS_TITLES and p.get("web_socket_debugger_url")
     ]
     if len(named) == 1:
         return named[0]
-    usable = [p for p in pages if p.get("web_socket_debugger_url")]
+    # Ignore about:blank siblings so a Grok Build + blank pair still resolves.
+    usable = [
+        p
+        for p in pages
+        if p.get("web_socket_debugger_url")
+        and (p.get("title") or "") != "about:blank"
+        and (p.get("url") or "") != "about:blank"
+    ]
     return usable[0] if len(usable) == 1 else None
 
 
@@ -77,13 +87,34 @@ def _agent_repository_snapshot_js() -> str:
     return (
         "(async () => {\n"
         f"{GLASS_SERVICE_MAP_FN}\n"
+        f"{GLASS_SIDEBAR_ROW_ID_FN}\n"
+        "  const sidebarIds = () => {\n"
+        "    const ids = [];\n"
+        "    const seen = new Set();\n"
+        "    for (const el of document.querySelectorAll(\n"
+        "      '[data-perf-id=\"glass-sidebar-agent-row\"], li[data-sidebar-item-key], [data-sidebar-item-key]'\n"
+        "    )) {\n"
+        "      const id = glassSidebarAgentId(el);\n"
+        "      if (!id || seen.has(id)) continue;\n"
+        "      seen.add(id);\n"
+        "      ids.push(id);\n"
+        "    }\n"
+        "    return ids;\n"
+        "  };\n"
         "  const anchor = document.querySelector('[data-perf-id=\"glass-sidebar-agent-row\"]')"
+        " || document.querySelector('li[data-sidebar-item-key]')"
         " || document.querySelector('[aria-label=\"Prompt\"][contenteditable=\"true\"]');\n"
         "  if (!anchor) return {ok: false, reason: 'no_anchor'};\n"
         "  const byId = glassServiceMap(anchor);\n"
-        "  if (!byId) return {ok: false, reason: 'no_services'};\n"
+        "  if (!byId) {\n"
+        "    const ids = sidebarIds();\n"
+        "    return ids.length ? {ok: true, ids, persist_path: 'sidebar_dom'} : {ok: false, reason: 'no_services'};\n"
+        "  }\n"
         "  const repo = byId.get('agentRepositoryService');\n"
-        "  if (!repo) return {ok: false, reason: 'no_repo'};\n"
+        "  if (!repo) {\n"
+        "    const ids = sidebarIds();\n"
+        "    return ids.length ? {ok: true, ids, persist_path: 'sidebar_dom'} : {ok: false, reason: 'no_repo'};\n"
+        "  }\n"
         "  let headers = [];\n"
         "  if (typeof repo.getAgentHeaders === 'function') {\n"
         "    try { headers = repo.getAgentHeaders() || []; } catch (e) { headers = []; }\n"
@@ -93,12 +124,8 @@ def _agent_repository_snapshot_js() -> str:
         "    const id = String((h && (h.id || h.agentId || h.composerId)) || '').trim();\n"
         "    if (id) ids.push(id);\n"
         "  }\n"
-        "  if (!ids.length && typeof repo.getAgentHeader === 'function' && headers.length === 0) {\n"
-        "    for (const el of document.querySelectorAll('[data-perf-id=\"glass-sidebar-agent-row\"]')) {\n"
-        "      const id = (el.getAttribute('data-sidebar-file-drop-agent-id')"
-        "        || el.getAttribute('data-agent-id') || '').trim();\n"
-        "      if (id) ids.push(id);\n"
-        "    }\n"
+        "  if (!ids.length) {\n"
+        "    for (const id of sidebarIds()) ids.push(id);\n"
         "  }\n"
         "  return {ok: true, ids};\n"
         "})()"
