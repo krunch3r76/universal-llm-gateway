@@ -19,6 +19,7 @@ _TORUS_FILES = Path("/mnt/torus/mcp-data/files")
 _SESSION_ID_SAFE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
+_MAILBOX_ID_SAFE = re.compile(r"^[0-9]{1,18}$")
 DIALOGUE_ROLES = frozenset({"user", "assistant"})
 _MOLTEN_TRANSCRIPT_HEADER = re.compile(r"(?m)^(## (?:User|Assistant))\s*$")
 
@@ -134,13 +135,20 @@ def legacy_transcript_basename(session_id: str) -> str:
 
 
 def normalize_mailbox_id(mailbox: str) -> str:
-    """Return a non-empty mailbox/house thread id string."""
+    """Return a digit-only mailbox/house thread id (1–18 digits)."""
     mb = str(mailbox or "").strip()
     if not mb:
         raise ValueError("mailbox_required")
-    if any(ch in mb for ch in ("/", "\\", "..", "\0")):
+    if not _MAILBOX_ID_SAFE.match(mb):
         raise ValueError(f"mailbox_invalid: {mailbox!r}")
     return mb
+
+
+def hop_written_at_ms(written_at: int | None = None) -> int:
+    """Unix epoch milliseconds for hop filename prefix (13-digit field)."""
+    if written_at is not None:
+        return int(written_at)
+    return int(time.time() * 1000)
 
 
 def hop_transcript_basename(
@@ -149,11 +157,11 @@ def hop_transcript_basename(
     *,
     written_at: int | None = None,
 ) -> str:
-    """``{mailbox}-{unix_ts}-current_<session_id>.json`` (hop write naming)."""
+    """``{mailbox}-{13-digit-unix-ms}-current_<session_id>.json`` (hop write naming)."""
     mb = normalize_mailbox_id(mailbox)
     suffix = legacy_transcript_basename(session_id)
-    ts = int(written_at) if written_at is not None else int(time.time())
-    return f"{mb}-{ts}-{suffix}"
+    ts_ms = hop_written_at_ms(written_at)
+    return f"{mb}-{ts_ms:013d}-{suffix}"
 
 
 def default_hop_out_path(
@@ -162,7 +170,7 @@ def default_hop_out_path(
     *,
     written_at: int | None = None,
 ) -> Path:
-    """Hop write path under Cortex temp with mailbox + unix-time prefix."""
+    """Hop write path under Cortex temp with mailbox + unix-ms prefix."""
     return (
         cortex_files_root()
         / _EXPORT_REL
@@ -192,17 +200,35 @@ def write_transcript_json(
     """Durable shell-write under Cortex temp; verify bytes and return metadata.
 
     When ``mailbox`` is set and ``out_path`` is omitted, write
-    ``{mailbox}-{unix_ts}-current_<id>.json`` (hop convention). Legacy
-    unprefixed ``current_<id>.json`` remains the default without mailbox.
+    ``{mailbox}-{13-digit-unix-ms}-current_<id>.json`` (hop convention).
+    Hop paths are created exclusively (no overwrite). Legacy unprefixed
+    ``current_<id>.json`` remains the default without mailbox.
     Does not rename existing unprefixed files.
     """
     tid = transcript_id or str(payload.get("transcript_id") or "")
+    hop_mailbox: str | None = None
+    hop_ts_ms: int | None = None
     if out_path is not None:
         path = out_path
     elif mailbox is not None and str(mailbox).strip():
-        path = default_hop_out_path(mailbox, tid, written_at=written_at)
+        hop_mailbox = normalize_mailbox_id(mailbox)
+        hop_ts_ms = hop_written_at_ms(written_at)
+        path = default_hop_out_path(hop_mailbox, tid, written_at=hop_ts_ms)
     else:
         path = default_out_path(tid)
+    if hop_mailbox is not None and path.is_file():
+        return {
+            "ok": False,
+            "reason": "path_exists",
+            "path": str(path.resolve()),
+            "basename": path.name,
+            "path_kind": "shell_write",
+        }
+    if hop_mailbox is not None:
+        meta = payload.setdefault("meta", {})
+        if isinstance(meta, dict):
+            meta["mailbox"] = hop_mailbox
+            meta["written_at_ms"] = hop_ts_ms
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     file_sha256 = durable_write_transcript_json(text, path)

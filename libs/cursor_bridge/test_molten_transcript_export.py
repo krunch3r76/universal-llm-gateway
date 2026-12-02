@@ -84,6 +84,13 @@ def test_export_molten_transcript_rejects_bad_session_id() -> None:
     assert out["reason"] == "session_id_invalid"
 
 
+def test_export_molten_transcript_rejects_non_digit_mailbox() -> None:
+    sid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    out = export_molten_transcript(sid, gui_host="orion-node", mailbox="25759x")
+    assert out["ok"] is False
+    assert out["reason"] == "mailbox_invalid"
+
+
 def test_export_molten_transcript_fetch_fail_keeps_shell_write_default(
     monkeypatch,
 ) -> None:

@@ -24,7 +24,10 @@ _VENV_PYTHON = _VENV_ROOT / "bin/python"
 if _VENV_PYTHON.is_file() and Path(sys.prefix).resolve() != _VENV_ROOT.resolve():
     os.execv(str(_VENV_PYTHON), [str(_VENV_PYTHON), *sys.argv])
 
-from cursor_bridge.cortex_transcript_temp import read_transcript_export  # noqa: E402
+from cursor_bridge.cortex_transcript_temp import (  # noqa: E402
+    normalize_mailbox_id,
+    read_transcript_export,
+)
 from cursor_bridge.molten_transcript_export import (  # noqa: E402
     DEFAULT_MAX_DIALOGUE_MESSAGES,
     export_molten_transcript,
@@ -46,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help=(
             "Override output path. Hop default without -o: "
-            "{mailbox}-{unix_ts}-current_<id>.json under cortex tmp/"
+            "{mailbox}-{13-digit-unix-ms}-current_<id>.json under cortex tmp/"
         ),
     )
     p.add_argument(
@@ -54,7 +57,8 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help=(
             "House/mailbox thread id for hop write naming "
-            "({mailbox}-{unix_ts}-current_<session>.json). Required for hop exports."
+            "({mailbox}-{13-digit-unix-ms}-current_<session>.json). "
+            "Digits only, 1–18 chars. Required for hop exports."
         ),
     )
     p.add_argument(
@@ -85,6 +89,23 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     # Prefer shared cortex bind so MCP fs(cortex://) sees the file.
     os.environ.setdefault("CORTEX_FILES_ROOT", "/mnt/torus/mcp-data/files")
+    mailbox: str | None = None
+    mb_raw = (args.mailbox or "").strip()
+    if mb_raw:
+        try:
+            mailbox = normalize_mailbox_id(mb_raw)
+        except ValueError:
+            print(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "reason": "mailbox_invalid",
+                        "path_kind": "shell_write",
+                    },
+                    indent=2,
+                )
+            )
+            return 1
     max_messages = int(args.max_messages)
     result = export_molten_transcript(
         args.session_id.strip(),
@@ -93,7 +114,7 @@ def main(argv: list[str] | None = None) -> int:
         allow_explorer_fallback=bool(args.explorer_fallback),
         timeout_s=float(args.timeout_s),
         max_messages=(None if max_messages <= 0 else max_messages),
-        mailbox=(args.mailbox or "").strip() or None,
+        mailbox=mailbox,
     )
     if args.verify and result.get("ok"):
         sid = str(result.get("session_id") or args.session_id.strip())

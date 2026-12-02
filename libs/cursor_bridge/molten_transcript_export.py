@@ -20,6 +20,7 @@ from cursor_bridge.cortex_transcript_temp import (
     cortex_files_root,
     filter_dialogue_role_messages,
     messages_from_molten_transcript_markdown,
+    normalize_mailbox_id,
     normalize_session_id,
     write_transcript_json,
 )
@@ -190,7 +191,7 @@ def write_export_json(
     """Shell-write payload under Cortex temp; return path and ``cortex://`` URI.
 
     Hop writes pass ``mailbox`` so the basename is
-    ``{mailbox}-{unix_ts}-current_<session_id>.json``.
+    ``{mailbox}-{13-digit-unix-ms}-current_<session_id>.json``.
     """
     written = write_transcript_json(
         payload,
@@ -363,8 +364,8 @@ def export_molten_transcript(
     ``DEFAULT_MAX_DIALOGUE_MESSAGES``; pass ``None``/``0`` for uncapped.
 
     Hop write path: pass ``mailbox`` (house/mailbox thread id). Basename becomes
-    ``{mailbox}-{unix_ts}-current_<session_id>.json``. Omit mailbox only for
-    non-hop callers that still want the legacy unprefixed name.
+    ``{mailbox}-{13-digit-unix-ms}-current_<session_id>.json``. Omit mailbox
+    only for non-hop callers that still want the legacy unprefixed name.
     """
     raw = str(session_id or "").strip()
     try:
@@ -376,7 +377,17 @@ def export_molten_transcript(
             "reason": "session_id_invalid",
             "path_kind": "shell_write",
         }
-    mb = str(mailbox or "").strip() or None
+    mb: str | None = None
+    if mailbox is not None and str(mailbox).strip():
+        try:
+            mb = normalize_mailbox_id(str(mailbox).strip())
+        except ValueError:
+            return {
+                "ok": False,
+                "session_id": sid,
+                "reason": "mailbox_invalid",
+                "path_kind": "shell_write",
+            }
     fetched = fetch_molten_conversation_rows(
         sid, gui_host=gui_host, timeout_s=timeout_s
     )
@@ -427,6 +438,10 @@ def export_molten_transcript(
         mailbox=mb,
         written_at=written_at,
     )
+    if not written.get("ok"):
+        written.setdefault("session_id", sid)
+        written.setdefault("path_kind", "shell_write")
+        return written
     written["session_id"] = sid
     written["row_count"] = fetched.get("rowCount")
     written["message_count"] = len(messages)
