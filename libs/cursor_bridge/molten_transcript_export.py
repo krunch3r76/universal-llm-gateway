@@ -19,6 +19,7 @@ from continuity_tape.messages import seal_messages_sha256
 from cursor_bridge.cortex_transcript_temp import (
     cortex_files_root,
     filter_dialogue_role_messages,
+    messages_from_molten_transcript_markdown,
     normalize_session_id,
     write_transcript_json,
 )
@@ -28,6 +29,10 @@ from cursor_bridge.cursor_agents_hop import (
     list_pages,
     pick_chat_page,
 )
+
+# Bound full-session exports so hop chains cannot grow without limit.
+# Keep the newest dialogue messages; drop the oldest when over cap.
+DEFAULT_MAX_DIALOGUE_MESSAGES = 80
 
 
 def _row_to_message(row: dict[str, Any]) -> dict[str, Any] | None:
@@ -63,12 +68,12 @@ def kind_counts_from_rows(rows: list[Any]) -> dict[str, int]:
 
 
 def redact_conversation_fetch_payload(payload: Any) -> dict[str, Any]:
-    """Strip row bodies from CDP ``conversation.open`` payloads for CLI/errors."""
+    """Strip row bodies / full transcript text from CDP payloads for CLI/errors."""
     if not isinstance(payload, dict):
         return {}
     out: dict[str, Any] = {}
     for key, value in payload.items():
-        if key == "rows":
+        if key in ("rows", "transcript"):
             continue
         if key in ("detail", "fallback_of") and isinstance(value, dict):
             out[key] = redact_conversation_fetch_payload(value)
@@ -80,7 +85,53 @@ def redact_conversation_fetch_payload(payload: Any) -> dict[str, Any]:
         out["kind_counts"] = kind_counts_from_rows(rows)
     elif "rowCount" in payload and "row_count" not in out:
         out["row_count"] = payload["rowCount"]
+    transcript = payload.get("transcript")
+    if isinstance(transcript, str) and transcript:
+        out["transcript_chars"] = len(transcript)
     return out
+
+
+def dialogue_messages_from_fetch(fetched: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+    """Prefer full-session transcript markdown over the recent open-row window.
+
+    Returns ``(messages, source)`` where source is
+    ``molten.conversation.transcript`` or ``molten.conversation.open``.
+    """
+    from_transcript = messages_from_molten_transcript_markdown(
+        fetched.get("transcript") if isinstance(fetched.get("transcript"), str) else ""
+    )
+    from_rows = messages_from_conversation_rows(list(fetched.get("rows") or []))
+    # Full markdown includes prior turns scrolled out of the open window.
+    if len(from_transcript) >= len(from_rows) and from_transcript:
+        return from_transcript, "molten.conversation.transcript"
+    if from_rows:
+        return from_rows, "molten.conversation.open"
+    return from_transcript, "molten.conversation.transcript"
+
+
+def cap_dialogue_messages(
+    messages: list[dict[str, Any]],
+    max_messages: int | None = DEFAULT_MAX_DIALOGUE_MESSAGES,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Keep the newest ``max_messages`` dialogue turns; drop older ones.
+
+    ``max_messages is None`` or ``<= 0`` means uncapped. Returns
+    ``(capped_messages, cap_meta)``.
+    """
+    total = len(messages)
+    meta: dict[str, Any] = {
+        "dialogue_total": total,
+        "max_dialogue_messages": max_messages,
+        "capped": False,
+        "dropped_oldest": 0,
+    }
+    if max_messages is None or int(max_messages) <= 0 or total <= int(max_messages):
+        return list(messages), meta
+    limit = int(max_messages)
+    dropped = total - limit
+    meta["capped"] = True
+    meta["dropped_oldest"] = dropped
+    return list(messages[-limit:]), meta
 
 
 def redact_export_result_for_cli(result: dict[str, Any]) -> dict[str, Any]:
@@ -129,12 +180,24 @@ def build_export_payload(
     }
 
 
-def write_export_json(payload: dict[str, Any], out_path: Path | None = None) -> dict[str, Any]:
-    """Shell-write payload under Cortex temp; return path and ``cortex://`` URI."""
+def write_export_json(
+    payload: dict[str, Any],
+    out_path: Path | None = None,
+    *,
+    mailbox: str | None = None,
+    written_at: int | None = None,
+) -> dict[str, Any]:
+    """Shell-write payload under Cortex temp; return path and ``cortex://`` URI.
+
+    Hop writes pass ``mailbox`` so the basename is
+    ``{mailbox}-{unix_ts}-current_<session_id>.json``.
+    """
     written = write_transcript_json(
         payload,
         out_path=out_path,
         transcript_id=str(payload.get("transcript_id") or ""),
+        mailbox=mailbox,
+        written_at=written_at,
     )
     written["written_sha256"] = written.get("file_sha256")
     written["cortex_files_root"] = str(cortex_files_root())
@@ -179,9 +242,27 @@ _FETCH_ROWS_JS = r"""
     return {ok: false, reason: 'conversation_open_rejected', detail: String(e && e.message || e)};
   }
   const rows = (opened && opened.rows) || [];
+  // open() rows are a recent window (hasOlder=true hides prior turns).
+  // conversation.transcript returns the full session markdown (house-visible history).
+  let transcript = '';
+  let transcriptError = null;
+  if (typeof bridges.conversation.transcript === 'function') {
+    try {
+      const tr = await bridges.conversation.transcript({sessionId: args.sessionId});
+      transcript = (typeof tr === 'string') ? tr : String((tr && tr.text) || '');
+    } catch (e) {
+      transcriptError = String(e && e.message || e);
+    }
+  }
   return {
     ok: true,
     rowCount: rows.length,
+    hasOlder: !!(opened && opened.hasOlder),
+    hasNewer: !!(opened && opened.hasNewer),
+    parentId: (opened && opened.parentId) || null,
+    transcript,
+    transcriptChars: transcript.length,
+    transcriptError,
     rows: rows.map((r) => ({
       kind: r && r.kind,
       text: String((r && r.text) || ''),
@@ -269,11 +350,21 @@ def export_molten_transcript(
     out_path: Path | None = None,
     allow_explorer_fallback: bool = False,
     timeout_s: float = 20.0,
+    max_messages: int | None = DEFAULT_MAX_DIALOGUE_MESSAGES,
+    mailbox: str | None = None,
+    written_at: int | None = None,
 ) -> dict[str, Any]:
     """Export Molten dialogue to Cortex temp JSON (shell-write default).
 
     ``allow_explorer_fallback`` opens the GUI Save As picker only when the
     CDP row fetch fails. Prefer leaving it false for hop/desk automation.
+
+    ``max_messages`` caps dialogue turns (newest kept). Default
+    ``DEFAULT_MAX_DIALOGUE_MESSAGES``; pass ``None``/``0`` for uncapped.
+
+    Hop write path: pass ``mailbox`` (house/mailbox thread id). Basename becomes
+    ``{mailbox}-{unix_ts}-current_<session_id>.json``. Omit mailbox only for
+    non-hop callers that still want the legacy unprefixed name.
     """
     raw = str(session_id or "").strip()
     try:
@@ -285,6 +376,7 @@ def export_molten_transcript(
             "reason": "session_id_invalid",
             "path_kind": "shell_write",
         }
+    mb = str(mailbox or "").strip() or None
     fetched = fetch_molten_conversation_rows(
         sid, gui_host=gui_host, timeout_s=timeout_s
     )
@@ -302,7 +394,7 @@ def export_molten_transcript(
             "path_kind": "shell_write",
         }
 
-    messages = messages_from_conversation_rows(list(fetched.get("rows") or []))
+    messages, source = dialogue_messages_from_fetch(fetched)
     if not messages:
         rows = list(fetched.get("rows") or [])
         return {
@@ -314,14 +406,34 @@ def export_molten_transcript(
             "detail": redact_conversation_fetch_payload(fetched),
             "kind_counts": kind_counts_from_rows(rows),
         }
+    messages, cap_meta = cap_dialogue_messages(messages, max_messages=max_messages)
     payload = build_export_payload(
         sid,
         messages,
-        source="molten.conversation.open",
+        source=source,
         gui_host=gui_host,
     )
-    written = write_export_json(payload, out_path=out_path)
+    meta = payload.setdefault("meta", {})
+    if isinstance(meta, dict):
+        meta["window_row_count"] = fetched.get("rowCount")
+        meta["has_older"] = bool(fetched.get("hasOlder"))
+        meta["message_source"] = source
+        meta.update(cap_meta)
+        if mb:
+            meta["mailbox"] = mb
+    written = write_export_json(
+        payload,
+        out_path=out_path,
+        mailbox=mb,
+        written_at=written_at,
+    )
     written["session_id"] = sid
     written["row_count"] = fetched.get("rowCount")
+    written["message_count"] = len(messages)
+    written["message_source"] = source
+    written["capped"] = bool(cap_meta.get("capped"))
+    written["dialogue_total"] = cap_meta.get("dialogue_total")
     written["gui_host"] = gui_host
+    if mb:
+        written["mailbox"] = mb
     return written

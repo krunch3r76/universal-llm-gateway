@@ -26,6 +26,7 @@ if _VENV_PYTHON.is_file() and Path(sys.prefix).resolve() != _VENV_ROOT.resolve()
 
 from cursor_bridge.cortex_transcript_temp import read_transcript_export  # noqa: E402
 from cursor_bridge.molten_transcript_export import (  # noqa: E402
+    DEFAULT_MAX_DIALOGUE_MESSAGES,
     export_molten_transcript,
     redact_export_result_for_cli,
 )
@@ -43,7 +44,18 @@ def main(argv: list[str] | None = None) -> int:
         "-o",
         "--out",
         type=Path,
-        help="Override output path (default: cortex tmp/cursor-transcripts/current_<id>.json)",
+        help=(
+            "Override output path. Hop default without -o: "
+            "{mailbox}-{unix_ts}-current_<id>.json under cortex tmp/"
+        ),
+    )
+    p.add_argument(
+        "--mailbox",
+        default="",
+        help=(
+            "House/mailbox thread id for hop write naming "
+            "({mailbox}-{unix_ts}-current_<session>.json). Required for hop exports."
+        ),
     )
     p.add_argument(
         "--explorer-fallback",
@@ -61,19 +73,34 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="After export, read back the file and check messages_sha256",
     )
+    p.add_argument(
+        "--max-messages",
+        type=int,
+        default=DEFAULT_MAX_DIALOGUE_MESSAGES,
+        help=(
+            "Max dialogue messages to keep (newest retained; oldest dropped). "
+            f"Default {DEFAULT_MAX_DIALOGUE_MESSAGES}. Pass 0 for uncapped."
+        ),
+    )
     args = p.parse_args(argv)
     # Prefer shared cortex bind so MCP fs(cortex://) sees the file.
     os.environ.setdefault("CORTEX_FILES_ROOT", "/mnt/torus/mcp-data/files")
+    max_messages = int(args.max_messages)
     result = export_molten_transcript(
         args.session_id.strip(),
         gui_host=args.gui_host,
         out_path=args.out,
         allow_explorer_fallback=bool(args.explorer_fallback),
         timeout_s=float(args.timeout_s),
+        max_messages=(None if max_messages <= 0 else max_messages),
+        mailbox=(args.mailbox or "").strip() or None,
     )
     if args.verify and result.get("ok"):
         sid = str(result.get("session_id") or args.session_id.strip())
-        check = read_transcript_export(sid, out_path=args.out)
+        verify_path = args.out
+        if verify_path is None and result.get("path"):
+            verify_path = Path(str(result["path"]))
+        check = read_transcript_export(sid, out_path=verify_path)
         result["verify"] = {k: v for k, v in check.items() if k != "payload"}
         if not check.get("ok"):
             result["ok"] = False

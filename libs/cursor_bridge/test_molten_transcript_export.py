@@ -7,9 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from cursor_bridge.cortex_transcript_temp import cortex_uri_for_out_path
+from cursor_bridge.cortex_transcript_temp import (
+    cortex_uri_for_out_path,
+    messages_from_molten_transcript_markdown,
+)
 from cursor_bridge.molten_transcript_export import (
     build_export_payload,
+    cap_dialogue_messages,
+    dialogue_messages_from_fetch,
     export_molten_transcript,
     messages_from_conversation_rows,
     redact_conversation_fetch_payload,
@@ -194,6 +199,185 @@ def test_redact_conversation_fetch_payload_omits_row_text() -> None:
     assert "rows" not in redacted
     assert redacted["kind_counts"] == {"thinking": 1, "tool": 1}
     assert "secret" not in json.dumps(redacted)
+
+
+def test_redact_conversation_fetch_payload_strips_transcript_text() -> None:
+    payload = {
+        "ok": True,
+        "transcript": "## Assistant\n\n### Tool X\n\ntool-secret-body\n",
+        "rows": [{"kind": "tool", "text": "also-secret"}],
+    }
+    redacted = redact_conversation_fetch_payload(payload)
+    assert "transcript" not in redacted
+    assert redacted.get("transcript_chars") == len(payload["transcript"])
+    assert "tool-secret-body" not in json.dumps(redacted)
+
+
+def test_messages_from_molten_transcript_markdown_keeps_prior_dialogue_only() -> None:
+    """Full transcript markdown includes prior turns; tool subsections are dropped."""
+    md = """# Session
+
+## User
+
+first prior question
+
+## Assistant
+
+first answer
+
+### Tool Shell
+
+secret-tool-output-should-not-leak
+
+## User
+
+latest question
+
+## Assistant
+
+latest answer
+
+### Tool Read
+
+more-secret-tool
+"""
+    msgs = messages_from_molten_transcript_markdown(md)
+    assert msgs == [
+        {"role": "user", "content": "first prior question"},
+        {"role": "assistant", "content": "first answer"},
+        {"role": "user", "content": "latest question"},
+        {"role": "assistant", "content": "latest answer"},
+    ]
+    blob = json.dumps(msgs)
+    assert "secret-tool" not in blob
+    assert "more-secret-tool" not in blob
+
+
+def test_dialogue_messages_from_fetch_prefers_full_transcript_over_window() -> None:
+    """open() window may only hold the latest turns; transcript has the chain."""
+    fetched = {
+        "ok": True,
+        "rowCount": 3,
+        "hasOlder": True,
+        "rows": [
+            {"kind": "user", "text": "latest only"},
+            {"kind": "thinking", "text": "hidden"},
+            {"kind": "assistant", "text": "latest reply"},
+        ],
+        "transcript": (
+            "## User\n\nprior turn\n\n"
+            "## Assistant\n\nprior reply\n\n"
+            "### Tool Grep\n\nleak-me\n\n"
+            "## User\n\nlatest only\n\n"
+            "## Assistant\n\nlatest reply\n"
+        ),
+    }
+    messages, source = dialogue_messages_from_fetch(fetched)
+    assert source == "molten.conversation.transcript"
+    assert [m["role"] for m in messages] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]
+    assert messages[0]["content"] == "prior turn"
+    assert "leak-me" not in json.dumps(messages)
+
+
+def test_cap_dialogue_messages_keeps_newest() -> None:
+    msgs = [{"role": "user", "content": f"m{i}"} for i in range(5)]
+    capped, meta = cap_dialogue_messages(msgs, max_messages=2)
+    assert [m["content"] for m in capped] == ["m3", "m4"]
+    assert meta["capped"] is True
+    assert meta["dropped_oldest"] == 3
+    assert meta["dialogue_total"] == 5
+    uncapped, meta2 = cap_dialogue_messages(msgs, max_messages=0)
+    assert len(uncapped) == 5
+    assert meta2["capped"] is False
+
+
+def test_export_molten_transcript_includes_prior_transcript_dialogue(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("CORTEX_FILES_ROOT", str(tmp_path))
+    sid = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    fetched = {
+        "ok": True,
+        "rowCount": 2,
+        "hasOlder": True,
+        "transcript": (
+            "## User\n\nearlier house question\n\n"
+            "## Assistant\n\nearlier house answer\n\n"
+            "## User\n\nrecent question\n\n"
+            "## Assistant\n\nrecent answer\n"
+        ),
+        "rows": [
+            {"kind": "user", "text": "recent question"},
+            {"kind": "assistant", "text": "recent answer"},
+        ],
+    }
+    monkeypatch.setattr(
+        "cursor_bridge.molten_transcript_export.fetch_molten_conversation_rows",
+        lambda *_a, **_k: fetched,
+    )
+    out = export_molten_transcript(sid, gui_host="orion-node")
+    assert out["ok"] is True
+    assert out["message_source"] == "molten.conversation.transcript"
+    assert out["message_count"] == 4
+    data = json.loads(Path(out["path"]).read_text(encoding="utf-8"))
+    assert data["meta"]["message_source"] == "molten.conversation.transcript"
+    assert data["meta"]["has_older"] is True
+    assert data["meta"]["capped"] is False
+    assert [m["content"] for m in data["messages"]] == [
+        "earlier house question",
+        "earlier house answer",
+        "recent question",
+        "recent answer",
+    ]
+
+
+def test_export_molten_transcript_caps_long_session_keeping_newest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Long multi-turn transcript is bounded; oldest dialogue is dropped."""
+    monkeypatch.setenv("CORTEX_FILES_ROOT", str(tmp_path))
+    sid = "cccccccc-cccc-cccc-cccc-cccccccccccc"
+    blocks: list[str] = []
+    for i in range(1, 7):
+        blocks.append(f"## User\n\nuser-{i}\n")
+        blocks.append(f"## Assistant\n\nassistant-{i}\n")
+        blocks.append("### Tool Shell\n\nsecret-should-not-appear\n")
+    fetched = {
+        "ok": True,
+        "rowCount": 2,
+        "hasOlder": True,
+        "transcript": "\n".join(blocks),
+        "rows": [
+            {"kind": "user", "text": "user-6"},
+            {"kind": "assistant", "text": "assistant-6"},
+        ],
+    }
+    monkeypatch.setattr(
+        "cursor_bridge.molten_transcript_export.fetch_molten_conversation_rows",
+        lambda *_a, **_k: fetched,
+    )
+    out = export_molten_transcript(sid, gui_host="orion-node", max_messages=4)
+    assert out["ok"] is True
+    assert out["capped"] is True
+    assert out["dialogue_total"] == 12
+    assert out["message_count"] == 4
+    data = json.loads(Path(out["path"]).read_text(encoding="utf-8"))
+    assert data["meta"]["capped"] is True
+    assert data["meta"]["dropped_oldest"] == 8
+    assert data["meta"]["max_dialogue_messages"] == 4
+    assert [m["content"] for m in data["messages"]] == [
+        "user-5",
+        "assistant-5",
+        "user-6",
+        "assistant-6",
+    ]
+    assert "secret-should-not-appear" not in Path(out["path"]).read_text(encoding="utf-8")
+    assert "user-1" not in Path(out["path"]).read_text(encoding="utf-8")
 
 
 def test_redact_export_result_for_cli_success_error_and_explorer_fallback() -> None:

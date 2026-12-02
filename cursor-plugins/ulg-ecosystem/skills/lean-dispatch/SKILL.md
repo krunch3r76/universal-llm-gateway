@@ -66,7 +66,7 @@ Specimen: in-tab sub-agents confused desk tracking across lanes — bind is abso
 
 ### Orion Glass Dispatch Desk — fresh-hop boot
 
-Subscribe payload (both branches): `{agent:"cursor", thread_scope:<id>, surface:"cursor", display:<gui_host e.g. orion-node>, title:<short>, agent_id:<this-tab UUID>, bound_by:"desk-hop"}`. Appends a new row; ¬unsubscribe old tabs first.
+Subscribe payload (both branches): `{agent:"cursor", thread_scope:<id>, surface:"cursor", display:<gui_host e.g. orion-node>, title:<short>, agent_id:<this-tab UUID>, bound_by:"desk-hop"}`. Departing seat unsubscribes hop/house tip wake(s) ≺ hop; successor subscribes on arrival (`skill:hop` § Wake subscription lifecycle). Desk owns the **review closeout wake** (Grok/`team_dispatch` review results arrive as wakes on the worker thread — desk must subscribe that thread as part of the review workflow). Both wake kinds are handoff lifecycle.
 
 #### NEW HOP — no predecessor
 

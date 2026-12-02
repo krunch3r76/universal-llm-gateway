@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ _SESSION_ID_SAFE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 DIALOGUE_ROLES = frozenset({"user", "assistant"})
+_MOLTEN_TRANSCRIPT_HEADER = re.compile(r"(?m)^(## (?:User|Assistant))\s*$")
 
 
 def filter_dialogue_role_messages(
@@ -33,6 +35,36 @@ def filter_dialogue_role_messages(
         if role in DIALOGUE_ROLES:
             out.append(msg)
     return out
+
+
+def messages_from_molten_transcript_markdown(
+    transcript: str | None,
+) -> list[dict[str, Any]]:
+    """Parse Molten ``conversation.transcript`` markdown into dialogue messages.
+
+    Full-session export: ``conversation.open`` rows are a recent window only
+    (``hasOlder``). The markdown transcript includes prior turns. Keep only
+    ``## User`` / ``## Assistant`` bodies; drop ``### Tool`` / other subsections
+    and apply the shared role gate.
+    """
+    text = str(transcript or "")
+    if not text.strip():
+        return []
+    parts = _MOLTEN_TRANSCRIPT_HEADER.split(text)
+    out: list[dict[str, Any]] = []
+    # parts[0] = preamble; then (header, body) pairs
+    idx = 1
+    while idx + 1 < len(parts):
+        header = parts[idx]
+        body = parts[idx + 1]
+        idx += 2
+        # Tool / thinking dumps are ### subsections under Assistant.
+        body = re.split(r"(?m)^### ", body, maxsplit=1)[0].strip()
+        if not body:
+            continue
+        role = "user" if "User" in header else "assistant"
+        out.append({"role": role, "content": body})
+    return filter_dialogue_role_messages(out)
 
 
 def cortex_files_root() -> Path:
@@ -86,9 +118,56 @@ def durable_write_transcript_json(text: str, path: Path) -> str:
 
 
 def default_out_path(session_id: str) -> Path:
-    """``…/tmp/cursor-transcripts/current_<session_id>.json`` under files root."""
+    """Legacy unprefixed ``…/tmp/cursor-transcripts/current_<session_id>.json``.
+
+    Kept for reading older exports. New hop writes use
+    ``default_hop_out_path`` (mailbox-dash-unixtime-dash-suffix).
+    """
     sid = normalize_session_id(session_id)
-    return cortex_files_root() / _EXPORT_REL / f"current_{sid}.json"
+    return cortex_files_root() / _EXPORT_REL / legacy_transcript_basename(sid)
+
+
+def legacy_transcript_basename(session_id: str) -> str:
+    """Existing suffix/filename: ``current_<session_id>.json``."""
+    sid = normalize_session_id(session_id)
+    return f"current_{sid}.json"
+
+
+def normalize_mailbox_id(mailbox: str) -> str:
+    """Return a non-empty mailbox/house thread id string."""
+    mb = str(mailbox or "").strip()
+    if not mb:
+        raise ValueError("mailbox_required")
+    if any(ch in mb for ch in ("/", "\\", "..", "\0")):
+        raise ValueError(f"mailbox_invalid: {mailbox!r}")
+    return mb
+
+
+def hop_transcript_basename(
+    mailbox: str,
+    session_id: str,
+    *,
+    written_at: int | None = None,
+) -> str:
+    """``{mailbox}-{unix_ts}-current_<session_id>.json`` (hop write naming)."""
+    mb = normalize_mailbox_id(mailbox)
+    suffix = legacy_transcript_basename(session_id)
+    ts = int(written_at) if written_at is not None else int(time.time())
+    return f"{mb}-{ts}-{suffix}"
+
+
+def default_hop_out_path(
+    mailbox: str,
+    session_id: str,
+    *,
+    written_at: int | None = None,
+) -> Path:
+    """Hop write path under Cortex temp with mailbox + unix-time prefix."""
+    return (
+        cortex_files_root()
+        / _EXPORT_REL
+        / hop_transcript_basename(mailbox, session_id, written_at=written_at)
+    )
 
 
 def cortex_uri_for_out_path(out_path: Path) -> str:
@@ -98,7 +177,7 @@ def cortex_uri_for_out_path(out_path: Path) -> str:
 
 
 def cortex_uri_for_session(session_id: str) -> str:
-    """Default ``cortex://`` URI for a session's current export file."""
+    """Default ``cortex://`` URI for a session's *legacy* export file."""
     return cortex_uri_for_out_path(default_out_path(session_id))
 
 
@@ -107,10 +186,23 @@ def write_transcript_json(
     out_path: Path | None = None,
     *,
     transcript_id: str | None = None,
+    mailbox: str | None = None,
+    written_at: int | None = None,
 ) -> dict[str, Any]:
-    """Durable shell-write under Cortex temp; verify bytes and return metadata."""
+    """Durable shell-write under Cortex temp; verify bytes and return metadata.
+
+    When ``mailbox`` is set and ``out_path`` is omitted, write
+    ``{mailbox}-{unix_ts}-current_<id>.json`` (hop convention). Legacy
+    unprefixed ``current_<id>.json`` remains the default without mailbox.
+    Does not rename existing unprefixed files.
+    """
     tid = transcript_id or str(payload.get("transcript_id") or "")
-    path = out_path if out_path is not None else default_out_path(tid)
+    if out_path is not None:
+        path = out_path
+    elif mailbox is not None and str(mailbox).strip():
+        path = default_hop_out_path(mailbox, tid, written_at=written_at)
+    else:
+        path = default_out_path(tid)
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     file_sha256 = durable_write_transcript_json(text, path)
@@ -125,6 +217,7 @@ def write_transcript_json(
         "file_sha256": file_sha256,
         "message_count": int((payload.get("meta") or {}).get("message_count") or 0),
         "path_kind": "shell_write",
+        "basename": path.name,
     }
 
 
