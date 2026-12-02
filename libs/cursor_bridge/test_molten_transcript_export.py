@@ -13,6 +13,7 @@ from cursor_bridge.molten_transcript_export import (
     export_molten_transcript,
     messages_from_conversation_rows,
     redact_conversation_fetch_payload,
+    redact_export_result_for_cli,
     write_export_json,
 )
 
@@ -193,3 +194,59 @@ def test_redact_conversation_fetch_payload_omits_row_text() -> None:
     assert "rows" not in redacted
     assert redacted["kind_counts"] == {"thinking": 1, "tool": 1}
     assert "secret" not in json.dumps(redacted)
+
+
+def test_redact_export_result_for_cli_success_error_and_explorer_fallback() -> None:
+    """CLI printer must not leak tool/thinking text on any export result shape."""
+    thinking = "cli-leak-thinking"
+    tool = "cli-leak-tool"
+    raw_fetch = {
+        "ok": True,
+        "rowCount": 2,
+        "rows": [
+            {"kind": "thinking", "text": thinking},
+            {"kind": "tool", "text": tool},
+        ],
+    }
+    success = {
+        "ok": True,
+        "session_id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+        "uri": "cortex://tmp/cursor-transcripts/current_eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee.json",
+        "path_kind": "shell_write",
+        "messages": [
+            {"role": "user", "content": "ask"},
+            {"role": "assistant", "content": "answer"},
+        ],
+    }
+    error = {
+        "ok": False,
+        "session_id": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        "reason": "no_dialogue_messages",
+        "path_kind": "shell_write",
+        "detail": raw_fetch,
+        "kind_counts": {"thinking": 1, "tool": 1},
+    }
+    explorer = {
+        "ok": True,
+        "path_kind": "explorer_fallback",
+        "session_id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "fallback_of": raw_fetch,
+    }
+
+    for label, result in (
+        ("success", success),
+        ("error", error),
+        ("explorer_fallback", explorer),
+    ):
+        printed = json.dumps(redact_export_result_for_cli(result), default=str)
+        assert thinking not in printed, label
+        assert tool not in printed, label
+        assert '"rows"' not in printed, label
+
+    redacted_error = redact_export_result_for_cli(error)
+    assert redacted_error["detail"]["kind_counts"] == {"thinking": 1, "tool": 1}
+    assert "rows" not in redacted_error["detail"]
+
+    redacted_explorer = redact_export_result_for_cli(explorer)
+    assert redacted_explorer["fallback_of"]["kind_counts"] == {"thinking": 1, "tool": 1}
+    assert "rows" not in redacted_explorer["fallback_of"]
