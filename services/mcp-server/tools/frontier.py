@@ -61,6 +61,7 @@ from ._frontier_intake import (
     validate_work_key,
     validate_wrap_inputs,
 )
+from ._frontier_mailbox_25759_retrieval import require_mailbox_25759_retrieval_report
 from ._restart_probe import annotate_unreachable_error
 from ._team_dispatch_relay_recovery import (
     build_admit_pending_response,
@@ -1242,6 +1243,17 @@ def register_frontier_tools(mcp: FastMCP) -> None:
         thread_id_err = require_dispatch_thread_id(op, dispatch_thread_id, contract)
         if thread_id_err is not None:
             return thread_id_err
+        mailbox_retrieval_err = require_mailbox_25759_retrieval_report(
+            op=op,
+            dispatch_thread_id=dispatch_thread_id,
+            contract=contract,
+            prompt=prompt,
+            sidecar_ref=sidecar_ref,
+            packet_path=packet_path,
+            generation_options=generation_options,
+        )
+        if mailbox_retrieval_err is not None:
+            return mailbox_retrieval_err
         subject_ignored_on_generate = False
         if op == "generate":
             if seat_is_sdk:
