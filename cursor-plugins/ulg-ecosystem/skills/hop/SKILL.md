@@ -1,6 +1,6 @@
 ---
 name: hop
-description: "Hop this Cursor seat to a successor session: export user-assistant turns, point the successor at that file, and mint voice. Invoke when told to hop."
+description: "Hop this Cursor seat to a successor session: export user-assistant turns, automatically wake_tab a rich CONTINUITY brief, rebind mailbox tip, and mint voice. Invoke when told to hop."
 trigger_match_terms:
   - hop
   - ide-hop
@@ -13,7 +13,7 @@ related_skills:
 
 # Hop
 
-Open a successor session on the same Glass host. The handoff is the user-assistant export, then a voice call on that session.
+Open a successor session on the same Glass host. Every hop exports dialogue, authors CONTINUITY from the departing seat's own state (no operator nudge), then mints the successor with automatic `wake_tab` delivery of that brief.
 
 ## Trigger
 
@@ -24,6 +24,8 @@ The operator says `hop`, `ide-hop`, or `hop now`, or a packet or hop message say
 - Do not run `scripts/liaison-ide-hop.py`.
 - Do not name, read, or point at a compaction segment file (`segment_*.md`, `compaction/INDEX.md`).
 - Do not print a voice client secret.
+- Do not hop without authored CONTINUITY fields: a non-empty **Completed** list, **Open / Where we left off** pointers, and the export **Share URI** in **Verified** (and in the brief body).
+- Do not omit the automatic CONTINUITY `wake_tab`; do not wait for the operator to paste continuity text or nudge the successor to read handoff state.
 
 ## Steps
 
@@ -31,26 +33,38 @@ The operator says `hop`, `ide-hop`, or `hop now`, or a packet or hop message say
    Falsifier: a JSONL exporter was run, explorer Save As was used as the primary path, `"ok"` was false / `"uri"` missing, mailbox was non-digit or stripped and continued, or the write used the unprefixed `current_<id>.json` name when `--mailbox` was set.
    Specimen: `cortex://tmp/cursor-transcripts/25759-1700000000-current_d38c5d35-612b-49fd-a233-e52790f37d31.json`.
 
-2. **Submit the handoff as a user turn.** `bridges.agents.createAgent` only allocates the session. Its `text` argument is discarded. Call `cursor_bridge.molten_hop_handoff.submit_hop_handoff(handoff_text, workspace=...)`. That calls `createAgent` with empty `text`, then `bridges.agents.sendMessage({sessionId, text: handoff_text, messageId})`. `handoff_text` names the `cortex://` URI and says to read it. That send is the first user turn. Do not put the handoff in the createAgent text.
-   Falsifier: the hop stops after `createAgent`, or the handoff string is only the createAgent text.
-   Specimen: `ec73043d` stayed at turns 0 after createAgent text; `be0a01fa-3bc0-419a-8bfa-512b11630596` after sendMessage holds the export pointer in the session store (`prompts` left 0, `userMessageAction`).
+2. **Author CONTINUITY brief fields (mandatory — every hop, without operator prompt).** Before successor submit, the departing seat fills from its own session state everything `libs/cursor_bridge/molten_hop_continuity.py` → `build_hop_continuity_brief(...)` needs:
+   - **mailbox** — digits only (house/lane thread in play).
+   - **predecessor agent/session id** — this tab's departing UUID.
+   - **Completed** — bullet list of what this predecessor finished (repeatable lines; not empty on a real hop).
+   - **Open / Where we left off** — remaining work: todos, OPEN FORKS, sidecar `cortex://` URIs, next discussion item (repeatable; not empty when work remains).
+   - **Verified** — at least the molten export URI and any `verify.ok` facts from this seat.
+   - **Successor read instruction** — the successor must read the molten transcript on the Share URI (`cortex://tmp/cursor-transcripts/...`); must **not** read a compaction segment (`segment_*.md`, `compaction/INDEX.md`). The formatted brief ends with confirm + "Do not re-read a compaction segment."
+   Falsifier: hop continued with empty **Completed** and empty **Open** lists, missing export URI in **Verified**, or continuity text deferred until the operator pasted it.
+   Specimen (mailbox `25759`): brief opens `CONTINUITY from predecessor <uuid>.` / `Mailbox: 25759.` / `Where we left off:` / `Completed:` bullets / `Verified:` including `export cortex://tmp/cursor-transcripts/25759-…` / `Open / size-gate:` e.g. three OPEN FORKS + sketch sidecar URI / `Export: <uri>` / confirm line — same shape as `build_hop_continuity_brief` output.
 
-3. **Mint voice.** On the same bridges, call `bridges.voice.mint({agentId: <successor session id>})`. The reference result is `kind: minted`, model `grok-voice-3.0`, `voiceId` `ara`. Report the kind, model, and voice id. Do not report the client secret.
-   Falsifier: the hop ends without `voice.mint`, or the secret is pasted into chat.
-   Specimen: mint on `ec73043d-ac89-4914-af05-cdcfd568238b` returned kind minted, grok-voice 3.0, voice ara.
+3. **Mint successor + mailbox rebind + CONTINUITY wake (prefer one CLI).** After export and authored fields, run `scripts/molten-hop.py` from repo root (required for mailbox hops; default for all Molten hops). Pass the export and CONTINUITY inputs as flags so mint, `submit_hop_handoff` first user turn, voice mint, mailbox rebind, and CONTINUITY `wake_tab` run in order without a separate manual continuity step:
+
+   `"$HOME/.venvs/universal/bin/python" scripts/molten-hop.py --export-uri <cortex://…> --predecessor-id <departing-uuid> --gui-host <gui_host> --mailbox <mailbox> --completed "<line>" [--completed …] --verified "<line>" [--verified …] --open-item "<line>" [--open-item …] [--title "…"]`
+
+   The CLI builds the brief via `build_hop_continuity_brief`, calls `submit_hop_handoff` (handoff names the export URI and says a CONTINUITY brief follows), then `after_hop_successor` → `rebind_hop_mailbox_subscription` when `--mailbox` is set, then `send_hop_continuity_via_wake_tab` with the authored brief. Do **not** pass `--no-continuity` except dry-run/debug; it is not the hop protocol.
+
+   **Substrate (when not using the CLI):** `submit_hop_handoff` + `bridges.voice.mint` only allocate and first-turn the successor; they do **not** replace CONTINUITY. You must still call `after_hop_successor` (or equivalent rebind + `send_hop_continuity_via_wake_tab`) with the **same authored brief** from step 2. `bridges.agents.createAgent` discards its `text`; the handoff lives in `sendMessage` — see substrate notes in prior hops (`ec73043d` / `be0a01fa` specimens).
+   Falsifier: mailbox hop used only raw `createAgent` + `voice.mint` with no `molten-hop.py` or `after_hop_successor`; CONTINUITY never `wake_tab`'d; successor handoff pointed only at compaction or JSONL; `--no-continuity` on a production hop.
+   Specimen: `molten-hop.py --mailbox 25759 --predecessor-id 142c8b63-… --export-uri cortex://tmp/cursor-transcripts/25759-1700000000-current_….json --completed "…" --verified "…" --open-item "…"` → JSON `post_successor.continuity` ok; subscription row on mailbox `25759` moves predecessor → successor before continuity fires.
 
 4. **Wake subscription lifecycle (binding — hop + review handoff).**
    Two wake kinds; both are part of the handoff lifecycle:
    1. **Hop / house tip wake** — mailbox or house `thread_scope` that arms the live seat.
    2. **Review closeout wake** — worker/coord thread for a Grok bot / `team_dispatch` review. The closeout **arrives as a wake**, not as a plain landed poll result the desk invents later.
    - **Departing seat ≺ hop:** unsubscribe this tab from hop/house tip wake(s) it holds. Do not leave the predecessor as a live hop tip.
-   - **Mailbox rebind → successor:** when a mailbox / house thread is in play (e.g. `--mailbox 25759`), after the successor is minted and **before** CONTINUITY, call agent-bus `subscribe` (`POST /endpoint-subscriptions`) with `agent=cursor`, `thread_scope=<mailbox>`, `surface=cursor`, `display=<gui_host>`, `agent_id=<successor>`, `bound_by=desk-hop`. Prefer `scripts/molten-hop.py` / `after_hop_successor` / `rebind_hop_mailbox_subscription` (UDS endpoint — endpoint-first; see `rule:endpoint-data-access`). `AGENT_BUS_DB_PATH` must still be set in the environment for any library fallback.
+   - **Mailbox rebind → successor:** when a mailbox / house thread is in play (e.g. `--mailbox 25759`), `molten-hop.py` / `after_hop_successor` / `rebind_hop_mailbox_subscription` performs agent-bus `subscribe` (`POST /endpoint-subscriptions`) with `agent=cursor`, `thread_scope=<mailbox>`, `surface=cursor`, `display=<gui_host>`, `agent_id=<successor>`, `bound_by=desk-hop` **after** successor mint and **before** CONTINUITY `wake_tab` (UDS endpoint — endpoint-first; see `rule:endpoint-data-access`). `AGENT_BUS_DB_PATH` must still be set in the environment for any library fallback.
    - **Successor on arrival:** subscribe to the hop/house wake(s) it will own (home mailbox/house + any live lane mailboxes named in CONTINUITY). Continuity wake targets the successor `agent_id`.
    - **Desk / current worker:** owns the **review closeout** wake. When firing a Grok bot / cursor-sdk review, the desk **subscribes to that review’s worker/closeout thread** as part of the dispatch workflow so the closeout wake delivers and is consumed. Hop seats do not steal desk review subscriptions; the desk keeps them across a hop unless the desk itself retires.
    - **Hop vs review wait:** hopping does not require the review to have finished — but the desk must already hold (or immediately take) the review closeout wake subscription so the result is not orphaned.
-   Falsifier: hop leaves the predecessor as hop tip; successor never subscribes; review closeout has no desk wake subscription; desk treats review output as poll-only and never arms the closeout wake.
+   Falsifier: hop leaves the predecessor as hop tip; successor never subscribes; review closeout has no desk wake subscription; desk treats review output as poll-only and never arms the closeout wake; CONTINUITY `wake_tab` fired before mailbox rebind on a mailbox hop.
    Specimen: subscription `22842` replaced `22840` on mailbox `25759` (predecessor `142c8b63` → successor `97de7fae`); review harvest sub on worker `25761` (`bound_by=review-harvest`) for Grok naming review.
 
 ## Falsifier
 
-The hop ran `scripts/liaison-ide-hop.py`, or the successor was pointed at a compaction segment, or a mailbox hop left the predecessor as the subscribed tip, or a review closeout had no desk wake subscription.
+The hop ran `scripts/liaison-ide-hop.py`, or the successor was pointed only at a compaction segment, or **Completed** / **Open** lists were empty or missing while work had been done, or CONTINUITY was not delivered via `wake_tab` (operator had to nudge for continuity text), or a mailbox hop left the predecessor as the subscribed tip, or a review closeout had no desk wake subscription.
