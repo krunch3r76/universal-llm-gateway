@@ -4221,6 +4221,43 @@ def test_cursor_sdk_closeout_to_non_cursor_cse_wakes_gate() -> None:
     assert verdict.rule_id == "wake_gate_or_directive"
 
 
+def test_desk_originated_house_closeout_pointer_wakes_cursor() -> None:
+    """Specimen 1ee057 / 25759#28: house giw pointer to=from=cursor-sdk wakes desk.
+
+    Desk-originated CLOSEOUT memos self-address the worker seat; remap to cursor
+    and escape drop_self so the Orion desk receives the wake.
+    """
+    subject = (
+        "cursor-sdk CLOSEOUT 1ee057aa-aa26-406c-8f3d-8137a51b3f62 | giw pointer"
+    )
+    assert _effective_to_agent("cursor-sdk", subject) == "cursor"
+    verdict = qualify(
+        {
+            "to_agent": "cursor-sdk",
+            "from_agent": "cursor-sdk",
+            "subject": subject,
+            "thread": "25759",
+        },
+        cse=False,
+        store=None,
+    )
+    assert verdict.wake is True
+    assert verdict.rule_id == "wake_gate_or_directive"
+    # Non-CLOSEOUT self-address still drops (echo filter intact).
+    echo = qualify(
+        {
+            "to_agent": "cursor-sdk",
+            "from_agent": "cursor-sdk",
+            "subject": "STATUS|still running",
+            "thread": "25759",
+        },
+        cse=False,
+        store=None,
+    )
+    assert echo.wake is False
+    assert echo.rule_id == "drop_self_or_broadcast"
+
+
 def test_cdp_reply_outside_peer_set_cse_wakes_gate() -> None:
     verdict = qualify(
         {

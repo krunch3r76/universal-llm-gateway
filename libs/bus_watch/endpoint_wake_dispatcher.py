@@ -353,9 +353,15 @@ def _effective_to_agent(to_agent: str | None, subject: str | None = None) -> str
     whose subject matches `_CURSOR_GATE_WAKE_RE` return cursor, except a
     conductor-hop subject that contains contract=conductor and caller=conductor-hop
     and does not contain degraded.
+
+    House CLOSEOUT pointers self-addressed to ``cursor-sdk`` (GIW desk-originated
+    closeout memo) also remap to ``cursor`` so the originating desk receives the
+    wake instead of the worker seat echoing itself.
     """
     agent = normalize_bus_address(str(to_agent or ""))
     text = str(subject or "")
+    if agent == "cursor-sdk" and _subject_is_closeout(text):
+        return "cursor"
     if agent in _GATE_WAKE_REMAP_ADDRESSES and _CURSOR_GATE_WAKE_RE.search(text):
         lowered = text.lower()
         if (
@@ -1134,7 +1140,14 @@ def qualify(
     head = subject.split("|", 1)[0].strip().upper()
 
     if to_agent in {"all", "team"} or not to_agent or to_agent == from_agent:
-        return RuleVerdict(False, "drop_self_or_broadcast")
+        # Desk-originated house CLOSEOUT pointer is posted to=from=cursor-sdk;
+        # effective remap to cursor must escape the self-echo drop.
+        if not (
+            to_agent == "cursor-sdk"
+            and from_agent == "cursor-sdk"
+            and effective_to == "cursor"
+        ):
+            return RuleVerdict(False, "drop_self_or_broadcast")
     if to_agent == "orion" and from_agent == "orion":
         return RuleVerdict(False, "drop_orion_echo")
     if to_agent in STAGE_MANAGER_ADDRESSES and from_agent in STAGE_MANAGER_ADDRESSES:
@@ -1213,11 +1226,17 @@ def _legacy_qualifies(
     raw_to = str(turn.get("to_agent") or "")
     to_agent = normalize_bus_address(raw_to)
     from_agent = normalize_bus_address(str(turn.get("from_agent") or ""))
+    subject = str(turn.get("subject") or "")
+    effective_to = _effective_to_agent(turn.get("to_agent"), subject)
     if to_agent in {"all", "team"} or not to_agent or to_agent == from_agent:
-        return False
+        if not (
+            to_agent == "cursor-sdk"
+            and from_agent == "cursor-sdk"
+            and effective_to == "cursor"
+        ):
+            return False
     if to_agent in STAGE_MANAGER_ADDRESSES and from_agent in STAGE_MANAGER_ADDRESSES:
         return False
-    subject = str(turn.get("subject") or "")
     head = subject.split("|", 1)[0].strip().upper()
     if to_agent in STAGE_MANAGER_ADDRESSES or to_agent in {
         "grok-bot",
