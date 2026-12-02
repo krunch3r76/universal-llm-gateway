@@ -1,0 +1,26 @@
+---
+description: >-
+  AGENT_BUS_DB_PATH must be set; prefer service endpoints (UDS/MCP) over direct
+  sqlite for durable bus/cortex/rag state. Load on DB path, messages.db, or
+  subscribe/endpoint work.
+alwaysApply: false
+rule_category: architecture
+apply_tier: required_gate
+trigger_match_terms:
+  - AGENT_BUS_DB_PATH
+  - messages.db
+  - direct DB
+  - sqlite3.connect
+  - endpoint-subscriptions
+  - agent-bus UDS
+  - endpoint-first
+---
+# Endpoint-first data access · agent-bus DB path
+
+**Standing preferences.**
+
+1. **`AGENT_BUS_DB_PATH` set** — live file `~/.agent-bus/messages.db` (or configured `db_path`). Library default `/data/messages.db` is container-only; unset env on host is a footgun. Manage injects from `~/.gateway/agent-bus.yaml`. Host Python guarantee: venv `site-packages/ulg_agent_bus_env.pth` (Debian system `sitecustomize` would otherwise skip the venv copy).
+
+2. **Endpoint-first** — mutate/query durable bus/cortex/rag state via UDS/HTTP (`transport_utils`, vortex MCP). Prefer `agent_bus` `subscribe` / REST over `sqlite3.connect` on production DBs. Extends MCP-tool relay invariant (`mcp-integration_ws`) to hop scripts, IDE seats, and host CLIs.
+
+Exceptions: owning service process, named migrate/repair, tests with temp `AGENT_BUS_DB_PATH`.

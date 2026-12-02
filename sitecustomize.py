@@ -31,3 +31,11 @@ extra = [
 for p in extra:
     if os.path.exists(p) and p not in sys.path:
         sys.path.insert(0, p)
+
+# Agent-bus store defaults to /data/messages.db (container). Host shells must
+# have AGENT_BUS_DB_PATH set so imports never open a missing path.
+# Note: Debian ships /usr/lib/python3.*/sitecustomize.py, so the venv copy of
+# this file often does not load; site-packages/ulg_agent_bus_env.pth is the
+# host guarantee. Keep this block for checkouts that do load this file.
+if not os.environ.get("AGENT_BUS_DB_PATH", "").strip():
+    os.environ["AGENT_BUS_DB_PATH"] = os.path.expanduser("~/.agent-bus/messages.db")
