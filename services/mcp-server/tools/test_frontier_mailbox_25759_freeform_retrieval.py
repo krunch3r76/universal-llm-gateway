@@ -5,7 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from tools._frontier_mailbox_25759_retrieval import require_mailbox_25759_retrieval_report
+
+from tools._frontier_mailbox_25759_retrieval import (
+    require_mailbox_25759_retrieval_report,
+)
 
 pytestmark = pytest.mark.offline
 
@@ -33,10 +36,7 @@ def test_refuses_freeform_without_retrieval_report() -> None:
 
 def test_admits_when_prompt_carries_citation() -> None:
     assert (
-        require_mailbox_25759_retrieval_report(
-            **_kwargs(prompt=_CITED_PROMPT)
-        )
-        is None
+        require_mailbox_25759_retrieval_report(**_kwargs(prompt=_CITED_PROMPT)) is None
     )
 
 
@@ -58,20 +58,13 @@ def test_implement_exempt_without_citation() -> None:
 
 def test_other_mailbox_noop() -> None:
     assert (
-        require_mailbox_25759_retrieval_report(
-            **_kwargs(dispatch_thread_id="25760")
-        )
+        require_mailbox_25759_retrieval_report(**_kwargs(dispatch_thread_id="25760"))
         is None
     )
 
 
 def test_non_generate_noop() -> None:
-    assert (
-        require_mailbox_25759_retrieval_report(
-            **_kwargs(op="handoff")
-        )
-        is None
-    )
+    assert require_mailbox_25759_retrieval_report(**_kwargs(op="handoff")) is None
 
 
 def test_generation_options_retrieval_report_counts() -> None:
@@ -97,9 +90,7 @@ def test_sidecar_cortex_body_with_citation(
     )
     uri = "cortex://notes/sidecar.md"
     assert (
-        require_mailbox_25759_retrieval_report(
-            **_kwargs(prompt=None, sidecar_ref=uri)
-        )
+        require_mailbox_25759_retrieval_report(**_kwargs(prompt=None, sidecar_ref=uri))
         is None
     )
 
