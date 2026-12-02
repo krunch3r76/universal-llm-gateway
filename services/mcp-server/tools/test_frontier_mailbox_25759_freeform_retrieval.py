@@ -1,4 +1,4 @@
-"""Unit tests for mailbox 25759 retrieval-report intake gate."""
+"""Unit tests for mailbox 25759 retrieval + cursor-sdk lifecycle preflight."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ pytestmark = pytest.mark.offline
 
 _EXAMPLE_URI = "cortex://notes/tmp/packets/example-retrieval-report.md"
 _CITED_PROMPT = f"retrieval_report: {_EXAMPLE_URI}\nbrief\n"
+_RUNG_PROMPT = f"retrieval_report: {_EXAMPLE_URI}\nlean_ladder_rung: densify\nbrief\n"
 
 
 def _kwargs(**overrides: object) -> dict[str, object]:
@@ -122,3 +123,83 @@ def test_repo_relative_packet_path_skipped_without_prompt(
     )  # type: ignore[arg-type]
     assert err is not None
     assert err["error"]["code"] == "mailbox_25759_retrieval_report_required"
+
+
+def test_cursor_sdk_refuses_without_todo_work_key() -> None:
+    err = require_mailbox_25759_retrieval_report(
+        **_kwargs(
+            prompt=_RUNG_PROMPT,
+            seat="cursor-sdk",
+            work_key=None,
+            todo_exists=lambda _eid: True,
+        )
+    )  # type: ignore[arg-type]
+    assert err is not None
+    assert err["error"]["code"] == "mailbox_25759_todo_required"
+    assert err["field"] == "work_key"
+
+
+def test_cursor_sdk_refuses_missing_todo_entity() -> None:
+    err = require_mailbox_25759_retrieval_report(
+        **_kwargs(
+            prompt=_RUNG_PROMPT,
+            seat="cursor-sdk",
+            work_key="todo:pass-two-retrieval-sketch",
+            density_triage="judgment_required",
+            todo_exists=lambda _eid: False,
+        )
+    )  # type: ignore[arg-type]
+    assert err is not None
+    assert err["error"]["code"] == "mailbox_25759_todo_required"
+
+
+def test_cursor_sdk_refuses_without_lifecycle_rung() -> None:
+    err = require_mailbox_25759_retrieval_report(
+        **_kwargs(
+            prompt=_CITED_PROMPT,
+            seat="cursor-sdk",
+            work_key="todo:pass-two-retrieval-sketch",
+            density_triage=None,
+            todo_exists=lambda _eid: True,
+        )
+    )  # type: ignore[arg-type]
+    assert err is not None
+    assert err["error"]["code"] == "mailbox_25759_lifecycle_rung_required"
+
+
+def test_cursor_sdk_admits_with_todo_rung_and_report() -> None:
+    assert (
+        require_mailbox_25759_retrieval_report(
+            **_kwargs(
+                prompt=_RUNG_PROMPT,
+                seat="cursor-sdk",
+                work_key="todo:pass-two-retrieval-sketch",
+                density_triage="judgment_required",
+                todo_exists=lambda eid: eid == "todo:pass-two-retrieval-sketch",
+            )
+        )
+        is None
+    )
+
+
+def test_cursor_sdk_admits_rung_line_without_density_triage() -> None:
+    assert (
+        require_mailbox_25759_retrieval_report(
+            **_kwargs(
+                prompt=_RUNG_PROMPT,
+                seat="cursor-sdk",
+                work_key="todo:pass-two-retrieval-sketch",
+                todo_exists=lambda _eid: True,
+            )
+        )
+        is None
+    )
+
+
+def test_non_cursor_sdk_skips_todo_rung_after_retrieval() -> None:
+    assert (
+        require_mailbox_25759_retrieval_report(
+            **_kwargs(prompt=_CITED_PROMPT, seat=None, work_key=None)
+        )
+        is None
+    )

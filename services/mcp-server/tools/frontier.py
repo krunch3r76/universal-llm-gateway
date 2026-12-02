@@ -1251,6 +1251,9 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             sidecar_ref=sidecar_ref,
             packet_path=packet_path,
             generation_options=generation_options,
+            seat=seat,
+            work_key=work_key,
+            density_triage=density_triage,
         )
         if mailbox_retrieval_err is not None:
             return mailbox_retrieval_err
