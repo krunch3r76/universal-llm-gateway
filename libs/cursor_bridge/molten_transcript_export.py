@@ -191,7 +191,7 @@ def write_export_json(
     """Shell-write payload under Cortex temp; return path and ``cortex://`` URI.
 
     Hop writes pass ``mailbox`` so the basename is
-    ``{mailbox}-{13-digit-unix-ms}-current_<session_id>.json``.
+    ``{mailbox}-{unix_ts}-current_<session_id>.json``.
     """
     written = write_transcript_json(
         payload,
@@ -364,7 +364,7 @@ def export_molten_transcript(
     ``DEFAULT_MAX_DIALOGUE_MESSAGES``; pass ``None``/``0`` for uncapped.
 
     Hop write path: pass ``mailbox`` (house/mailbox thread id). Basename becomes
-    ``{mailbox}-{13-digit-unix-ms}-current_<session_id>.json``. Omit mailbox
+    ``{mailbox}-{unix_ts}-current_<session_id>.json``. Omit mailbox
     only for non-hop callers that still want the legacy unprefixed name.
     """
     raw = str(session_id or "").strip()

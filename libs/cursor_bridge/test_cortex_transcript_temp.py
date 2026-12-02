@@ -31,12 +31,12 @@ def test_default_out_path_under_cortex_tmp(tmp_path: Path, monkeypatch) -> None:
     )
 
 
-def test_hop_transcript_basename_mailbox_unix_ms_suffix() -> None:
+def test_hop_transcript_basename_mailbox_unix_seconds_suffix() -> None:
     sid = "33333333-3333-3333-3333-333333333333"
-    written_at_ms = 1_700_000_000_123
-    name = hop_transcript_basename("25759", sid, written_at=written_at_ms)
-    assert name == f"25759-1700000000123-current_{sid}.json"
-    path = default_hop_out_path("25759", sid, written_at=written_at_ms)
+    written_at = 1_700_000_000
+    name = hop_transcript_basename("25759", sid, written_at=written_at)
+    assert name == f"25759-1700000000-current_{sid}.json"
+    path = default_hop_out_path("25759", sid, written_at=written_at)
     assert path.name == name
 
 
@@ -58,19 +58,19 @@ def test_write_transcript_json_hop_mailbox_prefix(
         "meta": {"message_count": 0},
         "messages": [],
     }
-    written_at_ms = 1_700_000_123_456
+    written_at = 1_700_000_123
     out = write_transcript_json(
-        payload, transcript_id=sid, mailbox="25759", written_at=written_at_ms
+        payload, transcript_id=sid, mailbox="25759", written_at=written_at
     )
     assert out["ok"] is True
-    assert out["basename"] == f"25759-1700000123456-current_{sid}.json"
+    assert out["basename"] == f"25759-1700000123-current_{sid}.json"
     assert Path(out["path"]).name == out["basename"]
     assert out["uri"] == (
-        f"cortex://tmp/cursor-transcripts/25759-1700000123456-current_{sid}.json"
+        f"cortex://tmp/cursor-transcripts/25759-1700000123-current_{sid}.json"
     )
     data = json.loads(Path(out["path"]).read_text(encoding="utf-8"))
     assert data["meta"]["mailbox"] == "25759"
-    assert data["meta"]["written_at_ms"] == written_at_ms
+    assert data["meta"]["written_at_unix"] == written_at
     # Legacy unprefixed file must not be created by the hop write.
     assert not (tmp_path / "tmp/cursor-transcripts" / f"current_{sid}.json").exists()
     verify = read_transcript_export(sid, out_path=Path(out["path"]))
@@ -89,11 +89,11 @@ def test_write_transcript_json_hop_exclusive_create(
         "messages": [],
     }
     first = write_transcript_json(
-        payload, transcript_id=sid, mailbox="25759", written_at=1_700_000_000_000
+        payload, transcript_id=sid, mailbox="25759", written_at=1_700_000_000
     )
     assert first["ok"] is True
     second = write_transcript_json(
-        payload, transcript_id=sid, mailbox="25759", written_at=1_700_000_000_000
+        payload, transcript_id=sid, mailbox="25759", written_at=1_700_000_000
     )
     assert second["ok"] is False
     assert second["reason"] == "path_exists"

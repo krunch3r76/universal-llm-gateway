@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         help=(
             "Override output path. Hop default without -o: "
-            "{mailbox}-{13-digit-unix-ms}-current_<id>.json under cortex tmp/"
+            "{mailbox}-{unix_ts}-current_<id>.json under cortex tmp/"
         ),
     )
     p.add_argument(
@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help=(
             "House/mailbox thread id for hop write naming "
-            "({mailbox}-{13-digit-unix-ms}-current_<session>.json). "
+            "({mailbox}-{unix_ts}-current_<session>.json). "
             "Digits only, 1–18 chars. Required for hop exports."
         ),
     )
