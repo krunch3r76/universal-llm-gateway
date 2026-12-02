@@ -140,6 +140,100 @@ def rebind_hop_mailbox_subscription(
     }
 
 
+def continuity_brief_delivery_needle(brief: str) -> dict[str, str | None]:
+    """Parse predecessor id and mailbox from a formatted CONTINUITY brief."""
+    predecessor_id: str | None = None
+    mailbox: str | None = None
+    for line in str(brief or "").splitlines():
+        if line.startswith("CONTINUITY from predecessor "):
+            predecessor_id = line.removeprefix("CONTINUITY from predecessor ").rstrip(
+                "."
+            ).strip() or None
+        elif line.startswith("Mailbox: "):
+            mailbox = line.removeprefix("Mailbox: ").rstrip(".").strip() or None
+    return {"predecessor_id": predecessor_id, "mailbox": mailbox}
+
+
+def user_turn_matches_continuity_brief(
+    text: str,
+    *,
+    predecessor_id: str | None,
+    mailbox: str | None,
+) -> bool:
+    """True when a conversation user row looks like this hop's CONTINUITY brief."""
+    body = str(text or "").strip()
+    if not body.startswith("CONTINUITY from predecessor "):
+        return False
+    pred = str(predecessor_id or "").strip()
+    if pred and pred not in body:
+        return False
+    mb = str(mailbox or "").strip()
+    if mb and f"Mailbox: {mb}." not in body and f"Mailbox: {mb}\n" not in body:
+        return False
+    return True
+
+
+def successor_already_has_continuity_brief(
+    *,
+    session_id: str,
+    predecessor_id: str | None,
+    mailbox: str | None,
+    gui_host: str | None,
+    timeout_s: float = 12.0,
+) -> dict[str, Any]:
+    """Probe Molten ``conversation.open`` / transcript for a delivered CONTINUITY row."""
+    from cursor_bridge.molten_transcript_export import (
+        dialogue_messages_from_fetch,
+        fetch_molten_conversation_rows,
+    )
+
+    sid = str(session_id or "").strip()
+    if not sid:
+        return {"present": False, "check_ok": False, "reason": "missing_session_id"}
+    try:
+        fetched = fetch_molten_conversation_rows(
+            sid, gui_host=gui_host, timeout_s=timeout_s
+        )
+    except (TimeoutError, RuntimeError, OSError) as exc:
+        return {
+            "present": False,
+            "check_ok": False,
+            "reason": "fetch_exception",
+            "detail": type(exc).__name__,
+        }
+    if not isinstance(fetched, dict) or not fetched.get("ok"):
+        return {
+            "present": False,
+            "check_ok": False,
+            "reason": str(fetched.get("reason") or "fetch_failed"),
+        }
+    messages, source = dialogue_messages_from_fetch(fetched)
+    user_texts = [
+        str(m.get("content") or "")
+        for m in messages
+        if str(m.get("role") or "") == "user"
+    ]
+    for row in fetched.get("rows") or []:
+        if isinstance(row, dict) and str(row.get("kind") or "").lower() == "user":
+            user_texts.append(str(row.get("text") or ""))
+    seen: set[str] = set()
+    for text in user_texts:
+        key = text.strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        if user_turn_matches_continuity_brief(
+            text, predecessor_id=predecessor_id, mailbox=mailbox
+        ):
+            return {
+                "present": True,
+                "check_ok": True,
+                "source": source,
+                "matched_prefix": key[:120],
+            }
+    return {"present": False, "check_ok": True, "source": source}
+
+
 def send_hop_continuity_via_wake_tab(
     *,
     gui_host: str | None,
@@ -155,6 +249,22 @@ def send_hop_continuity_via_wake_tab(
     if not aid or not body:
         return {"ok": False, "reason": "continuity_missing_agent_or_brief"}
     host = str(gui_host or ":8").strip() or ":8"
+    needles = continuity_brief_delivery_needle(body)
+    dedupe = successor_already_has_continuity_brief(
+        session_id=aid,
+        predecessor_id=needles.get("predecessor_id"),
+        mailbox=needles.get("mailbox"),
+        gui_host=host,
+    )
+    if dedupe.get("present"):
+        return {
+            "ok": True,
+            "op": "wake_tab",
+            "continuity": True,
+            "skipped": True,
+            "reason": "continuity_already_present",
+            "dedupe": dedupe,
+        }
     out = relay_wake_tab(
         gui_host=host,
         agent_id=aid,
@@ -163,6 +273,8 @@ def send_hop_continuity_via_wake_tab(
     )
     out.setdefault("op", "wake_tab")
     out.setdefault("continuity", True)
+    if dedupe.get("check_ok"):
+        out["dedupe_probe"] = dedupe
     return out
 
 

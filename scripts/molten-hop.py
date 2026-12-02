@@ -18,6 +18,10 @@ Example::
     --verified "32 messages; title in meta" \\
     --open-item "script ~435 SLOC over gate" \\
     --mailbox 25759
+
+CONTINUITY ``wake_tab`` is deduped: ``send_hop_continuity_via_wake_tab`` skips a
+second ``sendMessage`` when the successor transcript already shows this hop's
+CONTINUITY user row (see hop skill § CONTINUITY delivery edge cases).
 """
 
 from __future__ import annotations

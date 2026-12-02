@@ -53,6 +53,19 @@ The operator says `hop`, `ide-hop`, or `hop now`, or a packet or hop message say
    Falsifier: mailbox hop used only raw `createAgent` + `voice.mint` with no `molten-hop.py` or `after_hop_successor`; CONTINUITY never `wake_tab`'d; successor handoff pointed only at compaction or JSONL; `--no-continuity` on a production hop.
    Specimen: `molten-hop.py --mailbox 25759 --predecessor-id 142c8b63-… --export-uri cortex://tmp/cursor-transcripts/25759-1700000000-current_….json --completed "…" --verified "…" --open-item "…"` → JSON `post_successor.continuity` ok; subscription row on mailbox `25759` moves predecessor → successor before continuity fires.
 
+   **CONTINUITY delivery dedupe (retry-safe).** `send_hop_continuity_via_wake_tab` probes the successor session via Molten `conversation.open` / transcript **before** Glass `sendMessage`. When a user row already matches this hop's brief (`CONTINUITY from predecessor <id>` plus `Mailbox: <digits>` when set), it returns `ok: true` with `skipped: true` / `reason: continuity_already_present` and does **not** call `relay_wake_tab` again. A failed or unreachable probe does **not** skip — mandatory first delivery still runs.
+   Falsifier: a verify/retry path posts a second identical CONTINUITY user turn after the first landed (specimen: predecessor `b48377cd…`, successor `fe98c837…`, mailbox `25759`).
+
+### CONTINUITY delivery edge cases
+
+| Situation | Behavior |
+|-----------|----------|
+| First delivery; no matching user row | `relay_wake_tab` → `bridges.agents.sendMessage` with full brief |
+| Retry/verify after brief visible in successor transcript | Skip send; `continuity_already_present` |
+| Probe fails (`no_page`, CDP timeout, `conversation_open_rejected`) | Deliver anyway (do not treat as present) |
+| Brief missing predecessor line | Needle parse partial; match on `CONTINUITY from predecessor` prefix only |
+| Operator passes `--no-continuity` | No wake (debug only; not production hop) |
+
 4. **Wake subscription lifecycle (binding — hop + review handoff).**
    Two wake kinds; both are part of the handoff lifecycle:
    1. **Hop / house tip wake** — mailbox or house `thread_scope` that arms the live seat.
