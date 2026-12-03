@@ -3,12 +3,16 @@
 Config: ``config/grok-windows.json`` names grok window displays and CDP ports
 fixed roles, and the initial default/insyncerator pair.
 
-State: ``~/.gateway/grok-window-routing.json`` is rewritten atomically.
-Every document carries status-basis fields (``as_of``, ``source``,
-``scope``, ``epoch``) plus ``schema_version``, ``updated_at``, and
-``updated_by``. Wake routing reads this file on each turn. A missing
-file behaves as ``initial_state`` from the config (epoch 0, source
-``builtin``).
+State: ``~/.gateway/grok-window-routing.json`` is rewritten atomically
+(override with ``GROK_WINDOW_ROUTING_PATH`` or ``GATEWAY_HOME``; reads also
+fall through to ``ULG_OPERATOR_HOME`` / ``/home/io`` when the service user
+has no private file). Every document carries status-basis fields
+(``as_of``, ``source``, ``scope``, ``epoch``) plus ``schema_version``,
+``updated_at``, and ``updated_by``. Wake routing reads this file on each
+turn. A missing file behaves as ``initial_state`` from the config
+(epoch 0, source ``builtin``) — default spawn is display **14**, not 9.
+Per-dispatch override: ``resolve_spawn_display(override)`` /
+interlocutor ``target=display:N``.
 """
 
 from __future__ import annotations
@@ -36,9 +40,21 @@ def config_path() -> Path:
 
 
 def _gateway_home() -> Path:
-    """Real ``~/.gateway`` even when a dispatch overlay replaces ``HOME``."""
+    """Real home that owns ``.gateway``, even when a dispatch overlay replaces ``HOME``.
+
+    Order: ``GATEWAY_HOME`` (parent of ``.gateway`` **or** the ``.gateway`` dir
+    itself) → ``Path.home()`` when it already has gateway state → login-uid home.
+    """
+    gateway_home = (os.environ.get("GATEWAY_HOME") or "").strip()
+    if gateway_home:
+        gh = Path(gateway_home).expanduser()
+        if gh.name == ".gateway":
+            return gh.parent
+        return gh
     home = Path.home()
-    if (home / ".gateway" / "agent-bus.yaml").is_file():
+    if (home / ".gateway" / "agent-bus.yaml").is_file() or (
+        home / ".gateway" / "grok-window-routing.json"
+    ).is_file():
         return home
     try:
         import pwd
@@ -51,9 +67,38 @@ def _gateway_home() -> Path:
     return home
 
 
+def _state_path_candidates() -> list[Path]:
+    """Ordered paths for the live routing file (first existing wins on read)."""
+    explicit = (os.environ.get("GROK_WINDOW_ROUTING_PATH") or "").strip()
+    if explicit:
+        return [Path(explicit).expanduser()]
+    candidates: list[Path] = [_gateway_home() / ".gateway" / "grok-window-routing.json"]
+    # Service users (cdp_ask on a relay host) often lack a private state file;
+    # fall through to the operator gateway when that tree is visible.
+    operator = (os.environ.get("ULG_OPERATOR_HOME") or "").strip()
+    extras = [Path(operator)] if operator else []
+    extras.append(Path("/home/io"))
+    for base in extras:
+        if not base:
+            continue
+        path = base.expanduser() / ".gateway" / "grok-window-routing.json"
+        if path not in candidates:
+            candidates.append(path)
+    return candidates
+
+
 def state_path() -> Path:
-    """Path to the live routing file under the real ``~/.gateway`` directory."""
-    return _gateway_home() / ".gateway" / "grok-window-routing.json"
+    """Path to the live routing file.
+
+    Prefer an existing candidate (``GROK_WINDOW_ROUTING_PATH``, ``GATEWAY_HOME``,
+    process/operator home). When none exist yet, return the primary write path
+    under ``_gateway_home()`` so first ``write_routing`` still has a destination.
+    """
+    candidates = _state_path_candidates()
+    for path in candidates:
+        if path.is_file():
+            return path
+    return candidates[0]
 
 
 def _norm(slug: str) -> str:
@@ -152,7 +197,7 @@ def mailbox_members(slug: str) -> list[str]:
 def _builtin_state(config: dict[str, Any]) -> dict[str, Any]:
     initial = config["initial_state"]
     now = "1970-01-01T00:00:00+00:00"
-    return {
+    body: dict[str, Any] = {
         "schema_version": _ROUTING_SCHEMA,
         "epoch": 0,
         "as_of": now,
@@ -163,6 +208,27 @@ def _builtin_state(config: dict[str, Any]) -> dict[str, Any]:
         "default_window": _require_window(config, initial["default_window"]),
         "insyncerator_window": _require_window(config, initial["insyncerator_window"]),
     }
+    # Operator default spawn (display 14 / gw3) must survive a missing state file
+    # so remote cdp_ask builtin fallback does not resurrect display 9.
+    if initial.get("preferred_spawn") is not None:
+        body["preferred_spawn"] = _require_window(config, initial["preferred_spawn"])
+    return body
+
+
+def resolve_spawn_display(override: str | None = None) -> str:
+    """Display for a Grok Bot spawn: explicit override → preferred_spawn → default_window.
+
+    ``override`` is the per-dispatch window (e.g. interlocutor ``target=display:N``).
+    Callers that omit it follow live routing (or builtin initial_state).
+    """
+    config = load_config()
+    if override is not None and str(override).strip():
+        return _require_window(config, override)
+    state = load_routing()
+    preferred = state.get("preferred_spawn")
+    if preferred is not None and str(preferred).strip():
+        return _require_window(config, preferred)
+    return _require_window(config, state["default_window"])
 
 
 def validate_state(raw: object, *, config: dict[str, Any] | None = None) -> dict[str, Any]:

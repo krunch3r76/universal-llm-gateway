@@ -6,6 +6,12 @@ resume it, and this module does not claim exactly-once delivery.
 
 Create-unknown and unconfirmed steer retries do not mutate. Renderer nonce
 dedupe is not assumed.
+
+Densify spine default (Gate-2 writer) is this Grok Bot path — not
+``team_dispatch`` ``cursor/grok-4.7``. Resolve with
+:func:`cursor_bridge.densify_executor_route.resolve_densify_executor`
+(re-exported here). ``cursor/grok-4.7`` only when a packet pins
+``model: cursor/grok-4.7``. ``densify_adjudicator`` (Opus) stays opt-in.
 """
 
 from __future__ import annotations
@@ -20,6 +26,10 @@ from universal_logging import get_logger
 
 from cursor_bridge.cdp_gateway_forwarder import container_cdp_origin
 from cursor_bridge.cdp_pages import list_pages
+from cursor_bridge.densify_executor_route import (
+    packet_pins_cursor_grok,
+    resolve_densify_executor,
+)
 from cursor_bridge.grok_agent_subscriptions import (
     unsubscribe_grok,
 )
@@ -323,6 +333,8 @@ __all__ = [
     "grok_selection_current_agent_id_async",
     "list_grok_agents",
     "list_grok_agents_async",
+    "packet_pins_cursor_grok",
+    "resolve_densify_executor",
     "retire_grok_agent",
     "retire_grok_agent_async",
     "select_grok_agent",

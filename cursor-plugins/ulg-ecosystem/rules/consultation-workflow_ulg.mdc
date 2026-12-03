@@ -67,6 +67,13 @@ When improving a **pipeline** (e.g. RAG retrieval, consensus): use both (1) cons
 - You want to verify integration points and data compatibility against actual
   code before committing to a phase structure
 
+**MCP / tool-surface architecture (require-read):** when the consult or code-review
+touches MCP tools, primary `tools/list`, overflow tools, or new agent-facing
+surfaces, read `cortex://notes/system/architecture/mcp-shrink-rest-grow-vision.md`
+(indexed under `document:ulg-architecture-context` § Vision; a:45 · a:17076 ·
+Pillar 3). MCP-shrink / REST-grow is standing doctrine; chat "no new MCP tools"
+was never the durable bind.
+
 Do NOT use for planning or implementation — use `/consult-plan` for that.
 `/consult-architect` validates the *spec*; `/consult-plan` creates the *plan*.
 

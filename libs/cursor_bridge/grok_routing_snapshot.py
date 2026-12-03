@@ -13,6 +13,7 @@ from cursor_bridge.grok_window_bindings import (
     _window_ids,
     binding_for_from_state,
     load_config,
+    resolve_spawn_display,
     validate_state,
 )
 
@@ -105,6 +106,9 @@ def build_grok_routing_read_snapshot() -> dict[str, Any]:
         )
 
     preferred_spawn_present = state.get("preferred_spawn") is not None
+    # Spawn target for interlocutor: preferred_spawn → default_window (never a
+    # silent display-9 folklore). Per-dispatch override is target=display:N.
+    spawn_display = resolve_spawn_display()
     body: dict[str, Any] = {
         "ok": True,
         "provenance": prov,
@@ -124,6 +128,12 @@ def build_grok_routing_read_snapshot() -> dict[str, Any]:
             "agent": home["agent"],
             "surface": home["surface"],
         },
+        "spawn_display": _agent_window_row(
+            config=config,
+            display=spawn_display,
+            prov=prov,
+            field_prefix="spawn_display",
+        ),
         "preferred_spawn_present": preferred_spawn_present,
     }
     if preferred_spawn_present:

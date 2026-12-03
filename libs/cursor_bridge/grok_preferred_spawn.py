@@ -55,22 +55,29 @@ def preferred_spawn_for(_agent: str | None = None) -> dict[str, Any]:
         return _blocked(_routing_failure_reason(config, exc))
     ports = _window_ids(config)
     display = _preferred_spawn_raw(state)
+    basis = "preferred_spawn"
     if display is None:
-        return {
-            "ok": False,
-            "code": "BLOCKED",
-            "reason": "preferred_spawn unset",
-        }
+        # Fall back to default_window (config initial_state / live home) so
+        # callers never invent display 9 when preferred_spawn is unset.
+        display = str(state.get("default_window") or "").strip().lstrip(":")
+        basis = "default_window"
+        if not display:
+            return {
+                "ok": False,
+                "code": "BLOCKED",
+                "reason": "preferred_spawn unset",
+            }
     if display not in ports:
         return {
             "ok": False,
             "code": "BLOCKED",
-            "reason": "preferred_spawn invalid",
+            "reason": "preferred_spawn invalid" if basis == "preferred_spawn" else "default_window invalid",
         }
     return {
         "ok": True,
         "display": display,
         "cdp_port": ports[display],
+        "basis": basis,
         "epoch": state["epoch"],
         "as_of": state["as_of"],
         "source": state["source"],

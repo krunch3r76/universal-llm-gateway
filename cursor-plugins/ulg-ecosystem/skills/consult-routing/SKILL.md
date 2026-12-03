@@ -190,7 +190,7 @@ authored — compose leg only (`lean-context-dispatch-first` non-primary gate).
 
 When the operator orders a review of this session's changes and auto-apply of every suggestion:
 
-1. Review is `cdp/opus-5` or `cdp/opus-5.5`, `contract=code-review`, with modules (`files_expected`) and live-tree expansion — not diff-only. That call does not edit. `contract=code-review` on `cdp/` auto-attaches `architecture-invariants` + `ulg-architecture` when `files_expected` span more than one service dir (`services/<x>` or `libs/<x>` top-level pairs); name the `docs/architecture/*.md` sections to check in the prompt.
+1. Review is `cdp/opus-5` or `cdp/opus-5.5`, `contract=code-review`, with modules (`files_expected`) and live-tree expansion — not diff-only. That call does not edit. `contract=code-review` on `cdp/` auto-attaches `architecture-invariants` + `ulg-architecture` when `files_expected` span more than one service dir (`services/<x>` or `libs/<x>` top-level pairs); name the `docs/architecture/*.md` sections to check in the prompt. When the change touches MCP tools, `tools/list` / primary catalog, overflow tools, or new agent-facing surfaces: require-read `cortex://notes/system/architecture/mcp-shrink-rest-grow-vision.md` (a:45 · a:17076 · Pillar 3; indexed from `document:ulg-architecture-context` Vision) and check the diff against MCP-shrink / REST-grow — not chat-only "no new MCP" folklore.
 2. On `AMEND`, the compose packet lists every suggestion. It does not say "do not commit" or "do not land".
 3. After the implement closeout, the parent lands the lane — attended IDE:
    `git merge` of `cursor-sdk/lane-<thread>` (never a path copy); headless:
@@ -588,6 +588,8 @@ Non-codework ⇒ `path-sim`. ¬ R-admit/R-after on codework. Cost-bind table: L3
 Requires `validate_dense_spec` + distilled `files_expected`, `acceptance_criteria`, `required_skills`. Reasoning tier
 authors implement-ready at Gate-2; cite `spec_sha256:<hex>`. `density_triage` ∈ {`judgment_required`,`mechanical`};
 `source_uri` → spec; eight sections + `<reasoning_trace>` + zero `OPEN:`.
+
+**Executor (spine default):** Grok Bot on `preferred_spawn` (display 14) — mailbox-first interlocutor spawn + `REQUEST|` wake (`runbook:claude-ai-grok-bot-spawn-and-manage`). Do **not** omit-model onto `team_dispatch` `seat=cursor-sdk` `model=cursor/grok-4.7` for densify. Use `cursor/grok-4.7` only when the packet has an explicit `model: cursor/grok-4.7` pin. `densify_adjudicator` (Opus / CDP Opus) stays opt-in enrichment, not the spine densify writer.
 
 ## Autonomous work-item spine
 

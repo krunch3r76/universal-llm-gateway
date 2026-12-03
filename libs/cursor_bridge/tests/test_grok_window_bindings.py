@@ -9,6 +9,7 @@ import pytest
 from agent_seat.registry import expand_recipient_slugs, normalize_bus_address
 from cursor_bridge import grok_window_bindings as bindings
 from cursor_bridge.grok_preferred_spawn import preferred_spawn_for
+from cursor_bridge.grok_routing_events import register_uds_publisher
 from cursor_bridge.grok_window_bindings import (
     binding_for,
     cdp_port_for_display,
@@ -17,7 +18,6 @@ from cursor_bridge.grok_window_bindings import (
     validate_state,
     write_preferred_spawn,
 )
-from cursor_bridge.grok_routing_events import register_uds_publisher
 
 
 @pytest.fixture()
@@ -41,18 +41,21 @@ def test_cdp_port_for_known_displays() -> None:
 
 
 def test_builtin_initial_state_when_file_missing(isolated_state) -> None:
-    assert binding_for("grok-bot")["display"] == "9"
-    assert binding_for("grok-bot")["cdp_port"] == 9339
+    # Builtin initial_state defaults to display 14 (gw3) — not the old gc1/9 leak.
+    assert binding_for("grok-bot")["display"] == "14"
+    assert binding_for("grok-bot")["cdp_port"] == 9344
     assert binding_for("grok-bot")["source"] == "builtin"
-    assert binding_for("impresario")["display"] == "9"
-    assert binding_for("grok-bot-gc1")["display"] == "9"
-    assert binding_for("grok-coordinator-1")["display"] == "9"
-    assert binding_for("stage-manager")["display"] == "9"
+    assert binding_for("impresario")["display"] == "14"
+    assert binding_for("grok-bot-gc1")["display"] == "14"
+    assert binding_for("grok-coordinator-1")["display"] == "14"
+    assert binding_for("stage-manager")["display"] == "14"
     assert binding_for("insyncerator")["display"] == "10"
     assert binding_for("insyncerator")["cdp_port"] == 9340
     assert binding_for("syncerator")["display"] == "10"
     assert binding_for("grok-bot-gc2")["display"] == "10"
     assert binding_for("cursor") is None
+    assert bindings.resolve_spawn_display() == "14"
+    assert bindings.resolve_spawn_display("9") == "9"
 
 
 def test_promote_rejects_auxiliary_window(isolated_state) -> None:
@@ -116,7 +119,8 @@ def test_preferred_spawn_roundtrip_preserves_home(isolated_state) -> None:
     assert state["epoch"] == 1
     loaded = load_routing()
     assert loaded["preferred_spawn"] == "14"
-    assert binding_for("grok-bot")["display"] == "9"
+    # Home follows builtin/default_window (14), not the old gc1/9 leak.
+    assert binding_for("grok-bot")["display"] == "14"
 
 
 def test_preferred_spawn_rejects_unknown_window(isolated_state) -> None:
@@ -142,9 +146,21 @@ def test_promote_still_rejects_auxiliary_and_preserves_preferred_spawn(
 def test_preferred_spawn_resolver_blocks_when_unset_or_invalid(
     isolated_state,
 ) -> None:
-    blocked = preferred_spawn_for("grok-bot")
-    assert blocked["ok"] is False
-    assert blocked["code"] == "BLOCKED"
+    # Builtin initial_state now carries preferred_spawn=14; resolver is ok.
+    from_builtin = preferred_spawn_for("grok-bot")
+    assert from_builtin["ok"] is True
+    assert from_builtin["display"] == "14"
+    assert from_builtin["basis"] == "preferred_spawn"
+    # Explicit unset preferred_spawn falls back to default_window (not BLOCKED).
+    fallback_state = {**load_routing()}
+    fallback_state.pop("preferred_spawn", None)
+    with patch(
+        "cursor_bridge.grok_preferred_spawn.load_routing", return_value=fallback_state
+    ):
+        fallback = preferred_spawn_for()
+    assert fallback["ok"] is True
+    assert fallback["display"] == fallback_state["default_window"]
+    assert fallback["basis"] == "default_window"
     invalid_state = {
         **load_routing(),
         "preferred_spawn": "11",

@@ -7,7 +7,6 @@ import json
 from unittest.mock import patch
 
 import pytest
-
 from cursor_bridge import grok_window_bindings as bindings
 from cursor_bridge.grok_routing_snapshot import build_grok_routing_read_snapshot
 from cursor_bridge.grok_window_bindings import write_preferred_spawn, write_routing
@@ -26,6 +25,7 @@ def test_snapshot_single_epoch_and_provenance(isolated_state) -> None:
         insyncerator_window="10",
         source="test",
         updated_by="pytest",
+        preferred_spawn=None,
     )
     out = build_grok_routing_read_snapshot()
     assert out["ok"] is True
@@ -35,6 +35,7 @@ def test_snapshot_single_epoch_and_provenance(isolated_state) -> None:
     assert prov["source"] == state["source"]
     assert out["default_window"]["display"] == "9"
     assert out["grok_bot_home"]["display"] == "9"
+    assert out["spawn_display"]["display"] == "9"
     assert out["grok_bot_home"]["display_scope"]
     assert out["grok_bot_home"]["display_authority"] == "recorded"
 
@@ -46,6 +47,10 @@ def test_absent_state_file_uses_builtin(isolated_state) -> None:
     assert out["provenance"]["state_file_present"] is False
     assert out["provenance"]["source"] == "builtin"
     assert out["provenance"]["epoch"] == 0
+    assert out["default_window"]["display"] == "14"
+    assert out["spawn_display"]["display"] == "14"
+    assert out["preferred_spawn_present"] is True
+    assert out["preferred_spawn"]["display"] == "14"
 
 
 def test_corrupt_json_errors(isolated_state) -> None:
@@ -110,8 +115,10 @@ def test_preferred_spawn_present_and_absent(isolated_state) -> None:
 
     isolated_state.unlink(missing_ok=True)
     absent = build_grok_routing_read_snapshot()
-    assert absent["preferred_spawn_present"] is False
-    assert "preferred_spawn" not in absent
+    # Missing file → builtin initial_state (preferred_spawn=14), not a silent 9.
+    assert absent["preferred_spawn_present"] is True
+    assert absent["preferred_spawn"]["display"] == "14"
+    assert absent["spawn_display"]["display"] == "14"
 
 
 def test_reads_do_not_mutate_state_file_sha256(isolated_state) -> None:
