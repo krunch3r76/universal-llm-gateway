@@ -27,6 +27,15 @@ The operator says `hop`, `ide-hop`, or `hop now`, or a packet or hop message say
 - Do not hop without authored CONTINUITY fields: a non-empty **Completed** list, **Open / Where we left off** pointers, and the export **Share URI** in **Verified** (and in the brief body).
 - Do not omit the automatic CONTINUITY `wake_tab`; do not wait for the operator to paste continuity text or nudge the successor to read handoff state.
 
+## Web-semantics vision (cursor desk)
+
+Standing posture **every hop session** on the Cursor desk — keep it in view before exports, CONTINUITY, and retrieval:
+
+- **REST-grow over MCP-shrink:** grow typed HTTP on fleet services; method + path should state the action. MCP remains the client adapter — not a parallel catalog of opaque tool names when a read-only route already expresses intent (`cortex://notes/system/architecture/mcp-shrink-rest-grow-vision.md`).
+- **Self-documenting endpoints:** e.g. `GET /hop-exports` (list) and `GET /hop-exports/latest` (newest row) — the URL/method is the vocabulary; list rows are filename-derived only, so `latest` is the safe pick before acting.
+- **Desk vocabulary:** CONTINUITY, handoffs, and operator-facing prose use the same verbs the routes use (`list`, `latest`, `export`, `mailbox`, `local_api` relay) — not generic “call a tool” or “fetch JSON” when REST is the bound surface.
+- **Successors:** pass this alignment in the brief; do not drift toward overflow MCP twins for capability already on cortex-api.
+
 ## Steps
 
 1. **Export dialogue.** From the repo root, run `"$HOME/.venvs/universal/bin/python" scripts/molten-export-transcript.py <departing-session-id> --gui-host <gui_host> --mailbox <mailbox>` (default host `orion-node`; mailbox = house/mailbox thread id already in play — **digits only**, 1–18 chars, no stripping of invalid characters). The script uses Molten CDP `conversation.open` / `transcript`, keeps user/assistant dialogue only, and shell-writes `cortex://tmp/cursor-transcripts/{mailbox}-{unix_ts}-current_<id>.json` (unix seconds for ordering; exclusive create; no overwrite of an existing hop export). Parse the JSON stdout and keep the `"uri"` when `"ok"` is true (do not treat a bare path line as the handoff pointer). Do not use `scripts/cursor-export-messages.py` (retired) or point at a JSONL / compaction segment. Do not rename legacy unprefixed `current_<id>.json` files.
