@@ -820,3 +820,112 @@ def test_steer_session_id_duplicate_returns_receipt() -> None:
     )
     assert second.get("duplicate") is True
     assert second["commit_verified"] is True
+
+
+def test_delayed_confirm_unconfirmed_read_promote_replay_harness() -> None:
+    """Focused 25793 proof: row hidden during confirm → read promotes → duplicate replay."""
+    from interlocutor import idempotency
+    from interlocutor.facade import execute_read, execute_steer
+
+    idempotency.clear_for_tests()
+    marker = "ulg-molten-proof-25792 exact-session commit"
+    idem_key = "ulg-proof-25793-delayed-proof-harness"
+    message_id = "harness-msg-25793-delayed-confirm"
+    target = f"display:8/{_SID_A}/cursor"
+    rows = [{"title": "25793 scratch harness", "session_id": _SID_A}]
+    empty = {"ok": True, "rows": [], "transcript": "", "hasOlder": False}
+    committed = {
+        "ok": True,
+        "rows": [{"kind": "user", "text": marker, "status": "done"}],
+        "transcript": f"**User**\n{marker}",
+        "hasOlder": False,
+    }
+    phase = {"expose": False}
+    send_calls = {"n": 0}
+
+    def fetch_fn(sid: str, *, gui_host: str = ":8") -> dict:
+        if not phase["expose"]:
+            return empty
+        return committed
+
+    def send_fn(*_a, **_k):
+        send_calls["n"] += 1
+        return {
+            "ok": True,
+            "delivered": True,
+            "transport": "link_bridges",
+            "message_id": message_id,
+        }
+
+    def dialogue_from_fetch(_fetched):
+        if phase["expose"]:
+            return (
+                [{"role": "user", "content": marker}],
+                "molten.conversation.transcript",
+            )
+        return ([], "molten.conversation.open")
+
+    with (
+        patch(
+            "interlocutor.molten_steer.probe_molten_sidebar_rows_sync",
+            return_value={"ok": True, "rows": rows},
+        ),
+        patch(
+            "interlocutor.molten_steer.fetch_molten_conversation_rows",
+            side_effect=fetch_fn,
+        ),
+        patch(
+            "interlocutor.molten_read.fetch_molten_conversation_rows",
+            side_effect=fetch_fn,
+        ),
+        patch(
+            "interlocutor.molten_read.probe_molten_sidebar_rows_sync",
+            return_value={"ok": True, "rows": rows},
+        ),
+        patch("interlocutor.molten_steer._eval_expression_sync", side_effect=send_fn),
+        patch("interlocutor.molten_steer._confirm_sleeper"),
+        patch(
+            "interlocutor.molten_steer.dialogue_messages_from_fetch",
+            side_effect=dialogue_from_fetch,
+        ),
+        patch(
+            "interlocutor.molten_read.dialogue_messages_from_fetch",
+            side_effect=dialogue_from_fetch,
+        ),
+    ):
+        first = execute_steer(
+            target=target,
+            text=marker,
+            voice="self",
+            idempotency_key=idem_key,
+        )
+        assert first["code"] == "delivery_unconfirmed"
+        assert first["commit_verified"] is False
+        assert first.get("delivered") is True
+        assert first.get("message_id") == message_id
+        assert send_calls["n"] == 1
+
+        phase["expose"] = True
+        read_out = execute_read(target=target, coverage="latest", limit=10)
+        assert read_out["ok"] is True
+        promoted = idempotency.lookup(target=target, idempotency_key=idem_key)
+        assert promoted is not None
+        assert promoted.get("commit_verified") is True
+        assert promoted.get("message_id") == message_id
+
+        second = execute_steer(
+            target=target,
+            text=marker,
+            voice="self",
+            idempotency_key=idem_key,
+        )
+        assert second.get("duplicate") is True
+        assert second.get("message_id") == message_id
+        assert send_calls["n"] == 1
+
+        user_marker_rows = sum(
+            1
+            for m in read_out.get("messages") or []
+            if m.get("role") == "user" and marker in str(m.get("content") or "")
+        )
+        assert user_marker_rows == 1
