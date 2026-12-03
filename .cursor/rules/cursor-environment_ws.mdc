@@ -36,6 +36,6 @@ Full briefing (affordances, paths, tool surface, Glass internals, UDS table, top
 | jupiter | `jupiter` | `http://127.0.0.1:19339` | attended COSMIC (local 19338 → hub 19339) |
 
 - Which window: `gui_host` ∨ bus `/endpoint-subscriptions` `display` ∨ the CDP port your tools target.
-- MCP `cursor_bridge` ops `spawn_tab` · `wake_tab` · `rename_tab` · `prune_sidebar` take `gui_host ∈ {":8" (default), "orion-node", "jupiter"}`. Wake = composer services, ¬ `Input.*` keystrokes. Molten :8 background tab mint/hop invariant: `molten-background-tab_ws.mdc` (always-applied alongside this rule).
+- MCP `cursor_bridge` ops `spawn_tab` · `wake_tab` · `rename_tab` · `prune_sidebar` take `gui_host ∈ {":8" (default), "orion-node", "jupiter"}`. Wake = composer services, ¬ `Input.*` keystrokes. Molten Cursor surface (incl. `:8`): background mint/hop invariant in `molten-background-tab_ws.mdc` — native `createAgent`/`sendMessage`, ¬ unattended `spawn_tab`.
 
 **Hook / exit-code proofs (BOUND — Orion Glass hop lineage):** `proof ⇒ Shell tool`, ¬ `open_resource` / `command:` URI opening an IDE Terminal (`command:workbench.action.terminal.new`) — on orion-node Glass (CDP 19338) that path failed repeatedly; Shell returns exit code, stdout, stderr. Process guidance only; ¬ changes BIND hook code. Root copy: `RULES.md`.
