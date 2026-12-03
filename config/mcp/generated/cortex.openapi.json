@@ -2011,6 +2011,21 @@
         "title": "Body_create_assertion_assertions_post",
         "type": "object"
       },
+      "BootMintRequest": {
+        "properties": {
+          "seat": {
+            "description": "Seat slug or capability cell",
+            "minLength": 1,
+            "title": "Seat",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seat"
+        ],
+        "title": "BootMintRequest",
+        "type": "object"
+      },
       "BulkEntityUpsertItem": {
         "additionalProperties": true,
         "description": "One row for ``entities_bulk_upsert`` \u2014 same fields as dispatch plus per-item ``if_exists``.",
@@ -3195,6 +3210,22 @@
               }
             ],
             "title": "Outcome"
+          },
+          "resolved_by": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Resolved By",
+            "type": "array"
+          },
+          "resolved_via": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Resolved Via",
+            "type": "array"
           },
           "urgency": {
             "anyOf": [
@@ -5484,6 +5515,88 @@
           "handoff_prompt"
         ],
         "title": "HandoffRequest",
+        "type": "object"
+      },
+      "HopExportLatest": {
+        "properties": {
+          "export": {
+            "$ref": "#/components/schemas/HopExportRow"
+          },
+          "mailbox": {
+            "title": "Mailbox",
+            "type": "string"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mailbox",
+          "export"
+        ],
+        "title": "HopExportLatest",
+        "type": "object"
+      },
+      "HopExportList": {
+        "properties": {
+          "exports": {
+            "items": {
+              "$ref": "#/components/schemas/HopExportRow"
+            },
+            "title": "Exports",
+            "type": "array"
+          },
+          "mailbox": {
+            "title": "Mailbox",
+            "type": "string"
+          },
+          "ok": {
+            "default": true,
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mailbox",
+          "exports"
+        ],
+        "title": "HopExportList",
+        "type": "object"
+      },
+      "HopExportRow": {
+        "description": "One listed hop export (``path`` is files-root-relative).",
+        "properties": {
+          "mailbox": {
+            "title": "Mailbox",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "session": {
+            "title": "Session",
+            "type": "string"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "integer"
+          },
+          "uri": {
+            "title": "Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "uri",
+          "mailbox",
+          "ts",
+          "session"
+        ],
+        "title": "HopExportRow",
         "type": "object"
       },
       "ImpactAnalysisRequest": {
@@ -13783,6 +13896,165 @@
         ]
       }
     },
+    "/boot-mint": {
+      "post": {
+        "description": "Mint session id + boot identity without briefing card side effects.",
+        "operationId": "boot_mint_boot_mint_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-ULG-Surface",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ulg-Surface"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-ULG-Seat",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ulg-Seat"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-ULG-Caller",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ulg-Caller"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-ULG-Adapter",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ulg-Adapter"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-ULG-Thread",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ulg-Thread"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-ULG-Session",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ulg-Session"
+            }
+          },
+          {
+            "in": "header",
+            "name": "traceparent",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Traceparent"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BootMintRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Boot Mint Boot Mint Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Boot Mint",
+        "tags": [
+          "boot",
+          "boot"
+        ]
+      }
+    },
     "/boot-principal-context": {
       "get": {
         "description": "PII-safe principal projection for the compact boot head block.\n\nField 1: ``attributes.durable_identity`` on the principal entity ONLY \u2014\nnever the assertion stream (F2). Empty/unset \u2192 null (no fallback).\n\nField 2: temporally active ``legal_matter:*`` assertions ONLY (F3 allowlist),\nfiltered with the same predicate as ``GET /boot-temporal`` active rows (F4).",
@@ -16101,7 +16373,7 @@
     },
     "/deadlines": {
       "get": {
-        "description": "Return active deadlines for urgency-aware planning.\n\nExcludes deadlines with urgency='resolved', terminal outcomes\n(defaulted, met, withdrawn, superseded), or a confirmed RESOLVED assertion\non the deadline entity \u2014 unless include_resolved=true.\nEnriches the response with action_hints when overdue deadlines have\nresolution language in the matter's active assertions.",
+        "description": "Return active deadlines for urgency-aware planning.\n\nExcludes deadlines with urgency='resolved', terminal outcomes\n(defaulted, met, withdrawn, superseded), a confirmed RESOLVED assertion\non the deadline entity, or a verified entity-state fold head \u2014 unless\ninclude_resolved=true.\nEnriches the response with action_hints when overdue deadlines have\nresolution language in the matter's active assertions.",
         "operationId": "list_deadlines_deadlines_get",
         "parameters": [
           {
@@ -22049,6 +22321,98 @@
           }
         },
         "summary": "Health"
+      }
+    },
+    "/hop-exports": {
+      "get": {
+        "description": "Hop exports for a mailbox derived from filenames only; bodies are not read. Use ``/hop-exports/latest`` before acting on the newest export.",
+        "operationId": "get_hop_exports_hop_exports_get",
+        "parameters": [
+          {
+            "description": "Mailbox / house thread id (digits only).",
+            "in": "query",
+            "name": "mailbox",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Mailbox / house thread id (digits only).",
+              "title": "Mailbox",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HopExportList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Hop Exports",
+        "tags": [
+          "hop-exports"
+        ]
+      }
+    },
+    "/hop-exports/latest": {
+      "get": {
+        "description": "Newest hop export for a mailbox (filename order, then ``meta.mailbox`` check). Use this before acting on the newest export.",
+        "operationId": "get_latest_hop_export_hop_exports_latest_get",
+        "parameters": [
+          {
+            "description": "Mailbox / house thread id (digits only).",
+            "in": "query",
+            "name": "mailbox",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "Mailbox / house thread id (digits only).",
+              "title": "Mailbox",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HopExportLatest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Latest Hop Export",
+        "tags": [
+          "hop-exports"
+        ]
       }
     },
     "/pinned-deliverables": {

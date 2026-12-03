@@ -7,7 +7,7 @@ Regenerate:
 
 from __future__ import annotations
 
-OPENAPI_SHA256 = "3fe9666bcc85990867559559f46a643ef7b2cc88f501895fdf24a407f7dabfbc"
+OPENAPI_SHA256 = "f3e92978fd166f4508315c9b2c6a9c6590c763da7c19981475d52c22dc3b5586"
 FACADE_TOOL = "cortex"
 SERVED_OPS: dict[str, dict[str, str]] = {
     "activate": {
@@ -382,7 +382,7 @@ SERVED_OPS: dict[str, dict[str, str]] = {
     },
 }
 NON_BINDING_PATH_FINGERPRINTS: dict[str, str] = {
-    "@components": "d367bcd7e8b588c52b1c4bb95e3114564cffa82096b08092655a2a7607ab9034",
+    "@components": "bb293330bb81a98a68a70b5aa7af6dceb41b18c2ca9eb0a9ded0c457ad03ef67",
     "@info": "1418971c74f9954e15f6a10ac814a7e27ff9889aca5f2d640c51dbeb6be527e4",
     "DELETE /tags/{tag_name}": "3fd67dfdaa2e5b50a1f1d192fa0e88e9722a19bc4dcdca19d12f3296c9be4c7f",
     "GET /api/v1/doctrine/vision-digest": "f161fc294c23139d04ed3d22bb992f730e4987e6b862e0d7258d278091a52dae",
@@ -404,6 +404,8 @@ NON_BINDING_PATH_FINGERPRINTS: dict[str, str] = {
     "GET /entity-status/{entity_id}": "1650d15ebd156deaa97d804f053e77a62cd50515cbbe3689e2a874140bd6ff53",
     "GET /extraction-runs": "ffc2620ad7a69d00010c58fa7bacc7cf034563728eb85c46fbd2c08bb90ac320",
     "GET /health": "21989e2b6cca65135eca71d36eb223b0a748c249c8d88cdce6a4d8fdf1fca998",
+    "GET /hop-exports": "ec3051bf8f2d5f3be6df28f70a5299507dd45d0bb996c33fb770e25a4bfff9ce",
+    "GET /hop-exports/latest": "077929067eef476d08fe2e739db783a07de3b19ef5f602084fb062beb357879d",
     "GET /reaper/preview": "f610989a334525b989e0063c7cf917fd3f14989ae6388ae662f4a3aecb7351e0",
     "GET /salience": "013dfe36e4cbf8e883b7a23bb4399cedf4304d811d80010472d06061a666464a",
     "GET /skills": "9eb361655689256711ddb3332cd6c6bc95e745f0b4afc8a1ebc06f1595141706",

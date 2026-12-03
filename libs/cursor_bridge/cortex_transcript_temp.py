@@ -68,6 +68,11 @@ def messages_from_molten_transcript_markdown(
     return filter_dialogue_role_messages(out)
 
 
+def hop_export_rel() -> Path:
+    """Files-root-relative directory that holds hop and legacy transcript exports."""
+    return _EXPORT_REL
+
+
 def cortex_files_root() -> Path:
     """Resolve the Cortex files bind (``cortex://`` MCP reads).
 

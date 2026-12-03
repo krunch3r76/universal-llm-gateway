@@ -50,6 +50,7 @@ from .routes import (
     graph,
     graph_imprint,
     graph_recall,
+    hop_exports,
     reaper,
     reflective_journal,
     relationships,
@@ -274,6 +275,7 @@ def create_app(*, db_path: str | None = None) -> FastAPI:
     _include(documents.router)
     _include(doctrine.router)
     _include(resolve.router)
+    _include(hop_exports.router)
     _include(tags.router)
     _include(graph.router)
     _include(graph_imprint.router)
