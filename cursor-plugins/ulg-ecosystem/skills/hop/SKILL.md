@@ -67,17 +67,20 @@ The operator says `hop`, `ide-hop`, or `hop now`, or a packet or hop message say
 | Operator passes `--no-continuity` | No wake (debug only; not production hop) |
 
 4. **Wake subscription lifecycle (binding — hop + review handoff).**
+
+   **Hop definition (operator — a:45606):** A hop IS (1) unsubscribe the old tab from all wakes, (2) the successor tab subscribes. Unsubscribe-then-resubscribe is the hop, full stop. Any wake that still lands on the old tab after that pair (e.g. waiter/`agent_id` delivery of a closeout) is evidence the hop definition was not followed — not a separate procedure beside hop.
+
    Two wake kinds; both are part of the handoff lifecycle:
    1. **Hop / house tip wake** — mailbox or house `thread_scope` that arms the live seat.
    2. **Review closeout wake** — worker/coord thread for a Grok bot / `team_dispatch` review. The closeout **arrives as a wake**, not as a plain landed poll result the desk invents later.
-   - **Departing seat ≺ hop:** unsubscribe this tab from hop/house tip wake(s) it holds. Do not leave the predecessor as a live hop tip.
+   - **Departing seat ≺ hop:** unsubscribe this tab from **all** wakes it holds (tip and related closeout/lane threads). Do not leave the predecessor as a live hop tip.
    - **Mailbox rebind → successor:** when a mailbox / house thread is in play (e.g. `--mailbox 25759`), `molten-hop.py` / `after_hop_successor` / `rebind_hop_mailbox_subscription` performs agent-bus `subscribe` (`POST /endpoint-subscriptions`) with `agent=cursor`, `thread_scope=<mailbox>`, `surface=cursor`, `display=<gui_host>`, `agent_id=<successor>`, `bound_by=desk-hop` **after** successor mint and **before** CONTINUITY `wake_tab` (UDS endpoint — endpoint-first; see `rule:endpoint-data-access`). `AGENT_BUS_DB_PATH` must still be set in the environment for any library fallback.
    - **Successor on arrival:** subscribe to the hop/house wake(s) it will own (home mailbox/house + any live lane mailboxes named in CONTINUITY). Continuity wake targets the successor `agent_id`.
    - **Desk / current worker:** owns the **review closeout** wake. When firing a Grok bot / cursor-sdk review, the desk **subscribes to that review’s worker/closeout thread** as part of the dispatch workflow so the closeout wake delivers and is consumed. Hop seats do not steal desk review subscriptions; the desk keeps them across a hop unless the desk itself retires.
    - **Hop vs review wait:** hopping does not require the review to have finished — but the desk must already hold (or immediately take) the review closeout wake subscription so the result is not orphaned.
-   Falsifier: hop leaves the predecessor as hop tip; successor never subscribes; review closeout has no desk wake subscription; desk treats review output as poll-only and never arms the closeout wake; CONTINUITY `wake_tab` fired before mailbox rebind on a mailbox hop.
+   Falsifier: hop leaves the predecessor as hop tip; successor never subscribes; review closeout has no desk wake subscription; desk treats review output as poll-only and never arms the closeout wake; CONTINUITY `wake_tab` fired before mailbox rebind on a mailbox hop; **any wake still delivers to the unsubscribed predecessor** (specimen: mailbox `25759` hop `c8af109c…` → `03d30e5f…`, worker `25773` CLOSEOUT via `agent_id` to the old tab — a:45606).
    Specimen: subscription `22842` replaced `22840` on mailbox `25759` (predecessor `142c8b63` → successor `97de7fae`); review harvest sub on worker `25761` (`bound_by=review-harvest`) for Grok naming review.
 
 ## Falsifier
 
-The hop ran `scripts/liaison-ide-hop.py`, or the successor was pointed only at a compaction segment, or **Completed** / **Open** lists were empty or missing while work had been done, or CONTINUITY was not delivered via `wake_tab` (operator had to nudge for continuity text), or a mailbox hop left the predecessor as the subscribed tip, or a review closeout had no desk wake subscription.
+The hop ran `scripts/liaison-ide-hop.py`, or the successor was pointed only at a compaction segment, or **Completed** / **Open** lists were empty or missing while work had been done, or CONTINUITY was not delivered via `wake_tab` (operator had to nudge for continuity text), or a mailbox hop left the predecessor as the subscribed tip, or a review closeout had no desk wake subscription, or **wakes still arrived on the old tab after unsubscribe** (hop definition not followed — a:45606).
