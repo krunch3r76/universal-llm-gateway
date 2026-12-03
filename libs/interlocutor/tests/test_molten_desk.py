@@ -205,3 +205,320 @@ def test_read_pagination_after_turn() -> None:
 def test_resolve_molten_list_rejects_non_cursor_grammar() -> None:
     out = resolve_molten_cursor_list_target("display:8/some-agent")
     assert out.code == "unsupported_target"  # type: ignore[union-attr]
+
+
+# --- Slice 2: Molten steer ---
+
+
+def test_steer_title_required_before_reserve() -> None:
+    from interlocutor.facade import execute_steer
+    from interlocutor import idempotency
+
+    idempotency.clear_for_tests()
+    out = execute_steer(
+        target="display:8/cursor",
+        text="hello",
+        idempotency_key="k-title",
+        title="  ",
+    )
+    assert out["code"] == "title_required"
+    decision = idempotency.reserve(
+        target="display:8/cursor",
+        idempotency_key="k-title",
+        text="hello",
+        voice="self",
+        title="  ",
+    )
+    assert decision.get("action") == "proceed"
+
+
+def test_steer_operator_relay_gate() -> None:
+    from interlocutor.facade import execute_steer
+
+    out = execute_steer(
+        target="display:8/cursor",
+        text="hi",
+        title="Tab",
+        voice="operator_relay",
+    )
+    assert out["code"] == "watermark_missing_authorization"
+
+
+def test_canonical_target_title_scoped_no_collision() -> None:
+    from interlocutor import idempotency
+
+    a = idempotency.canonical_target("display:8/cursor", title="Tab A")
+    b = idempotency.canonical_target("display:8/cursor", title="Tab B")
+    assert a != b
+    assert a.endswith("#title=Tab A")
+
+
+def test_molten_receipt_delivered_alone_not_verified() -> None:
+    from interlocutor import idempotency
+
+    receipt = {
+        "ok": True,
+        "adapter": "molten_cursor",
+        "delivered": True,
+        "commit_verified": False,
+    }
+    assert idempotency.is_verified_steer_receipt(receipt) is False
+    receipt["commit_verified"] = True
+    assert idempotency.is_verified_steer_receipt(receipt) is True
+
+
+def test_steer_no_glass_paste() -> None:
+    from interlocutor.facade import execute_steer
+
+    rows = [{"title": "T", "session_id": _SID_A}]
+    fetch_n = {"n": 0}
+
+    def fake_fetch(sid: str, *, gui_host: str = ":8") -> dict:
+        fetch_n["n"] += 1
+        if fetch_n["n"] == 1:
+            return {"ok": True, "rows": [], "transcript": "", "hasOlder": False}
+        return {
+            "ok": True,
+            "rows": [{"kind": "user", "text": "steer body", "status": "done"}],
+            "transcript": "**User**\nsteer body",
+            "hasOlder": False,
+        }
+
+    def fake_dialogue(fetched: dict) -> tuple:
+        if fetched.get("transcript"):
+            return (
+                [{"role": "user", "content": "steer body"}],
+                "molten.conversation.transcript",
+            )
+        return [], "molten.conversation.open"
+
+    with patch(
+        "interlocutor.molten_steer.probe_molten_sidebar_rows_sync",
+        return_value={"ok": True, "rows": rows},
+    ):
+        with patch(
+            "interlocutor.molten_steer.fetch_molten_conversation_rows",
+            side_effect=fake_fetch,
+        ):
+            with patch(
+                "interlocutor.molten_steer.dialogue_messages_from_fetch",
+                side_effect=fake_dialogue,
+            ):
+                with patch(
+                    "interlocutor.molten_steer._eval_expression_sync",
+                    return_value={"ok": True, "delivered": True, "transport": "link_bridges"},
+                ):
+                    with patch(
+                        "cursor_bridge.electron_chat_relay.paste_endpoint_message"
+                    ) as paste_fn:
+                        with patch(
+                            "cursor_bridge.operator_paste.deliver_operator_paste"
+                        ) as op_paste:
+                            out = execute_steer(
+                                target="display:8/cursor",
+                                title="T",
+                                text="steer body",
+                            )
+    paste_fn.assert_not_called()
+    op_paste.assert_not_called()
+    assert out.get("adapter") == "molten_cursor"
+    assert out.get("commit_verified") is True
+
+
+def test_steer_preclick_clear_not_found() -> None:
+    from interlocutor import idempotency
+    from interlocutor.facade import execute_steer
+
+    idempotency.clear_for_tests()
+    with patch(
+        "interlocutor.molten_steer.probe_molten_sidebar_rows_sync",
+        return_value={"ok": True, "rows": []},
+    ):
+        execute_steer(
+            target="display:8/cursor",
+            title="Missing",
+            text="x",
+            idempotency_key="nf",
+        )
+        second = idempotency.reserve(
+            target="display:8/cursor",
+            idempotency_key="nf",
+            text="x",
+            voice="self",
+            title="Missing",
+        )
+    assert second.get("action") == "proceed"
+
+
+def test_steer_target_mismatch_pre_send() -> None:
+    from interlocutor.molten_steer import steer_molten_cursor_sync
+    from interlocutor.targets import DisplayCursorWindowTarget
+
+    target = DisplayCursorWindowTarget()
+    calls = {"n": 0}
+
+    def probe(*_a: object, **_k: object) -> dict:
+        calls["n"] += 1
+        sid = _SID_A if calls["n"] == 1 else _SID_B
+        return {"ok": True, "rows": [{"title": "T", "session_id": sid}]}
+
+    with patch("interlocutor.molten_steer.probe_molten_sidebar_rows_sync", side_effect=probe):
+        with patch(
+            "interlocutor.molten_steer.fetch_molten_conversation_rows",
+            return_value={
+                "ok": True,
+                "rows": [],
+                "transcript": "",
+                "hasOlder": False,
+            },
+        ):
+            with patch(
+                "interlocutor.molten_steer.dialogue_messages_from_fetch",
+                return_value=([], "molten.conversation.open"),
+            ):
+                out = steer_molten_cursor_sync(
+                    target, title="T", body="hello", voice="self"
+                )
+    assert out["code"] == "target_mismatch"
+
+
+def test_steer_baseline_blocks_false_verify_on_repeat_text() -> None:
+    from interlocutor.molten_steer import steer_molten_cursor_sync
+    from interlocutor.targets import DisplayCursorWindowTarget
+
+    body = "repeat"
+    dialogue = [{"role": "user", "content": body}, {"role": "user", "content": body}]
+
+    with patch(
+        "interlocutor.molten_steer.probe_molten_sidebar_rows_sync",
+        return_value={"ok": True, "rows": [{"title": "T", "session_id": _SID_A}]},
+    ):
+        with patch(
+            "interlocutor.molten_steer.fetch_molten_conversation_rows",
+            return_value={"ok": True, "rows": [], "transcript": "", "hasOlder": False},
+        ):
+            with patch(
+                "interlocutor.molten_steer.dialogue_messages_from_fetch",
+                return_value=(dialogue, "molten.conversation.transcript"),
+            ):
+                with patch(
+                    "interlocutor.molten_steer._eval_expression_sync",
+                    return_value={"ok": True, "delivered": True},
+                ):
+                    out = steer_molten_cursor_sync(
+                        DisplayCursorWindowTarget(),
+                        title="T",
+                        body=body,
+                        voice="self",
+                    )
+    assert out["baseline_match_count"] == 2
+    assert out["commit_verified"] is False
+
+
+def test_steer_unknown_blocks_retry() -> None:
+    from interlocutor import idempotency
+    from interlocutor.facade import execute_steer
+
+    idempotency.clear_for_tests()
+    rows = [{"title": "T", "session_id": _SID_A}]
+
+    with patch(
+        "interlocutor.molten_steer.probe_molten_sidebar_rows_sync",
+        return_value={"ok": True, "rows": rows},
+    ):
+        with patch(
+            "interlocutor.molten_steer.fetch_molten_conversation_rows",
+            return_value={"ok": True, "rows": [], "transcript": "", "hasOlder": False},
+        ):
+            with patch(
+                "interlocutor.molten_steer.dialogue_messages_from_fetch",
+                return_value=([], "molten.conversation.open"),
+            ):
+                with patch(
+                    "interlocutor.molten_steer._eval_expression_sync",
+                    return_value={"ok": True, "delivered": True},
+                ):
+                    execute_steer(
+                        target="display:8/cursor",
+                        title="T",
+                        text="new text",
+                        idempotency_key="unk",
+                    )
+                    second = execute_steer(
+                        target="display:8/cursor",
+                        title="T",
+                        text="new text",
+                        idempotency_key="unk",
+                    )
+    assert second["code"] == "idempotency_unknown"
+
+
+def test_reconcile_promote_and_clear() -> None:
+    from interlocutor import idempotency
+
+    idempotency.clear_for_tests()
+    idempotency.reserve(
+        target="display:8/cursor",
+        idempotency_key="rk",
+        text="promote me",
+        voice="self",
+        title="T",
+    )
+    idempotency.settle(
+        target="display:8/cursor",
+        idempotency_key="rk",
+        text="promote me",
+        voice="self",
+        title="T",
+        receipt={
+            "ok": False,
+            "adapter": "molten_cursor",
+            "session_id": _SID_A,
+            "baseline_match_count": 0,
+            "steer_text": "promote me",
+            "delivered": True,
+        },
+    )
+    promoted = idempotency.reconcile_after_read(
+        session_id=_SID_A,
+        messages=[{"role": "user", "content": "promote me"}],
+    )
+    assert promoted[0]["action"] == "promoted"
+    assert idempotency.lookup(
+        target="display:8/cursor", idempotency_key="rk", title="T"
+    ) is not None
+
+    idempotency.reserve(
+        target="display:8/cursor",
+        idempotency_key="ck",
+        text="gone",
+        voice="self",
+        title="T",
+    )
+    idempotency.settle(
+        target="display:8/cursor",
+        idempotency_key="ck",
+        text="gone",
+        voice="self",
+        title="T",
+        receipt={
+            "ok": False,
+            "adapter": "molten_cursor",
+            "session_id": _SID_A,
+            "baseline_match_count": 0,
+            "steer_text": "gone",
+            "delivered": True,
+        },
+    )
+    cleared = idempotency.reconcile_after_read(
+        session_id=_SID_A,
+        messages=[{"role": "assistant", "content": "no user copy"}],
+    )
+    assert any(e["action"] == "cleared" for e in cleared)
+    assert idempotency.reserve(
+        target="display:8/cursor",
+        idempotency_key="ck",
+        text="gone",
+        voice="self",
+        title="T",
+    ).get("action") == "proceed"

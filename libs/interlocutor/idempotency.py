@@ -17,6 +17,7 @@ from chat_harvest.models import ClassifyRefuse
 from interlocutor.targets import (
     CoworkMaestroTarget,
     CoworkUrlTarget,
+    DisplayCursorWindowTarget,
     DisplayEightTarget,
     resolve_target,
 )
@@ -28,6 +29,7 @@ _STORE: dict[tuple[str, str], dict[str, Any]] = {}
 _PRECLICK_CLEAR = frozenset(
     {
         "agent_id_required",
+        "ambiguous",
         "capability_unsupported",
         "composer_not_empty",
         "composer_text_mismatch",
@@ -35,10 +37,12 @@ _PRECLICK_CLEAR = frozenset(
         "empty_message",
         "insertion_failed",
         "no_composer",
+        "not_found",
         "params_required",
         "target_mismatch",
         "target_required",
         "text_required",
+        "title_required",
         "unsupported_target",
         "unsupported_voice",
         "watermark_missing_authorization",
@@ -52,11 +56,19 @@ def content_hash(*, text: str, voice: str) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def canonical_target(target: str) -> str:
+def canonical_target(target: str, title: str | None = None) -> str:
     """One slot id for aliases that resolve to the same endpoint."""
     resolved = resolve_target(target)
     if isinstance(resolved, ClassifyRefuse):
         return (target or "").strip()
+    if isinstance(resolved, DisplayCursorWindowTarget):
+        from interlocutor.molten_read import normalize_molten_title
+
+        norm = normalize_molten_title(title or "")
+        base = f"display:{resolved.display}/cursor"
+        if norm:
+            return f"{base}#title={norm}"
+        return base
     if isinstance(resolved, DisplayEightTarget):
         return f"display:{resolved.display}/{resolved.agent_id}/{resolved.app}"
     if isinstance(resolved, CoworkMaestroTarget):
@@ -73,6 +85,8 @@ def is_verified_steer_receipt(receipt: dict[str, Any]) -> bool:
     inner = receipt.get("result")
     if isinstance(inner, dict) and inner.get("ok") is False:
         return False
+    if receipt.get("adapter") == "molten_cursor":
+        return receipt.get("commit_verified") is True
     if receipt.get("adapter") == "display_eight":
         if receipt.get("delivered") is not True:
             return False
@@ -89,6 +103,7 @@ def reserve(
     idempotency_key: str | None,
     text: str,
     voice: str,
+    title: str | None = None,
 ) -> dict[str, Any]:
     """Claim the key before a send, or refuse without sending.
 
@@ -98,7 +113,7 @@ def reserve(
     key = (idempotency_key or "").strip()
     if not key:
         return {"action": "proceed"}
-    canon = canonical_target(target)
+    canon = canonical_target(target, title=title)
     digest = content_hash(text=text, voice=voice)
     with _LOCK:
         slot = _STORE.get((canon, key))
@@ -147,12 +162,13 @@ def settle(
     text: str,
     voice: str,
     receipt: dict[str, Any],
+    title: str | None = None,
 ) -> None:
     """Record a verified send, drop a pre-click refusal, or tombstone the rest."""
     key = (idempotency_key or "").strip()
     if not key:
         return
-    canon = canonical_target(target)
+    canon = canonical_target(target, title=title)
     digest = content_hash(text=text, voice=voice)
     with _LOCK:
         slot = _STORE.get((canon, key))
@@ -167,14 +183,71 @@ def settle(
             return
         slot["state"] = "unknown"
         slot["receipt"] = dict(receipt)
+        slot["steer_text"] = text
+        if receipt.get("session_id") is not None:
+            slot["session_id"] = str(receipt.get("session_id"))
+        if receipt.get("baseline_match_count") is not None:
+            slot["baseline_match_count"] = int(receipt.get("baseline_match_count"))
 
 
-def lookup(*, target: str, idempotency_key: str | None) -> dict[str, Any] | None:
+def reconcile_after_read(
+    *,
+    session_id: str,
+    messages: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Promote unknown molten steer slots when read proves commit, or clear them."""
+    from interlocutor.molten_steer import count_user_text_matches
+
+    sid = str(session_id or "").strip()
+    if not sid:
+        return []
+    events: list[dict[str, Any]] = []
+    with _LOCK:
+        for store_key, slot in list(_STORE.items()):
+            if slot.get("state") != "unknown":
+                continue
+            if str(slot.get("session_id") or "") != sid:
+                continue
+            receipt = slot.get("receipt") or {}
+            steer_text = str(
+                slot.get("steer_text")
+                or (receipt.get("steer_text") if isinstance(receipt, dict) else "")
+                or ""
+            )
+            baseline = int(slot.get("baseline_match_count") or 0)
+            match_count = count_user_text_matches(messages, steer_text)
+            if match_count > baseline:
+                promoted = dict(receipt)
+                promoted["commit_verified"] = True
+                promoted["ok"] = True
+                promoted["adapter"] = "molten_cursor"
+                slot["state"] = "verified"
+                slot["receipt"] = promoted
+                events.append(
+                    {
+                        "action": "promoted",
+                        "canon": store_key[0],
+                        "idempotency_key": store_key[1],
+                    }
+                )
+            elif match_count <= baseline:
+                del _STORE[store_key]
+                events.append(
+                    {
+                        "action": "cleared",
+                        "canon": store_key[0],
+                        "idempotency_key": store_key[1],
+                    }
+                )
+    return events
+
+
+def lookup(*, target: str, idempotency_key: str | None, title: str | None = None) -> dict[str, Any] | None:
     """Return a verified receipt only. Unknown slots are not successes."""
     key = (idempotency_key or "").strip()
     if not key:
         return None
-    canon = canonical_target(target)
+    canon = canonical_target(target, title=title)
     with _LOCK:
         slot = _STORE.get((canon, key))
         if slot is None:
@@ -187,13 +260,13 @@ def lookup(*, target: str, idempotency_key: str | None) -> dict[str, Any] | None
 
 
 def remember(
-    *, target: str, idempotency_key: str | None, receipt: dict[str, Any]
+    *, target: str, idempotency_key: str | None, receipt: dict[str, Any], title: str | None = None
 ) -> None:
     """Test helper. Unverified shapes are not stored, so they cannot replay."""
     key = (idempotency_key or "").strip()
     if not key or not is_verified_steer_receipt(receipt):
         return
-    canon = canonical_target(target)
+    canon = canonical_target(target, title=title)
     with _LOCK:
         _STORE[(canon, key)] = {
             "state": "verified",
@@ -214,6 +287,7 @@ __all__ = [
     "content_hash",
     "is_verified_steer_receipt",
     "lookup",
+    "reconcile_after_read",
     "remember",
     "reserve",
     "settle",

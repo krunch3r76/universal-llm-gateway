@@ -182,6 +182,7 @@ def register_interlocutor_tool(mcp: FastMCP) -> None:
         result = execute_steer(
             target=target,
             text=str(text or ""),
+            title=title,
             text_uri=text_uri,
             voice=voice,
             grant=grant,

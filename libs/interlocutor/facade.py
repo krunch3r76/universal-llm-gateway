@@ -109,6 +109,7 @@ def execute_steer(
     *,
     target: str,
     text: str,
+    title: str | None = None,
     voice: Voice = "self",
     grant: str | None = None,
     authorization_source: str | None = None,
@@ -152,6 +153,7 @@ def execute_steer(
         idempotency_key=idempotency_key,
         text=body,
         voice=voice_s,
+        title=title,
     )
     action = str(decision.get("action") or "")
     if action == "duplicate":
@@ -167,7 +169,18 @@ def execute_steer(
         }
 
     try:
-        if isinstance(resolved, DisplayEightTarget):
+        if isinstance(resolved, DisplayCursorWindowTarget):
+            from interlocutor.molten_steer import steer_molten_cursor_sync
+
+            result = steer_molten_cursor_sync(
+                resolved,
+                title=title,
+                body=body,
+                voice=voice_s,
+                grant=grant,
+                authorization_source=authorization_source,
+            )
+        elif isinstance(resolved, DisplayEightTarget):
             result = display_adapter.steer_display_sync(
                 resolved,
                 text=body,
@@ -194,6 +207,7 @@ def execute_steer(
             text=body,
             voice=voice_s,
             receipt={"ok": False, "code": "unknown", "delivered": False},
+            title=title,
         )
         raise
     idempotency.settle(
@@ -202,6 +216,7 @@ def execute_steer(
         text=body,
         voice=voice_s,
         receipt=result,
+        title=title,
     )
     if body_res.get("large_delivered_via_pointer"):
         result = {**result, "large_delivered_via_pointer": True, "text_uri": text_uri}

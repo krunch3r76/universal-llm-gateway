@@ -12,6 +12,7 @@ from cursor_bridge.molten_transcript_export import (
     fetch_molten_conversation_rows,
 )
 
+from interlocutor import idempotency
 from interlocutor.molten_list import probe_molten_sidebar_rows_sync
 from interlocutor.targets import DisplayCursorWindowTarget
 
@@ -128,6 +129,7 @@ def read_molten_cursor_sync(
         }
 
     dialogue, source = dialogue_messages_from_fetch(fetched)
+    idempotency.reconcile_after_read(session_id=session_id, messages=dialogue)
     dialogue, cap_meta = cap_dialogue_messages(dialogue, max_messages=None)
     observed_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     gaps = _gap_fields(fetched, cap_meta)
