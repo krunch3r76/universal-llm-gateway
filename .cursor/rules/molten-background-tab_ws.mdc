@@ -25,7 +25,7 @@ Companion to `cursor-environment_ws.mdc` (host map). Step-by-step hop/mailbox pr
 
 ## Invariant
 
-Create fresh tabs and hop successors **in the background** through Molten’s native session interface: per verified `session_id`, `bridges.agents.createAgent` (empty create text) then `sendMessage` with the handoff (`submit_hop_handoff` / `scripts/molten-hop.py`); verify with interlocutor `list` + `read` on `display:<host>/<uuid>/cursor`. **¬** `cursor_bridge.spawn_tab` — that MCP op drives Glass sidebar UI (see `glass_services_js.py` focus-changing spawn) and steals focus; use only when the operator explicitly names that path or native background mint is blocked and the blocker is reported. **¬** Glass sidebar select / `Input.*` focus steals during unattended automation. Preserve the operator’s **active tab and input focus** throughout. Address each house by its own verified **session UUID** and **mailbox** (`agent_id`, `thread_scope`, endpoint `subscribe` before tip wakes). If the native background route is unavailable, **report the blocker** — do not silently foreground or paste into the operator’s tab. **Focus a tab only on explicit operator request.**
+Create fresh tabs and hop successors **in the background** through Molten’s native session interface: per verified `session_id`, `bridges.agents.createAgent` (empty create text) then `sendMessage` with the handoff (`submit_hop_handoff` / `scripts/molten-hop.py`); verify with interlocutor `list` + `read` on `display:8/<uuid>/cursor` (generalize `display:<n>/<uuid>/cursor` for other Molten hosts). **¬** `cursor_bridge.spawn_tab` — that MCP op drives Glass sidebar UI (see `glass_services_js.py` focus-changing spawn) and steals focus. **¬** Glass sidebar select / `Input.*` focus steals during unattended automation. Preserve the operator’s **active tab and input focus** throughout. Address each house by its own verified **session UUID** and **mailbox** (`agent_id`, `thread_scope`, endpoint `subscribe` before tip wakes). If the native background route is unavailable, **stop and report the blocker to the house mailbox**. **Foreground selection requires a separate explicit operator request.**
 
 ## Operational binds
 
@@ -35,12 +35,12 @@ Create fresh tabs and hop successors **in the background** through Molten’s na
 | Identity | `CURSOR_CONVERSATION_ID` / `from_agent_id` on bus turns; claim `address.tab_url=cursor://agent/<uuid>` |
 | Wakes | Hop = unsubscribe predecessor ∧ successor `subscribe`; ¬ deliver closeouts to unsubscribed tips |
 | Bridge | `TAB_READY` after sidebar title matches `{mailbox} {slug}`; ¬ before rename |
-| Failure | Name Molten/CDP/subscription blocker; ¬ default to `spawn_tab` or foregrounding |
+| Failure | Stop; report blocker to house mailbox; ¬ `spawn_tab`, ¬ foregrounding, ¬ paste into operator tab |
 
 ## Forbidden
 
-- `cursor_bridge.spawn_tab` for unattended Molten mint/hop when `submit_hop_handoff` (or equivalent native API) is reachable
-- Foreground-selecting sidebar rows to spawn or hop when a native background path exists
+- `cursor_bridge.spawn_tab` for unattended automated Molten mint/hop
+- Foreground-selecting sidebar rows to spawn or hop during unattended automation
 - Reusing another house’s `agent_id` or mailbox subscription without rebind
 - `Input.*` CDP or IDE focus moves during unattended Molten automation
 - Posting `TAB_READY` before the verified sidebar title
