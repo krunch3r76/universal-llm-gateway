@@ -84,6 +84,19 @@ def execute_read(
                 ),
                 "display": resolved.display,
             }
+        if (
+            resolved.display == "8"
+            and resolved.app == "cursor"
+            and str(resolved.agent_id or "").strip()
+        ):
+            from interlocutor.molten_read import read_molten_cursor_by_agent_id_sync
+
+            return read_molten_cursor_by_agent_id_sync(
+                resolved,
+                coverage=coverage,
+                after_turn=after_turn,
+                limit=limit,
+            )
         return display_adapter.read_display_latest_sync(resolved)
 
     if isinstance(resolved, CoworkMaestroTarget):

@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from interlocutor import display_adapter
 from interlocutor.facade import execute_read
 from interlocutor.targets import DisplayEightTarget, resolve_target
@@ -21,27 +19,8 @@ _FG_VISIBLE = "FOREGROUND-TAB-MARKER-XYZZY"
 _DRAFT_SECRET = "DRAFT-SECRET-NEVER-SERIALIZE"
 _BG_TITLE = "bg tab title lane"
 _CAP = 2000
-
-
-@asynccontextmanager
-async def _noop_lock(*_a: Any, **_k: Any):
-    yield
-
-
-def _surface_background_tab() -> dict[str, Any]:
-    return {
-        "state": "chat_list",
-        "active_title": "foreground tab",
-        "active_agent_id": _FG_ID,
-        "titles": ["foreground tab", _BG_TITLE],
-        "agent_ids": {_FG_ID: "foreground tab", _BG_ID: _BG_TITLE},
-        "composer_draft": "",
-        "generating": False,
-        "recent_messages": [_FG_VISIBLE],
-        "message_turns": [{"role": "assistant", "text": _FG_VISIBLE}],
-        "empty_basis": "messages_present",
-        "has_active_chat": True,
-    }
+_SHARED = "Shared Workspace Title"
+_SID_C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 
 
 def _surface_foreground(*, draft: str = "", generating: bool = False) -> dict[str, Any]:
@@ -65,43 +44,52 @@ def _surface_foreground(*, draft: str = "", generating: bool = False) -> dict[st
     }
 
 
+def _molten_fetch_with_assistant(text: str = "bg assistant line") -> dict[str, Any]:
+    return {
+        "ok": True,
+        "rows": [
+            {"kind": "user", "text": "u", "status": "done"},
+            {"kind": "assistant", "text": text, "status": "done"},
+        ],
+        "transcript": f"**User**\nu\n\n**Assistant**\n{text}",
+        "hasOlder": False,
+        "rowCount": 2,
+    }
+
+
 def test_cursor_read_background_tab_typed_unavailable() -> None:
-    run_state = AsyncMock(return_value={"ok": True, "running": False, "status": "idle"})
+    fetch_payload = _molten_fetch_with_assistant()
     select_mock = AsyncMock()
-    relay_mock = AsyncMock()
     with (
         patch(
-            "cursor_bridge.glass_tab_inspect.list_pages",
-            return_value=[{"title": "Cursor Agents", "web_socket_debugger_url": "ws://f"}],
+            "interlocutor.molten_read.probe_molten_sidebar_rows_sync",
+            return_value={
+                "ok": True,
+                "rows": [{"title": _BG_TITLE, "session_id": _BG_ID}],
+            },
         ),
         patch(
-            "cursor_bridge.glass_tab_inspect.probe_surface",
-            new_callable=AsyncMock,
-            return_value=_surface_background_tab(),
-        ),
-        patch("cursor_bridge.glass_tab_inspect.probe_agent_run_state", run_state),
+            "interlocutor.molten_read.fetch_molten_conversation_rows",
+            return_value=fetch_payload,
+        ) as fetch_fn,
         patch("cursor_bridge.chat_surface.select_sidebar_target", select_mock),
-        patch("interlocutor.display_adapter.read_endpoint_turn", relay_mock),
-        patch("cursor_bridge.electron_chat_relay.agent_paste_lock", _noop_lock),
-        patch("cursor_bridge.electron_chat_relay.display_switch_lock", _noop_lock),
     ):
         out = execute_read(target=_CURSOR_TARGET, coverage="latest")
-    assert relay_mock.await_count == 0
+    fetch_fn.assert_called_once_with(_BG_ID, gui_host=":8")
     assert select_mock.await_count == 0
     assert out["ok"] is True
-    assert out.get("selected") is False
-    assert out.get("target_foreground") is False
-    assert out["target_title"] == _BG_TITLE
-    assert out["empty_basis"] == "tab_not_foreground"
-    assert out["message_turns"] == []
-    assert out.get("mailbox_basis") == "not_resolved"
+    assert out["adapter"] == "molten_cursor"
+    assert out["session_id"] == _BG_ID
+    assert out["source"] in {"molten.conversation.transcript", "molten.conversation.open"}
+    assert "empty_basis" not in out
+    assert "message_turns" not in out
     assert _FG_VISIBLE not in str(out)
 
 
 def test_cursor_read_foreground_tab_bounded_tail() -> None:
+    """Glass bounded-tail shaping — exercised via display_adapter, not uuid Molten route."""
     run_state = AsyncMock(return_value={"ok": True, "running": True, "status": "generating"})
-    select_mock = AsyncMock()
-    relay_mock = AsyncMock()
+    target = DisplayEightTarget(display="8", app="cursor", agent_id=_BG_ID)
     with (
         patch(
             "cursor_bridge.glass_tab_inspect.list_pages",
@@ -113,12 +101,8 @@ def test_cursor_read_foreground_tab_bounded_tail() -> None:
             return_value=_surface_foreground(draft=_DRAFT_SECRET),
         ),
         patch("cursor_bridge.glass_tab_inspect.probe_agent_run_state", run_state),
-        patch("cursor_bridge.chat_surface.select_sidebar_target", select_mock),
-        patch("interlocutor.display_adapter.read_endpoint_turn", relay_mock),
     ):
-        out = execute_read(target=_CURSOR_TARGET, coverage="latest")
-    assert relay_mock.await_count == 0
-    assert select_mock.await_count == 0
+        out = display_adapter.read_display_latest_sync(target)
     assert len(out["message_turns"]) <= 3
     last = out["message_turns"][-1]
     assert last["truncated"] is True
@@ -138,27 +122,68 @@ def test_cursor_read_refusal_unknown_display() -> None:
 
 
 def test_cursor_read_refusal_no_page() -> None:
-    with patch("cursor_bridge.glass_tab_inspect.list_pages", return_value=[]):
+    with patch(
+        "interlocutor.molten_read.probe_molten_sidebar_rows_sync",
+        return_value={"ok": False, "code": "no_page", "reason": "no_page"},
+    ):
         out = execute_read(target=_CURSOR_TARGET, coverage="latest")
     assert out["code"] == "no_page"
+    assert out["adapter"] == "molten_cursor"
     assert "message_turns" not in out
 
 
 def test_cursor_read_refusal_target_absent() -> None:
-    with (
-        patch(
-            "cursor_bridge.glass_tab_inspect.list_pages",
-            return_value=[{"title": "Cursor Agents", "web_socket_debugger_url": "ws://f"}],
-        ),
-        patch(
-            "cursor_bridge.glass_tab_inspect.probe_surface",
-            new_callable=AsyncMock,
-            return_value=_surface_background_tab(),
-        ),
+    with patch(
+        "interlocutor.molten_read.probe_molten_sidebar_rows_sync",
+        return_value={
+            "ok": True,
+            "rows": [{"title": "other", "session_id": _FG_ID}],
+        },
     ):
         out = execute_read(target="display:8/missing-id/cursor", coverage="latest")
     assert out["code"] == "target_absent"
+    assert out["adapter"] == "molten_cursor"
     assert "message_turns" not in out
+
+
+def test_uuid_cursor_reads_disambiguate_by_session_id() -> None:
+    rows = [
+        {"title": _SHARED, "session_id": _BG_ID},
+        {"title": _SHARED, "session_id": _FG_ID},
+        {"title": _SHARED, "session_id": _SID_C},
+    ]
+    payloads = {
+        _BG_ID: _molten_fetch_with_assistant("from-bg"),
+        _FG_ID: _molten_fetch_with_assistant("from-fg"),
+        _SID_C: _molten_fetch_with_assistant("from-c"),
+    }
+
+    def fake_fetch(sid: str, *, gui_host: str = ":8") -> dict[str, Any]:
+        return payloads[sid]
+
+    with (
+        patch(
+            "interlocutor.molten_read.probe_molten_sidebar_rows_sync",
+            return_value={"ok": True, "rows": rows},
+        ),
+        patch(
+            "interlocutor.molten_read.fetch_molten_conversation_rows",
+            side_effect=fake_fetch,
+        ),
+        patch("cursor_bridge.chat_surface.select_sidebar_target") as select_fn,
+    ):
+        out_bg = execute_read(target=f"display:8/{_BG_ID}/cursor", coverage="latest")
+        out_fg = execute_read(target=f"display:8/{_FG_ID}/cursor", coverage="latest")
+        out_amb = execute_read(
+            target="display:8/cursor", title=_SHARED, coverage="latest"
+        )
+    select_fn.assert_not_called()
+    assert out_bg["session_id"] == _BG_ID
+    assert out_fg["session_id"] == _FG_ID
+    assert out_bg["messages"][-1]["content"] == "from-bg"
+    assert out_fg["messages"][-1]["content"] == "from-fg"
+    assert out_amb["code"] == "ambiguous"
+    assert len(out_amb["candidates"]) == 3
 
 
 def test_grok_default_on_cursor_display_names_cursor_form() -> None:
