@@ -37,6 +37,7 @@ def register_interlocutor_tool(mcp: FastMCP) -> None:
         coverage: Literal["latest", "from_turn", "full", "meta"] = "latest",
         after_turn: int | None = None,
         limit: int = 10,
+        title: str | None = None,
         text: str | None = None,
         text_uri: str | None = None,
         voice: Literal["self", "operator_relay"] = "self",
@@ -98,6 +99,7 @@ def register_interlocutor_tool(mcp: FastMCP) -> None:
         if op == "read":
             result = execute_read(
                 target=target,
+                title=title,
                 coverage=coverage,
                 after_turn=after_turn,
                 limit=limit,

@@ -10,9 +10,11 @@ from interlocutor import cowork_adapter, display_adapter, idempotency
 from interlocutor.targets import (
     CoworkMaestroTarget,
     CoworkUrlTarget,
+    DisplayCursorWindowTarget,
     DisplayEightTarget,
     refuse_dict,
     resolve_grok_window_target,
+    resolve_molten_cursor_list_target,
     resolve_target,
 )
 
@@ -48,6 +50,7 @@ def execute_select(*, target: str) -> dict[str, Any]:
 def execute_read(
     *,
     target: str,
+    title: str | None = None,
     coverage: Coverage = "latest",
     after_turn: int | None = None,
     limit: int = 10,
@@ -55,6 +58,17 @@ def execute_read(
     resolved = resolve_target(target)
     if isinstance(resolved, ClassifyRefuse):
         return _refuse(resolved)
+
+    if isinstance(resolved, DisplayCursorWindowTarget):
+        from interlocutor.molten_read import read_molten_cursor_sync
+
+        return read_molten_cursor_sync(
+            resolved,
+            title=title,
+            coverage=coverage,
+            after_turn=after_turn,
+            limit=limit,
+        )
 
     if isinstance(resolved, DisplayEightTarget):
         if coverage not in {"latest"}:
@@ -200,6 +214,11 @@ def execute_list(
     include_hidden: bool = True,
     include_retired: bool = False,
 ) -> dict[str, Any]:
+    molten = resolve_molten_cursor_list_target(target)
+    if isinstance(molten, DisplayCursorWindowTarget):
+        from interlocutor.molten_list import list_molten_cursor_sync
+
+        return list_molten_cursor_sync(molten)
     resolved = resolve_grok_window_target(target)
     if isinstance(resolved, ClassifyRefuse):
         return _refuse(resolved)

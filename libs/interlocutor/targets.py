@@ -45,14 +45,40 @@ class DisplayGrokWindowTarget:
     app: str = "grok"
 
 
+@dataclass(frozen=True, slots=True)
+class DisplayCursorWindowTarget:
+    """Molten Cursor desk on display :8 — list/read by title (``display:8/cursor``)."""
+
+    kind: Literal["display_cursor_window"] = "display_cursor_window"
+    display: str = "8"
+    app: str = "cursor"
+
+
 def _grok_window_displays() -> frozenset[str]:
     displays = configured_grok_window_displays()
     return displays if displays else frozenset({"9", "10"})
 
 
 ResolvedTarget = (
-    CoworkMaestroTarget | CoworkUrlTarget | DisplayEightTarget | DisplayGrokWindowTarget
+    CoworkMaestroTarget
+    | CoworkUrlTarget
+    | DisplayEightTarget
+    | DisplayGrokWindowTarget
+    | DisplayCursorWindowTarget
 )
+
+
+def _parse_display_cursor_window(
+    parts: list[str], disp: str
+) -> DisplayCursorWindowTarget | None:
+    if disp != "8":
+        return None
+    if len(parts) != 2:
+        return None
+    token = parts[1].replace("_", "-").lower()
+    if token != "cursor":
+        return None
+    return DisplayCursorWindowTarget(display=disp)
 
 
 def _normalize_maestro(target: str) -> CoworkMaestroTarget | None:
@@ -75,6 +101,9 @@ def _parse_display_target(
             code="params_required", reason="display target needs :8/<agent_id>"
         )
     disp = parts[0].lstrip(":")
+    cursor_window = _parse_display_cursor_window(parts, disp)
+    if cursor_window is not None:
+        return cursor_window
     if allow_bare_grok_window and disp in _grok_window_displays():
         if len(parts) == 1:
             return DisplayGrokWindowTarget(display=disp)
@@ -92,6 +121,25 @@ def _parse_display_target(
     )
 
 
+def resolve_molten_cursor_list_target(
+    target: str,
+) -> DisplayCursorWindowTarget | ClassifyRefuse | None:
+    """Resolve ``display:8/cursor`` for Molten desk list/read-by-title."""
+    parsed = _parse_display_target(target.strip(), allow_bare_grok_window=False)
+    if parsed is None:
+        return ClassifyRefuse(
+            code="unsupported_target", reason=f"unsupported target: {target!r}"
+        )
+    if isinstance(parsed, ClassifyRefuse):
+        return parsed
+    if isinstance(parsed, DisplayCursorWindowTarget):
+        return parsed
+    return ClassifyRefuse(
+        code="unsupported_target",
+        reason="list on display :8 requires display:8/cursor",
+    )
+
+
 def resolve_grok_window_target(
     target: str,
 ) -> DisplayGrokWindowTarget | ClassifyRefuse | None:
@@ -103,6 +151,11 @@ def resolve_grok_window_target(
         )
     if isinstance(parsed, ClassifyRefuse):
         return parsed
+    if isinstance(parsed, DisplayCursorWindowTarget):
+        return ClassifyRefuse(
+            code="unsupported_target",
+            reason="spawn/select/list-grok requires a grok window display",
+        )
     if isinstance(parsed, DisplayGrokWindowTarget):
         return parsed
     allowed = ", ".join(
@@ -164,10 +217,12 @@ __all__ = [
     "MAESTRO_COWORK_PARENT_THREAD",
     "CoworkMaestroTarget",
     "CoworkUrlTarget",
+    "DisplayCursorWindowTarget",
     "DisplayEightTarget",
     "DisplayGrokWindowTarget",
     "ResolvedTarget",
     "refuse_dict",
     "resolve_grok_window_target",
+    "resolve_molten_cursor_list_target",
     "resolve_target",
 ]
