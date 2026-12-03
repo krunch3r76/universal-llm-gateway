@@ -1,0 +1,44 @@
+---
+description: Molten display :8 — create and hop Cursor tabs in the background; preserve operator focus (always-applied on headless Molten desk).
+alwaysApply: true
+rule_category: session
+apply_tier: required_gate
+trigger_match_terms:
+  - molten
+  - :8
+  - display 8
+  - spawn_tab
+  - hop
+  - background tab
+  - molten-hop
+  - desk-hop
+  - mailbox
+---
+# Molten background tab lifecycle (:8)
+
+Companion to `cursor-environment_ws.mdc` (Glass map). Step-by-step hop/mailbox procedure: skill `hop` · `scripts/molten-hop.py`. This rule states the invariant only — no transport changes here.
+
+## Gate
+
+`gui_host ∈ {":8", "8"} ∨ display="8" ∨ CDP http://127.0.0.1:9338 ⇒ bind`. Attended `orion-node` / `jupiter` Glass: follow `cursor_bridge` spawn/wake there; this background-tab bind targets the headless Molten desk unless the operator names foregrounding.
+
+## Invariant
+
+Create fresh tabs and hop successors **in the background** through Molten's native session interface (`cursor_bridge` spawn_tab / molten-hop handoff, Molten CDP `bridges.agents.*`, ¬ Glass sidebar select / `Input.*` focus steals). Preserve the operator's **active tab and input focus** throughout. Address each house by its own verified **session UUID** and **mailbox** (`agent_id`, `thread_scope`, endpoint `subscribe` before tip wakes). If background operation is unavailable, report the blocker — do not silently foreground or paste into the operator's tab. **Focus a tab only on explicit operator request.**
+
+## Operational binds
+
+| Concern | Bind |
+|---|---|
+| Mint / successor | Background via Molten native interface; mailbox rebind ≺ CONTINUITY `wake_tab` (skill `hop`) |
+| Identity | `CURSOR_CONVERSATION_ID` / `from_agent_id` on bus turns; claim `address.tab_url=cursor://agent/<uuid>` |
+| Wakes | Hop = unsubscribe predecessor ∧ successor `subscribe`; ¬ deliver closeouts to unsubscribed tips |
+| Bridge | `TAB_READY` after sidebar title matches `{mailbox} {slug}`; ¬ before rename |
+| Failure | Name CDP/display/subscription blocker; ¬ fall back to foregrounding another tab |
+
+## Forbidden
+
+- Foreground-selecting sidebar rows to spawn or hop when a background path exists
+- Reusing another house's `agent_id` or mailbox subscription without rebind
+- `Input.*` CDP or IDE focus moves during unattended Molten automation
+- Posting `TAB_READY` before the verified sidebar title
