@@ -129,10 +129,14 @@ def read_molten_cursor_sync(
         }
 
     dialogue, source = dialogue_messages_from_fetch(fetched)
-    idempotency.reconcile_after_read(session_id=session_id, messages=dialogue)
     dialogue, cap_meta = cap_dialogue_messages(dialogue, max_messages=None)
-    observed_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
     gaps = _gap_fields(fetched, cap_meta)
+    idempotency.reconcile_after_read(
+        session_id=session_id,
+        messages=dialogue,
+        read_complete=not gaps["coverage_gap"],
+    )
+    observed_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
     first_idx = -1
     last_idx = -1

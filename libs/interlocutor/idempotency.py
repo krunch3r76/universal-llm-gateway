@@ -194,6 +194,7 @@ def reconcile_after_read(
     *,
     session_id: str,
     messages: list[dict[str, Any]],
+    read_complete: bool = True,
 ) -> list[dict[str, Any]]:
     """Promote unknown molten steer slots when read proves commit, or clear them."""
     from interlocutor.molten_steer import count_user_text_matches
@@ -230,7 +231,7 @@ def reconcile_after_read(
                         "idempotency_key": store_key[1],
                     }
                 )
-            elif match_count <= baseline:
+            elif match_count <= baseline and read_complete:
                 del _STORE[store_key]
                 events.append(
                     {

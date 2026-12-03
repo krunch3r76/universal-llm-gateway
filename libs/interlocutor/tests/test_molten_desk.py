@@ -522,3 +522,185 @@ def test_reconcile_promote_and_clear() -> None:
         voice="self",
         title="T",
     ).get("action") == "proceed"
+
+
+def _molten_steer_patches(rows: list[dict], *, fetch_side_effect, send_res: dict):
+    return (
+        patch(
+            "interlocutor.molten_steer.probe_molten_sidebar_rows_sync",
+            return_value={"ok": True, "rows": rows},
+        ),
+        patch(
+            "interlocutor.molten_steer.fetch_molten_conversation_rows",
+            side_effect=fetch_side_effect,
+        ),
+        patch(
+            "interlocutor.molten_steer._eval_expression_sync",
+            return_value=send_res,
+        ),
+    )
+
+
+def test_steer_delayed_commit_within_poll_window() -> None:
+    from interlocutor.facade import execute_steer
+    from interlocutor import idempotency
+
+    idempotency.clear_for_tests()
+    body = "late commit"
+    rows = [{"title": "T", "session_id": _SID_A}]
+    post_attempt = {"n": 0}
+    sleeper_calls: list[float] = []
+
+    def fake_fetch(sid: str, *, gui_host: str = ":8") -> dict:
+        post_attempt["n"] += 1
+        if post_attempt["n"] <= 3:
+            return {"ok": True, "rows": [], "transcript": "", "hasOlder": False}
+        return {
+            "ok": True,
+            "rows": [{"kind": "user", "text": body, "status": "done"}],
+            "transcript": f"**User**\n{body}",
+            "hasOlder": False,
+        }
+
+    def fake_sleeper(seconds: float) -> None:
+        sleeper_calls.append(seconds)
+
+    p_probe, p_fetch, p_send = _molten_steer_patches(
+        rows,
+        fetch_side_effect=fake_fetch,
+        send_res={"ok": True, "delivered": True, "transport": "link_bridges"},
+    )
+    with p_probe, p_fetch, p_send, patch(
+        "interlocutor.molten_steer._confirm_sleeper", side_effect=fake_sleeper
+    ):
+        out = execute_steer(
+            target="display:8/cursor",
+            title="T",
+            text=body,
+            idempotency_key="delayed",
+        )
+    assert out["code"] == "committed"
+    assert out["commit_verified"] is True
+    assert out["post_match_count"] == 1
+    assert sleeper_calls == [0.5, 0.5]
+
+
+def test_steer_no_commit_in_window_tombstones_unknown() -> None:
+    from interlocutor.facade import execute_steer
+    from interlocutor import idempotency
+
+    idempotency.clear_for_tests()
+    rows = [{"title": "T", "session_id": _SID_A}]
+    empty = {"ok": True, "rows": [], "transcript": "", "hasOlder": False}
+
+    def baseline_then_empty(sid: str, *, gui_host: str = ":8") -> dict:
+        return empty
+
+    p_probe, p_fetch, p_send = _molten_steer_patches(
+        rows,
+        fetch_side_effect=baseline_then_empty,
+        send_res={"ok": True, "delivered": True},
+    )
+    with p_probe, p_fetch, p_send, patch("interlocutor.molten_steer._confirm_sleeper"):
+        out = execute_steer(
+            target="display:8/cursor",
+            title="T",
+            text="never lands",
+            idempotency_key="nocommit",
+        )
+        second = execute_steer(
+            target="display:8/cursor",
+            title="T",
+            text="never lands",
+            idempotency_key="nocommit",
+        )
+    assert out["code"] == "delivery_unconfirmed"
+    assert out["delivered"] is True
+    assert second["code"] == "idempotency_unknown"
+
+
+def test_steer_same_key_duplicate_after_window_commit() -> None:
+    from interlocutor.facade import execute_steer
+    from interlocutor import idempotency
+
+    idempotency.clear_for_tests()
+    body = "dup body"
+    rows = [{"title": "T", "session_id": _SID_A}]
+    committed = {
+        "ok": True,
+        "rows": [{"kind": "user", "text": body, "status": "done"}],
+        "transcript": f"**User**\n{body}",
+        "hasOlder": False,
+    }
+    n = {"c": 0}
+
+    def fetch_fn(sid: str, *, gui_host: str = ":8") -> dict:
+        n["c"] += 1
+        if n["c"] == 1:
+            return {"ok": True, "rows": [], "transcript": "", "hasOlder": False}
+        return committed
+
+    p_probe, p_fetch, p_send = _molten_steer_patches(
+        rows,
+        fetch_side_effect=fetch_fn,
+        send_res={"ok": True, "delivered": True},
+    )
+    with p_probe, p_fetch, p_send, patch("interlocutor.molten_steer._confirm_sleeper"):
+        first = execute_steer(
+            target="display:8/cursor",
+            title="T",
+            text=body,
+            idempotency_key="dupk",
+        )
+        second = execute_steer(
+            target="display:8/cursor",
+            title="T",
+            text=body,
+            idempotency_key="dupk",
+        )
+    assert first["commit_verified"] is True
+    assert second.get("duplicate") is True
+
+
+def test_reconcile_partial_read_does_not_clear_unknown() -> None:
+    from interlocutor import idempotency
+
+    idempotency.clear_for_tests()
+    idempotency.reserve(
+        target="display:8/cursor",
+        idempotency_key="partial",
+        text="still unknown",
+        voice="self",
+        title="T",
+    )
+    idempotency.settle(
+        target="display:8/cursor",
+        idempotency_key="partial",
+        text="still unknown",
+        voice="self",
+        title="T",
+        receipt={
+            "ok": False,
+            "adapter": "molten_cursor",
+            "session_id": _SID_A,
+            "baseline_match_count": 0,
+            "steer_text": "still unknown",
+            "delivered": True,
+        },
+    )
+    events = idempotency.reconcile_after_read(
+        session_id=_SID_A,
+        messages=[{"role": "assistant", "content": "nope"}],
+        read_complete=False,
+    )
+    assert events == []
+    assert (
+        idempotency.reserve(
+            target="display:8/cursor",
+            idempotency_key="partial",
+            text="still unknown",
+            voice="self",
+            title="T",
+        ).get("action")
+        == "tombstone"
+    )

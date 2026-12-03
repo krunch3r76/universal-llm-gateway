@@ -39,10 +39,17 @@ DEFAULT_MAX_DIALOGUE_MESSAGES = 80
 def _row_to_message(row: dict[str, Any]) -> dict[str, Any] | None:
     kind = str(row.get("kind") or "").strip().lower()
     text = str(row.get("text") or "")
+    mid = row.get("messageId") or row.get("message_id") or row.get("id")
     if kind == "user":
-        return {"role": "user", "content": text}
+        msg: dict[str, Any] = {"role": "user", "content": text}
+        if mid is not None:
+            msg["message_id"] = str(mid)
+        return msg
     if kind == "assistant":
-        return {"role": "assistant", "content": text}
+        msg = {"role": "assistant", "content": text}
+        if mid is not None:
+            msg["message_id"] = str(mid)
+        return msg
     return None
 
 
@@ -264,11 +271,16 @@ _FETCH_ROWS_JS = r"""
     transcript,
     transcriptChars: transcript.length,
     transcriptError,
-    rows: rows.map((r) => ({
-      kind: r && r.kind,
-      text: String((r && r.text) || ''),
-      status: r && r.status,
-    })),
+    rows: rows.map((r) => {
+      const base = {
+        kind: r && r.kind,
+        text: String((r && r.text) || ''),
+        status: r && r.status,
+      };
+      const mid = (r && (r.messageId != null ? r.messageId : r.id));
+      if (mid != null) base.id = mid;
+      return base;
+    }),
   };
 })()
 """

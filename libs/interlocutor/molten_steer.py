@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+import time
+from typing import Any, Callable
+
+_CONFIRM_POLL_ATTEMPTS = 4
+_CONFIRM_POLL_SLEEP_S = 0.5
+_confirm_sleeper: Callable[[float], None] = time.sleep
 
 from cursor_bridge.molten_composer_submit_js import send_message_wake_expression
 from cursor_bridge.molten_transcript_export import (
@@ -23,6 +28,43 @@ def _eval_expression_sync(expression: str) -> Any:
     import asyncio
 
     return asyncio.run(_eval_on_gui(":8", expression, 20.0))
+
+
+def fetch_commit_proof_incomplete(
+    fetched: dict[str, Any],
+    dialogue: list[dict[str, Any]],
+    source: str,
+) -> bool:
+    """True when this fetch cannot decisively prove or disprove commit."""
+    if not isinstance(fetched, dict) or fetched.get("ok") is False:
+        return True
+    if fetched.get("transcriptError"):
+        return True
+    if (
+        bool(fetched.get("hasOlder"))
+        and source == "molten.conversation.open"
+        and not dialogue
+    ):
+        return True
+    return False
+
+
+def commit_proven_in_dialogue(
+    dialogue: list[dict[str, Any]],
+    *,
+    body: str,
+    baseline_count: int,
+    receipt_message_id: Any,
+) -> tuple[bool, int]:
+    post_count = count_user_text_matches(dialogue, body)
+    if post_count > baseline_count:
+        return True, post_count
+    if receipt_message_id is not None:
+        want = str(receipt_message_id)
+        for msg in dialogue:
+            if str(msg.get("message_id") or "") == want:
+                return True, post_count
+    return False, post_count
 
 
 def count_user_text_matches(
@@ -154,13 +196,25 @@ def steer_molten_cursor_sync(
             "steer_text": body,
         }
 
-    post_fetched = fetch_molten_conversation_rows(recheck_sid, gui_host=":8")
+    receipt_message_id = send_res.get("message_id")
     commit_verified = False
     post_count = baseline_count
-    if isinstance(post_fetched, dict) and post_fetched.get("ok") is not False:
-        dialogue, _source = dialogue_messages_from_fetch(post_fetched)
-        post_count = count_user_text_matches(dialogue, body)
-        commit_verified = post_count > baseline_count
+    for attempt in range(_CONFIRM_POLL_ATTEMPTS):
+        post_fetched = fetch_molten_conversation_rows(recheck_sid, gui_host=":8")
+        if isinstance(post_fetched, dict) and post_fetched.get("ok") is not False:
+            dialogue, source = dialogue_messages_from_fetch(post_fetched)
+            if not fetch_commit_proof_incomplete(post_fetched, dialogue, source):
+                proven, post_count = commit_proven_in_dialogue(
+                    dialogue,
+                    body=body,
+                    baseline_count=baseline_count,
+                    receipt_message_id=receipt_message_id,
+                )
+                if proven:
+                    commit_verified = True
+                    break
+        if attempt < _CONFIRM_POLL_ATTEMPTS - 1:
+            _confirm_sleeper(_CONFIRM_POLL_SLEEP_S)
 
     delivered = bool(send_res.get("delivered"))
     ok = commit_verified
