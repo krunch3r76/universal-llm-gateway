@@ -21,7 +21,7 @@ from interlocutor.molten_read import (
     normalize_molten_title,
     resolve_title_to_session,
 )
-from interlocutor.targets import DisplayCursorWindowTarget
+from interlocutor.targets import DisplayCursorWindowTarget, DisplayEightTarget
 
 
 def _eval_expression_sync(expression: str) -> Any:
@@ -89,6 +89,127 @@ def _baseline_user_match_count(session_id: str, body: str) -> tuple[int, dict[st
         }
     dialogue, _source = dialogue_messages_from_fetch(fetched)
     return count_user_text_matches(dialogue, body), None
+
+
+def _session_present_on_molten_sidebar(session_id: str) -> dict[str, Any]:
+    """Refuse when *session_id* is absent from the latest :8 sidebar probe."""
+    sid = str(session_id or "").strip()
+    if not sid:
+        return {
+            "ok": False,
+            "code": "agent_id_required",
+            "reason": "display:8 steer requires session_id",
+        }
+    probe = probe_molten_sidebar_rows_sync(gui_host=":8")
+    if probe.get("ok") is not True:
+        code = str(probe.get("code") or probe.get("reason") or "probe_failed")
+        return {
+            "ok": False,
+            "code": code,
+            "reason": str(probe.get("reason") or code),
+        }
+    rows = list(probe.get("rows") or [])
+    present = any(
+        isinstance(row, dict) and str(row.get("session_id") or "").strip() == sid
+        for row in rows
+    )
+    if not present:
+        return {
+            "ok": False,
+            "code": "target_absent",
+            "reason": f"session_id {sid!r} not in Molten sidebar",
+        }
+    return {"ok": True, "session_id": sid}
+
+
+def _molten_send_and_confirm_commit(
+    session_id: str,
+    *,
+    body: str,
+    voice: str,
+    display: str,
+    baseline_count: int,
+    grant: str | None = None,
+    authorization_source: str | None = None,
+    title: str | None = None,
+) -> dict[str, Any]:
+    """Shared sendMessage path with bounded transcript confirmation."""
+    recheck_sid = session_id
+    try:
+        expression = send_message_wake_expression(body, recheck_sid)
+        send_res = _eval_expression_sync(expression)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "code": "unknown",
+            "reason": type(exc).__name__,
+            "delivered": False,
+            "pasted": False,
+            "adapter": "molten_cursor",
+            "display": display,
+            "session_id": recheck_sid,
+            "baseline_match_count": baseline_count,
+            "steer_text": body,
+        }
+
+    if not isinstance(send_res, dict) or send_res.get("ok") is not True:
+        return {
+            "ok": False,
+            "code": str((send_res or {}).get("reason") or "send_rejected"),
+            "reason": str((send_res or {}).get("reason") or "send_rejected"),
+            "delivered": bool((send_res or {}).get("delivered")),
+            "pasted": False,
+            "adapter": "molten_cursor",
+            "display": display,
+            "session_id": recheck_sid,
+            "baseline_match_count": baseline_count,
+            "steer_text": body,
+        }
+
+    receipt_message_id = send_res.get("message_id")
+    commit_verified = False
+    post_count = baseline_count
+    for attempt in range(_CONFIRM_POLL_ATTEMPTS):
+        post_fetched = fetch_molten_conversation_rows(recheck_sid, gui_host=":8")
+        if isinstance(post_fetched, dict) and post_fetched.get("ok") is not False:
+            dialogue, source = dialogue_messages_from_fetch(post_fetched)
+            if not fetch_commit_proof_incomplete(post_fetched, dialogue, source):
+                proven, post_count = commit_proven_in_dialogue(
+                    dialogue,
+                    body=body,
+                    baseline_count=baseline_count,
+                    receipt_message_id=receipt_message_id,
+                )
+                if proven:
+                    commit_verified = True
+                    break
+        if attempt < _CONFIRM_POLL_ATTEMPTS - 1:
+            _confirm_sleeper(_CONFIRM_POLL_SLEEP_S)
+
+    delivered = bool(send_res.get("delivered"))
+    ok = commit_verified
+    out: dict[str, Any] = {
+        "ok": ok,
+        "code": "committed" if commit_verified else "delivery_unconfirmed",
+        "reason": "committed" if commit_verified else "delivery_unconfirmed",
+        "delivered": delivered,
+        "pasted": False,
+        "adapter": "molten_cursor",
+        "display": display,
+        "session_id": recheck_sid,
+        "voice": voice,
+        "grant": grant,
+        "authorization_source": authorization_source,
+        "baseline_match_count": baseline_count,
+        "post_match_count": post_count,
+        "commit_verified": commit_verified,
+        "steer_text": body,
+        "transport": send_res.get("transport"),
+        "message_id": send_res.get("message_id"),
+    }
+    if title is not None:
+        out["title"] = title
+    return out
 
 
 def steer_molten_cursor_sync(
@@ -165,82 +286,102 @@ def steer_molten_cursor_sync(
             "baseline_match_count": baseline_count,
         }
 
-    try:
-        expression = send_message_wake_expression(body, recheck_sid)
-        send_res = _eval_expression_sync(expression)
-    except Exception as exc:
+    return _molten_send_and_confirm_commit(
+        recheck_sid,
+        body=body,
+        voice=voice,
+        display=target.display,
+        baseline_count=baseline_count,
+        grant=grant,
+        authorization_source=authorization_source,
+        title=str(resolved.get("title") or title_s),
+    )
+
+
+def steer_molten_cursor_by_session_id_sync(
+    target: DisplayEightTarget,
+    *,
+    body: str,
+    voice: str,
+    grant: str | None = None,
+    authorization_source: str | None = None,
+) -> dict[str, Any]:
+    """Steer ``display:8/<session_id>/cursor`` without Glass paste/select."""
+    session_id = str(target.agent_id or "").strip()
+    if not session_id:
         return {
             "ok": False,
-            "code": "unknown",
-            "reason": type(exc).__name__,
+            "code": "agent_id_required",
+            "reason": "display:8 steer requires session_id",
             "delivered": False,
             "pasted": False,
             "adapter": "molten_cursor",
             "display": target.display,
-            "session_id": recheck_sid,
-            "baseline_match_count": baseline_count,
-            "steer_text": body,
         }
 
-    if not isinstance(send_res, dict) or send_res.get("ok") is not True:
+    present = _session_present_on_molten_sidebar(session_id)
+    if present.get("ok") is not True:
         return {
-            "ok": False,
-            "code": str((send_res or {}).get("reason") or "send_rejected"),
-            "reason": str((send_res or {}).get("reason") or "send_rejected"),
-            "delivered": bool((send_res or {}).get("delivered")),
+            **present,
+            "delivered": False,
             "pasted": False,
             "adapter": "molten_cursor",
             "display": target.display,
-            "session_id": recheck_sid,
-            "baseline_match_count": baseline_count,
-            "steer_text": body,
         }
 
-    receipt_message_id = send_res.get("message_id")
-    commit_verified = False
-    post_count = baseline_count
-    for attempt in range(_CONFIRM_POLL_ATTEMPTS):
-        post_fetched = fetch_molten_conversation_rows(recheck_sid, gui_host=":8")
-        if isinstance(post_fetched, dict) and post_fetched.get("ok") is not False:
-            dialogue, source = dialogue_messages_from_fetch(post_fetched)
-            if not fetch_commit_proof_incomplete(post_fetched, dialogue, source):
-                proven, post_count = commit_proven_in_dialogue(
-                    dialogue,
-                    body=body,
-                    baseline_count=baseline_count,
-                    receipt_message_id=receipt_message_id,
-                )
-                if proven:
-                    commit_verified = True
-                    break
-        if attempt < _CONFIRM_POLL_ATTEMPTS - 1:
-            _confirm_sleeper(_CONFIRM_POLL_SLEEP_S)
+    baseline_count, fetch_err = _baseline_user_match_count(session_id, body)
+    if fetch_err is not None:
+        return {
+            **fetch_err,
+            "session_id": session_id,
+            "delivered": False,
+            "pasted": False,
+            "adapter": "molten_cursor",
+            "display": target.display,
+            "baseline_match_count": baseline_count,
+        }
 
-    delivered = bool(send_res.get("delivered"))
-    ok = commit_verified
-    return {
-        "ok": ok,
-        "code": "committed" if commit_verified else "delivery_unconfirmed",
-        "reason": "committed" if commit_verified else "delivery_unconfirmed",
-        "delivered": delivered,
-        "pasted": False,
-        "adapter": "molten_cursor",
-        "display": target.display,
-        "session_id": recheck_sid,
-        "title": resolved.get("title"),
-        "voice": voice,
-        "grant": grant,
-        "authorization_source": authorization_source,
-        "baseline_match_count": baseline_count,
-        "post_match_count": post_count,
-        "commit_verified": commit_verified,
-        "steer_text": body,
-        "transport": send_res.get("transport"),
-        "message_id": send_res.get("message_id"),
-    }
+    recheck = _session_present_on_molten_sidebar(session_id)
+    if recheck.get("ok") is not True:
+        return {
+            **recheck,
+            "delivered": False,
+            "pasted": False,
+            "adapter": "molten_cursor",
+            "display": target.display,
+            "baseline_match_count": baseline_count,
+        }
+    recheck_sid = str(recheck["session_id"])
+    if recheck_sid != session_id:
+        return {
+            "ok": False,
+            "code": "target_mismatch",
+            "reason": "session_id changed before send",
+            "session_id": session_id,
+            "expected_session_id": session_id,
+            "resolved_session_id": recheck_sid,
+            "delivered": False,
+            "pasted": False,
+            "adapter": "molten_cursor",
+            "display": target.display,
+            "baseline_match_count": baseline_count,
+        }
+
+    return _molten_send_and_confirm_commit(
+        recheck_sid,
+        body=body,
+        voice=voice,
+        display=target.display,
+        baseline_count=baseline_count,
+        grant=grant,
+        authorization_source=authorization_source,
+    )
 
 
 __all__ = [
+    "commit_proven_in_dialogue",
     "count_user_text_matches",
+    "fetch_commit_proof_incomplete",
+    "steer_molten_cursor_by_session_id_sync",
     "steer_molten_cursor_sync",
 ]

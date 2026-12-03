@@ -704,3 +704,119 @@ def test_reconcile_partial_read_does_not_clear_unknown() -> None:
         ).get("action")
         == "tombstone"
     )
+
+
+def test_steer_display_8_session_id_uses_molten_path() -> None:
+    from interlocutor import idempotency
+    from interlocutor.facade import execute_steer
+
+    idempotency.clear_for_tests()
+    body = "session-id steer body"
+    rows = [{"title": "T", "session_id": _SID_A}]
+
+    with patch(
+        "interlocutor.display_adapter.steer_display_sync",
+        side_effect=AssertionError("must not use Glass paste path"),
+    ):
+        with patch(
+            "interlocutor.molten_steer.probe_molten_sidebar_rows_sync",
+            return_value={"ok": True, "rows": rows},
+        ):
+            with patch(
+                "interlocutor.molten_steer.fetch_molten_conversation_rows",
+                side_effect=[
+                    {"ok": True, "rows": [], "transcript": "", "hasOlder": False},
+                    {
+                        "ok": True,
+                        "rows": [{"kind": "user", "text": body, "status": "done"}],
+                        "transcript": f"**User**\n{body}",
+                        "hasOlder": False,
+                    },
+                ],
+            ):
+                with patch(
+                    "interlocutor.molten_steer.dialogue_messages_from_fetch",
+                    side_effect=[
+                        ([], "molten.conversation.open"),
+                        (
+                            [{"role": "user", "content": body}],
+                            "molten.conversation.transcript",
+                        ),
+                    ],
+                ):
+                    with patch(
+                        "interlocutor.molten_steer._eval_expression_sync",
+                        return_value={"ok": True, "delivered": True},
+                    ):
+                        out = execute_steer(
+                            target=f"display:8/{_SID_A}/cursor",
+                            text=body,
+                        )
+    assert out["adapter"] == "molten_cursor"
+    assert out["commit_verified"] is True
+    assert out["session_id"] == _SID_A
+
+
+def test_steer_session_id_absent_refuses_before_send() -> None:
+    from interlocutor.facade import execute_steer
+
+    with patch(
+        "interlocutor.molten_steer.probe_molten_sidebar_rows_sync",
+        return_value={"ok": True, "rows": []},
+    ):
+        out = execute_steer(
+            target=f"display:8/{_SID_A}/cursor",
+            text="nope",
+        )
+    assert out["code"] == "target_absent"
+    assert out.get("delivered") is False
+
+
+def test_steer_session_id_duplicate_returns_receipt() -> None:
+    from interlocutor import idempotency
+    from interlocutor.facade import execute_steer
+
+    idempotency.clear_for_tests()
+    body = "dup steer"
+    rows = [{"title": "T", "session_id": _SID_A}]
+    receipt = {
+        "ok": True,
+        "adapter": "molten_cursor",
+        "commit_verified": True,
+        "delivered": True,
+        "session_id": _SID_A,
+    }
+
+    with patch(
+        "interlocutor.molten_steer.probe_molten_sidebar_rows_sync",
+        return_value={"ok": True, "rows": rows},
+    ):
+        with patch(
+            "interlocutor.molten_steer.fetch_molten_conversation_rows",
+            return_value={"ok": True, "rows": [], "transcript": "", "hasOlder": False},
+        ):
+            with patch(
+                "interlocutor.molten_steer.dialogue_messages_from_fetch",
+                return_value=([], "molten.conversation.open"),
+            ):
+                with patch(
+                    "interlocutor.molten_steer._eval_expression_sync",
+                    return_value={"ok": True, "delivered": True},
+                ):
+                    with patch(
+                        "interlocutor.molten_steer._molten_send_and_confirm_commit",
+                        return_value=receipt,
+                    ):
+                        first = execute_steer(
+                            target=f"display:8/{_SID_A}/cursor",
+                            text=body,
+                            idempotency_key="sid-dup",
+                        )
+    assert first["commit_verified"] is True
+    second = execute_steer(
+        target=f"display:8/{_SID_A}/cursor",
+        text=body,
+        idempotency_key="sid-dup",
+    )
+    assert second.get("duplicate") is True
+    assert second["commit_verified"] is True

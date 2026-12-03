@@ -194,14 +194,31 @@ def execute_steer(
                 authorization_source=authorization_source,
             )
         elif isinstance(resolved, DisplayEightTarget):
-            result = display_adapter.steer_display_sync(
-                resolved,
-                text=body,
-                voice=voice_s,
-                grant=grant,
-                authorization_source=authorization_source,
-                scope=scope,
-            )
+            if (
+                resolved.display == "8"
+                and resolved.app == "cursor"
+                and str(resolved.agent_id or "").strip()
+            ):
+                from interlocutor.molten_steer import (
+                    steer_molten_cursor_by_session_id_sync,
+                )
+
+                result = steer_molten_cursor_by_session_id_sync(
+                    resolved,
+                    body=body,
+                    voice=voice_s,
+                    grant=grant,
+                    authorization_source=authorization_source,
+                )
+            else:
+                result = display_adapter.steer_display_sync(
+                    resolved,
+                    text=body,
+                    voice=voice_s,
+                    grant=grant,
+                    authorization_source=authorization_source,
+                    scope=scope,
+                )
         elif isinstance(resolved, CoworkMaestroTarget):
             result = cowork_adapter.followup(
                 prompt_text=body,
