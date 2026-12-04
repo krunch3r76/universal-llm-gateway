@@ -42,6 +42,6 @@ recency.
 
 ## Relationship to the close side
 The closing session is server-enforced to include the anchor
-(`handoff.missing_transcript_anchor` 422 — see `/session-end` Step 6b). This
+(`handoff.missing_transcript_anchor` 422 — see `session-close.mdc` Step **6b**). This
 command is the matched pickup half: the close guarantees the anchor exists; this
 guarantees the next session reads it first.

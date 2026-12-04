@@ -14,8 +14,8 @@ from ._oc_knowledge_templates import (
 # ── Per-agent addenda ───────────────────────────────────────────────────────
 
 CURSOR_LOCAL_ENFORCEMENT = """\
-Cursor's local enforcement surfaces (`.cursor/commands/session-end.md`, \
-`.cursor/rules/session-close.mdc`) implement the canonical protocol."""
+Cursor's local enforcement surfaces (`.cursor/rules/session-close.mdc`; \
+operator may type `/session-end` as close intent) implement the canonical protocol."""
 
 WEB_TRANSCRIPT_PREPROCESSING = """\
 On claude-web, skill bodies arrive when you Use the `<slug>` skill — do NOT fs-read skill bodies.
