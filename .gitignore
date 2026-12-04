@@ -27,6 +27,10 @@ Thumbs.db
 *.log
 *.sqlite
 *.db
+*.db-shm
+*.db-wal
+# Ad-hoc DB snapshots at repo root (use tmp/backups/ or host paths outside git)
+/backups/
 .pytest_cache/
 .coverage
 htmlcov/
