@@ -155,7 +155,9 @@ def test_torn_tail_then_unrelated_append_log_parses_both_sides(
             "attachment_observed",
             {"registration_id": f"rc2-valid-{i}", "i": i},
         )
-    partial = '{"event": "attachment_bound", "registration_id": "rc2-torn", "ts": 1.0, "pa'
+    partial = (
+        '{"event": "attachment_bound", "registration_id": "rc2-torn", "ts": 1.0, "pa'
+    )
     with log.open("ab") as fh:
         fh.write(partial.encode("utf-8"))
     store.append_log(

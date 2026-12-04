@@ -416,7 +416,9 @@ def activate_allocating_row(
         current = dict(current)
         current["status"] = "active"
         current["chrome_pid"] = chrome_pid
-        ident = __import__("claude_bundles.cdp_lane", fromlist=["launch_identity"]).launch_identity(chrome_pid)
+        ident = __import__(
+            "claude_bundles.cdp_lane", fromlist=["launch_identity"]
+        ).launch_identity(chrome_pid)
         current["root_starttime_ticks"] = ident.get("root_starttime_ticks")
         current["scope_unit"] = ident.get("scope_unit")
         active[registration_id] = current
@@ -459,7 +461,6 @@ def _finish_reserved_launch(
             is_busy=is_busy,
         )
         raise AdmissionRejected("browser admission preflight rejected", data=dict(pf))
-
 
     try:
         if launch:
@@ -646,7 +647,9 @@ def register_lane(
     ``parent_thread`` is the bus private-request lane (not SDK ``nest_under``).
     """
     if storage_refused("register_lane"):
-        raise StorageUnavailable("profile volume sentinel absent: register_lane refused")
+        raise StorageUnavailable(
+            "profile volume sentinel absent: register_lane refused"
+        )
 
     if not holder or not str(holder).strip():
         raise RegistryError("holder is required")
@@ -802,7 +805,9 @@ def deregister_lane(
                     return
                 port = int(row["port"])
                 if listen(port):
-                    __import__("claude_bundles.cdp_lane", fromlist=["verified_stop"]).verified_stop(row)
+                    __import__(
+                        "claude_bundles.cdp_lane", fromlist=["verified_stop"]
+                    ).verified_stop(row)
             _release_driver_lock(registration_id)
             return
         if status == STATUS_DORMANT:
@@ -843,7 +848,9 @@ def deregister_lane(
                 _store.write_active(active)
                 _release_driver_lock(registration_id)
                 return
-            __import__("claude_bundles.cdp_lane", fromlist=["verified_stop"]).verified_stop(row)
+            __import__(
+                "claude_bundles.cdp_lane", fromlist=["verified_stop"]
+            ).verified_stop(row)
 
         row = dict(row)
         if error_release:
@@ -959,7 +966,9 @@ def detach(registration_id: str, *, reason: str) -> dict[str, Any]:
             and listen(port)
             and not _another_row_shares_port()
         ):
-            __import__("claude_bundles.cdp_lane", fromlist=["verified_stop"]).verified_stop(row)
+            __import__(
+                "claude_bundles.cdp_lane", fromlist=["verified_stop"]
+            ).verified_stop(row)
             listener_killed = True
         profile_outcome = (
             "skipped_tab_row"

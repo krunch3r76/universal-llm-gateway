@@ -652,7 +652,11 @@ def test_launch_failure_rolls_back_allocating(
         if path.is_dir() and not path.is_symlink():
             for child in sorted(path.rglob("*")):
                 cst = os.lstat(child)
-                blob = child.read_bytes() if child.is_file() and not child.is_symlink() else b""
+                blob = (
+                    child.read_bytes()
+                    if child.is_file() and not child.is_symlink()
+                    else b""
+                )
                 files.append(
                     (
                         child.relative_to(path).as_posix(),
@@ -788,7 +792,9 @@ def test_launch_failure_rolls_back_allocating(
         for p in Path(reg.RECLAIM_TRASH_DIR).iterdir()
         if p.name != suffix
     )
-    assert any(getattr(event, "signal", None) == "cdp.port.alloc_failed" for event in events)
+    assert any(
+        getattr(event, "signal", None) == "cdp.port.alloc_failed" for event in events
+    )
 
 
 def test_register_lane_mints_at_sixty_three_of_sixty_four_x_clients(
@@ -1446,6 +1452,7 @@ def test_rc1_prune_keeps_live_active_child(
     listen_ports: set[int] = {9224}
 
     monkeypatch.setattr(reg.cdp_lane, "is_listening", lambda port: port in listen_ports)
+
     async def _fake_seal(_rid: str) -> None:
         return None
 

@@ -99,8 +99,8 @@ def project_fold_tail() -> ProjectionPass:
     cursor to the last newline, parses only those rows, appends the ones whose
     ``event`` is in ``FOLD_EVENTS`` to ``attachment_fold.jsonl``, then advances the
     cursor. A cursor beyond the current journal size, or a missing projection,
-    triggers a rebuild from offset 0. Raises ``json.JSONDecodeError`` on a corrupt
-    tail line, leaving the cursor before it (same failure the full reader had).
+    triggers a rebuild from offset 0. Corrupt JSON lines in the tail are skipped
+    and logged; a torn line without a trailing newline is left for the next pass.
     Returns the pass receipt so callers and tests can assert what was read.
     """
     log = _store.REGISTRY_LOG
