@@ -56,7 +56,13 @@ _JOIN_UNHELD_ALIVE_GRACE_S = 2 * cdp_lane._LAUNCH_WAIT_S
 
 
 def _reclaim_row_reg_profile(row: dict[str, Any]) -> None:
-    """Move a minted ``reg-`` profile dir to trash when rollbacking or reclaiming a row."""
+    """Move a minted ``reg-`` profile dir to trash when rollbacking or reclaiming a row.
+
+      Runs outside ``ports_lock`` after the row is removed from ``active.json``.
+    A concurrent ``reserve_allocating_row`` may reuse the same ``reg-*`` suffix
+      before ``shutil.move`` finishes; ``assert_profile_suffix_available`` only
+      blocks a second live row, not this filesystem window (pre-existing race).
+    """
     suffix = str(row.get("profile_suffix") or "")
     profile_path = Path(str(row.get("profile") or ""))
     if suffix.startswith("reg-") and profile_path.exists():
