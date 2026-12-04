@@ -596,6 +596,15 @@ def test_select_free_skips_excluded_and_listening() -> None:
     assert port == 9225
 
 
+def test_unheld_allocating_join_exceeded_lazy_export() -> None:
+    from claude_bundles.cdp_registry import UnheldAllocatingJoinExceeded
+    from claude_bundles.cdp_registry import lifecycle as lc
+    from claude_bundles.cdp_registry.models import RegistryError
+
+    assert UnheldAllocatingJoinExceeded is lc.UnheldAllocatingJoinExceeded
+    assert isinstance(UnheldAllocatingJoinExceeded("join wait"), RegistryError)
+
+
 def test_launch_failure_rolls_back_allocating(
     g1_registry_isolation, monkeypatch: pytest.MonkeyPatch
 ) -> None:

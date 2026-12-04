@@ -58,7 +58,7 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "SeatContended": (".models", "SeatContended"),
     "RegistryError": (".models", "RegistryError"),
     "JoinedReentryExhausted": (".models", "JoinedReentryExhausted"),
-    "UnheldAllocatingJoinExceeded": (".lifecycle", "UnheldAllocatingJoinExceeded"),
+    "UnheldAllocatingJoinExceeded": (".models", "UnheldAllocatingJoinExceeded"),
     "RegistryExhaustedError": (".models", "RegistryExhaustedError"),
     "STALE_ACTIVE_TTL_S": (".models", "STALE_ACTIVE_TTL_S"),
     "STATUS_DORMANT": (".models", "STATUS_DORMANT"),

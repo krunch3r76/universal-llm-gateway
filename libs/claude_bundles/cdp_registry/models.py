@@ -187,9 +187,7 @@ def account_is_signed_in(account_id: str | None) -> bool:
 ACCOUNTS_CONFIG_PATH = (
     Path(__file__).resolve().parents[3] / "config" / "cdp" / "accounts.yaml"
 )
-_VALID_DISPLAY_KINDS = frozenset(
-    {"cdp_default", "messages", "cdp_account", "cursor"}
-)
+_VALID_DISPLAY_KINDS = frozenset({"cdp_default", "messages", "cdp_account", "cursor"})
 _FORBIDDEN_ACCOUNT_MAP_DISPLAYS = frozenset({":1", ":2", ":3", ":8"})
 
 
@@ -248,7 +246,9 @@ def _parse_accounts_config(raw: dict[str, Any]) -> _AccountsConfig:
         never_set = frozenset({":1"})
     elif isinstance(never_raw, list):
         never_set = frozenset(
-            _normalize_display_binding(str(item)) for item in never_raw if str(item).strip()
+            _normalize_display_binding(str(item))
+            for item in never_raw
+            if str(item).strip()
         )
     else:
         raise AccountDisplayError("malformed never list in accounts config")
@@ -447,6 +447,10 @@ class JoinedReentryExhausted(RegistryError):  # noqa: N818 — spec-bound name, 
     """Raised when a nested join wait would reserve or wait a second time."""
 
 
+class UnheldAllocatingJoinExceeded(RegistryError):  # noqa: N818 — spec-bound name
+    """Raised when join wait sees allocating with a live holder but no driver lock too long."""
+
+
 class StorageUnavailable(RegistryError):  # noqa: N818 — spec-bound V1 name
     """Raised when profile-volume sentinel is configured but absent."""
 
@@ -505,9 +509,6 @@ class SeatContended(RegistryError):  # noqa: N818 — spec-bound name, not an Er
         super().__init__(message)
 
 
-
-
-
 class AdmissionRejected(RegistryError):  # noqa: N818 — spec-bound name, not an Error suffix
     code = "browser.admission.rejected"
     retryable = True
@@ -515,6 +516,7 @@ class AdmissionRejected(RegistryError):  # noqa: N818 — spec-bound name, not a
     def __init__(self, message: str, *, data: dict | None = None) -> None:
         self.data = dict(data or {})
         super().__init__(message)
+
 
 class RegistryExhaustedError(RegistryError):
     """Raised when the configured CDP registry port pool has no free port remaining for a new host."""

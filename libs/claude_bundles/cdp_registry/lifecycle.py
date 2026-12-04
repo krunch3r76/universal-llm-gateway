@@ -35,6 +35,7 @@ from .models import (
     RegistryError,
     SeatContended,
     StorageUnavailable,
+    UnheldAllocatingJoinExceeded,
     _LaunchFn,
     _ListenFn,
     _row_to_registration,
@@ -52,10 +53,6 @@ from .storage_guard import storage_refused
 
 # Unheld allocating join wait: holder alive without driver lock cannot outlast launch.
 _JOIN_UNHELD_ALIVE_GRACE_S = 2 * cdp_lane._LAUNCH_WAIT_S
-
-
-class UnheldAllocatingJoinExceeded(RegistryError):  # noqa: N818 — spec-bound name
-    """Raised when join wait sees allocating with a live holder but no driver lock too long."""
 
 
 def _reclaim_row_reg_profile(row: dict[str, Any]) -> None:
