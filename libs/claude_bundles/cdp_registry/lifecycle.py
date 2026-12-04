@@ -664,8 +664,10 @@ def register_lane(
     """Reserve port under lock, launch Chrome outside lock, then flip active (F1).
 
     Same-parent operator mints join an allocating row whose driver lock is
-    held and wait on the bind worker until that row is active. The wait has
-    no deadline and does not raise ``LaneError``.
+    held and wait on the bind worker until that row is active. Lock-held join
+    wait has no deadline. An allocating row whose holder is alive but holds no
+    driver lock raises ``UnheldAllocatingJoinExceeded`` after
+    ``_JOIN_UNHELD_ALIVE_GRACE_S``. The wait does not raise ``LaneError``.
 
     Session address is **not** known at Chrome mint — callers must
     ``bind_session_address`` when the CSE URL is first observed.
