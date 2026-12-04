@@ -190,6 +190,21 @@ models:
     output_rate_per_m: 1.2
     source: manual_seed
     pinned: true
+  # GPT-6 family — cursor.com/docs/models-and-pricing (read 2026-12-02); 272k standard.
+  - model_id: cursor/gpt-6.2-astra
+    input_rate_per_m: 8.0
+    cache_write_rate_per_m: 10.0
+    cache_read_rate_per_m: 0.4
+    output_rate_per_m: 40.0
+    source: cursor.com/docs/models-and-pricing 2026-12-02
+    pinned: true
+  - model_id: cursor/gpt-6.2-sol
+    input_rate_per_m: 2.0
+    cache_write_rate_per_m: 2.5
+    cache_read_rate_per_m: 0.1
+    output_rate_per_m: 10.0
+    source: cursor.com/docs/models-and-pricing 2026-12-02
+    pinned: true
   - model_id: cursor/gpt-5.5
     input_rate_per_m: 5.0
     cache_read_rate_per_m: 0.5
@@ -396,4 +411,21 @@ knob_variants:
     cache_read_rate_per_m: 0.04
     output_rate_per_m: 2.4
     source: manual_seed
+    pinned: true
+  # GPT-6 long context (>272k): 2× input/cache, 1.5× output (cursor.com GPT-6 notes).
+  - model_id: cursor/gpt-6.2-astra
+    knobs:
+      context: "1m"
+    input_rate_per_m: 16.0
+    cache_read_rate_per_m: 0.8
+    output_rate_per_m: 60.0
+    source: cursor.com/docs/models-and-pricing 2026-12-02
+    pinned: true
+  - model_id: cursor/gpt-6.2-sol
+    knobs:
+      context: "1m"
+    input_rate_per_m: 4.0
+    cache_read_rate_per_m: 0.2
+    output_rate_per_m: 15.0
+    source: cursor.com/docs/models-and-pricing 2026-12-02
     pinned: true

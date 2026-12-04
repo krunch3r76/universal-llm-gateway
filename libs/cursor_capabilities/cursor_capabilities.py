@@ -38,7 +38,7 @@ __all__ = [
     "to_model_card_dict",
 ]
 
-DESCRIPTOR_VERSION: Final[str] = "2026-11-16"
+DESCRIPTOR_VERSION: Final[str] = "2026-12-04"
 
 # Emergency denylist for cursor-sdk substrate admission (bare ids, lowercased).
 # Dispatch refuse/override for barred models lives in route_policy ``model_bans``;
@@ -400,6 +400,33 @@ CURSOR_MODEL_CAPABILITIES: Final[dict[str, ModelCapability]] = {
         default_variant={"context": "272k", "reasoning": "medium", "fast": "false"},
         instruction_profile="reasoner",
         probed_at="2026-10-16",
+    ),
+    # GPT-6.2 only — live ListModels GET :8091/api/v1/cursor/catalog 2026-12-03.
+    # Older GPT-6 / 6.1 tiers stay in Cursor's catalog but are not carded; admit
+    # is blocked via route_policy model_bans (operator 2026-12-04).
+    "gpt-6.2-astra": ModelCapability(
+        knobs={
+            "context": KnobSpec(accepted=("272k", "1m"), default="1m"),
+            "reasoning": KnobSpec(
+                accepted=("low", "medium", "high", "xhigh", "max")
+            ),
+            "fast": KnobSpec(accepted=("false", "true")),
+        },
+        default_variant={"context": "1m", "reasoning": "high", "fast": "false"},
+        instruction_profile="reasoner",
+        probed_at="2026-12-03",
+    ),
+    "gpt-6.2-sol": ModelCapability(
+        knobs={
+            "context": KnobSpec(accepted=("272k", "1m"), default="1m"),
+            "reasoning": KnobSpec(
+                accepted=("low", "medium", "high", "xhigh", "max")
+            ),
+            "fast": KnobSpec(accepted=("false", "true")),
+        },
+        default_variant={"context": "1m", "reasoning": "high", "fast": "false"},
+        instruction_profile="reasoner",
+        probed_at="2026-12-03",
     ),
     # Meta Muse Spark 1.3 (Cursor GA 2026-09-09) — first Meta provider model.
     # Knobs seeded from cursor.com/docs/models/muse-spark-1-3 (six effort levels,

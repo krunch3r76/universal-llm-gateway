@@ -25,6 +25,7 @@ def test_other_models_bare_is_carded_minus_cursor_models_pool() -> None:
     assert OTHER_MODELS_BARE == expected
     assert "gemini-4-argon" in OTHER_MODELS_BARE
     assert "gpt-5.6-luna" in OTHER_MODELS_BARE
+    assert "gpt-6.2-sol" in OTHER_MODELS_BARE
 
 
 @pytest.mark.parametrize(
@@ -38,6 +39,7 @@ def test_other_models_bare_is_carded_minus_cursor_models_pool() -> None:
         "cursor/claude-opus-5-5",
         "cursor/gpt-5.6-terra",
         "cursor/gpt-5.6-luna",
+        "cursor/gpt-6.2-sol",
         "cursor/claude-fable-5",
         "cursor/gemini-4-argon",
         "gemini-3.6-flash",

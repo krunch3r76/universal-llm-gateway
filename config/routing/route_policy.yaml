@@ -29,6 +29,31 @@ model_bans:
     reason: Other Models pool retired (operator 2026-11-09)
     ref: operator:2026-11-09
     since: "2026-11-09"
+  - model: cursor/gpt-6-astra
+    scope: all
+    reason: GPT-6 cards limited to 6.2 tier (operator 2026-12-04)
+    ref: operator:2026-12-04
+    since: "2026-12-04"
+  - model: cursor/gpt-6-sol
+    scope: all
+    reason: GPT-6 cards limited to 6.2 tier (operator 2026-12-04)
+    ref: operator:2026-12-04
+    since: "2026-12-04"
+  - model: cursor/gpt-6-luna
+    scope: all
+    reason: GPT-6 cards limited to 6.2 tier (operator 2026-12-04)
+    ref: operator:2026-12-04
+    since: "2026-12-04"
+  - model: cursor/gpt-6.1-sol
+    scope: all
+    reason: GPT-6 cards limited to 6.2 tier (operator 2026-12-04)
+    ref: operator:2026-12-04
+    since: "2026-12-04"
+  - model: cursor/gpt-6.1-terra
+    scope: all
+    reason: GPT-6 cards limited to 6.2 tier (operator 2026-12-04)
+    ref: operator:2026-12-04
+    since: "2026-12-04"
 
 cdp_reroute:
   enabled: false

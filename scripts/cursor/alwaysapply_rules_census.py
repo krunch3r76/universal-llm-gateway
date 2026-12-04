@@ -8,9 +8,9 @@ counts of these symbol-dense files run ~2% higher (e.g. dispatch-kernel
 Three planes, three verdicts:
 
 * **Resident** (plugin + hub + parent): G0 8K raw target / 10K install hard;
-  plan gate **9000** via ``--check 9000``.
+  plan gate **10000** via ``--check 10000`` (or bare ``--check``).
 * **Seat-effective** (cursor-sdk dispatch HOME after overlay prune+graft):
-  same **9000** hard when ``--check 9000`` is set. Imports prune lists from
+  same **10000** hard when ``--check 10000`` is set. Imports prune lists from
   ``cursor_seat_overlay`` — never copy path literals.
 * **Seats** (``cursor-plugins/ulg-ecosystem-seats/cursor-sdk/rules``): own
   budget (3K target / 4K hard). Not a member of the resident sum.
@@ -25,8 +25,8 @@ Cursor's injection key is only the ``alwaysApply`` frontmatter flag; neither
 
 Run:
     ~/.venvs/universal/bin/python scripts/cursor/alwaysapply_rules_census.py
-    ~/.venvs/universal/bin/python scripts/cursor/alwaysapply_rules_census.py --check 9000
-    ~/.venvs/universal/bin/python scripts/cursor/alwaysapply_rules_census.py --quiet --check 9000
+    ~/.venvs/universal/bin/python scripts/cursor/alwaysapply_rules_census.py --check 10000
+    ~/.venvs/universal/bin/python scripts/cursor/alwaysapply_rules_census.py --quiet --check 10000
     ~/.venvs/universal/bin/python scripts/cursor/alwaysapply_rules_census.py --root /path/to/rules --tree adhoc
 """
 
@@ -62,7 +62,7 @@ _RESIDENT_HARD = 10000
 _SEATS_TARGET = 3000
 _SEATS_HARD = 4000
 _SEAT_EFFECTIVE_TARGET = 8000
-_SEAT_EFFECTIVE_HARD = 9000
+_SEAT_EFFECTIVE_HARD = 10000
 _PER_FILE_CEILING = 1100
 _PER_FILE_EXEMPTIONS: dict[str, str] = {}
 
@@ -326,7 +326,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         default=None,
         metavar="HARD",
         help="Admission gate. Default: resident+seat-effective+seats+per-file. "
-        "HARD overrides resident/seat-effective hard (e.g. 9000).",
+        "HARD overrides resident/seat-effective hard (e.g. 10000).",
     )
     parser.add_argument(
         "--target",

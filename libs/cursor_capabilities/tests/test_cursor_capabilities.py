@@ -30,6 +30,8 @@ _GOVERNED_INSTRUCTION_PROFILES: dict[str, str] = {
     "claude-fable-5-1": "reasoner",
     "claude-fable-5-2": "reasoner",
     "gpt-5.5": "reasoner",
+    "gpt-6.2-astra": "reasoner",
+    "gpt-6.2-sol": "reasoner",
     "glm-5.2": "reasoner",
     "grok-4.5": "reasoner",
     "grok-4.7": "reasoner",
@@ -115,8 +117,27 @@ def test_grok_4_5_stamped_from_live_catalog() -> None:
     assert cap.context_window_tokens == 256_000
 
 
+def test_gpt_6_2_sol_stamped_from_listmodels_probe() -> None:
+    """Production card: stamped from live ListModels probe (2026-12-03)."""
+    cap = CURSOR_MODEL_CAPABILITIES["gpt-6.2-sol"]
+    assert cap.probed_at == "2026-12-03"
+    assert set(cap.knobs) == {"context", "reasoning", "fast"}
+    assert cap.knobs["reasoning"].accepted == (
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+    )
+    assert cap.default_variant == {
+        "context": "1m",
+        "reasoning": "high",
+        "fast": "false",
+    }
+
+
 def test_governed_rows_carry_instruction_profile_classifications() -> None:
-    assert len(CURSOR_MODEL_CAPABILITIES) == 28
+    assert len(CURSOR_MODEL_CAPABILITIES) == 30
     opus55 = CURSOR_MODEL_CAPABILITIES["claude-opus-5-5"]
     assert set(opus55.knobs) == {"context", "effort", "fast"}
     assert opus55.fixed_params == {"cyber": "false"}

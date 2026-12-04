@@ -60,6 +60,10 @@ def test_normalize_matches_xai_and_cursor_grok_slug() -> None:
         ("cursor/grok-4.7-max", False),
         ("grok-4.7__effort_high", False),
         ("cursor/gemini-4-argon", True),
+        ("cursor/gpt-6.1-sol", True),
+        ("cursor/gpt-6-luna", True),
+        ("cursor/gpt-6.2-sol", False),
+        ("cursor/gpt-6.2-astra", False),
         ("grok-4.70", False),
         ("grok-4.7x", False),
         ("cursor/composer-2.5", False),
@@ -89,6 +93,8 @@ def test_load_model_bans_includes_argon_only_among_cursor_sdk() -> None:
     slugs = {b.match_slug for b in bans}
     assert normalize_model_for_ban("cursor/grok-4.7") not in slugs
     assert normalize_model_for_ban(_ARGON) in slugs
+    assert normalize_model_for_ban("cursor/gpt-6.1-sol") in slugs
+    assert normalize_model_for_ban("cursor/gpt-6.2-sol") not in slugs
 
 
 def test_explicit_grok_admits_when_not_banned() -> None:
