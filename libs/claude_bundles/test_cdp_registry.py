@@ -1516,3 +1516,161 @@ def test_prune_superseded_lane_hosts_exported_from_package() -> None:
     )
 
     assert cdp_registry.prune_superseded_lane_hosts is lifecycle_prune
+
+
+def test_stranded_allocating_reclaim_moves_reg_profile(
+    isolated_registry: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from claude_bundles.cdp_registry import lifecycle as lc
+
+    monkeypatch.setattr(lc, "_holder_process_identity_dead", lambda _rid, _row: True)
+    trash = tmp_path / "reclaim-trash"
+    trash.mkdir()
+    monkeypatch.setattr(reg, "RECLAIM_TRASH_DIR", trash)
+    profile = reg.cdp_lane.profile_for("reg-strand-prof")
+    profile.mkdir(parents=True)
+    rid = "strand-profile-rid"
+    reg._store.write_active(
+        {
+            rid: {
+                "registration_id": rid,
+                "port": 9223,
+                "profile_suffix": "reg-strand-prof",
+                "profile": str(profile),
+                "holder": "h",
+                "status": "allocating",
+                "chrome_pid": None,
+                "holder_pid": 999999,
+                "parent_thread": "lane-r6-f1",
+                "started_at": 1.0,
+            }
+        }
+    )
+    lc._reclaim_stranded_allocating_rows(lambda _port: False)
+    assert rid not in reg._load_active()
+    assert not profile.exists()
+    assert (trash / "reg-strand-prof").is_dir()
+
+
+def test_unheld_alive_allocating_join_raises_without_second_mint(
+    isolated_registry: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from claude_bundles.cdp_registry import lifecycle as lc
+
+    rid = "unheld-join-rid"
+    row = {
+        "registration_id": rid,
+        "port": 9223,
+        "profile_suffix": "reg-unheld",
+        "profile": str(reg.cdp_lane.profile_for("reg-unheld")),
+        "holder": "h",
+        "status": "allocating",
+        "chrome_pid": None,
+        "holder_pid": os.getpid(),
+        "holder_starttime_ticks": 1,
+        "parent_thread": "lane-r6-f2",
+        "purpose": "operator-proxy",
+        "mission_kind": "root",
+        "started_at": 1.0,
+    }
+    reg._store.write_active({rid: row})
+    monkeypatch.setattr(lc, "_JOIN_UNHELD_ALIVE_GRACE_S", 0.05)
+    monkeypatch.setattr(lc, "process_holds_driver_lock", lambda _rid: False)
+    monkeypatch.setattr(lc, "is_driver_lock_held", lambda _rid: False)
+    monkeypatch.setattr(lc, "_holder_process_identity_dead", lambda _rid, _row: False)
+    monkeypatch.setattr(lc.time, "sleep", lambda _s: None)
+    clock = [0.0]
+
+    def _mono() -> float:
+        clock[0] += 0.02
+        return clock[0]
+
+    monkeypatch.setattr(lc.time, "monotonic", _mono)
+    mint_calls: list[bool] = []
+
+    def _no_mint(**kwargs: object) -> reg.Registration:
+        mint_calls.append(bool(kwargs.get("join", True)))
+        raise AssertionError("must not mint on unheld-alive grace expiry")
+
+    monkeypatch.setattr(lc, "_mint_after_join", _no_mint)
+    with pytest.raises(lc.UnheldAllocatingJoinExceeded):
+        lc._wait_for_joined_row(
+            row,
+            holder="joiner",
+            purpose="operator-proxy",
+            mission_kind="root",
+            parent_thread="lane-r6-f2",
+            listen=lambda _p: False,
+            launch_fn=_noop_launch,
+            joined=None,
+        )
+    assert mint_calls == []
+    assert len(reg._load_active()) == 1
+
+
+def test_dead_holder_live_chrome_keeps_allocating_row_and_mints(
+    isolated_registry: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """25887 reviews: dead holder + live Chrome child keeps the row; joiner mints anew."""
+    from claude_bundles.cdp_registry import lifecycle as lc
+
+    rid = "live-chrome-alloc"
+    port = 9223
+    row = {
+        "registration_id": rid,
+        "port": port,
+        "profile_suffix": "reg-live-chrome",
+        "profile": str(reg.cdp_lane.profile_for("reg-live-chrome")),
+        "holder": "h",
+        "status": "allocating",
+        "chrome_pid": FAKE_CHROME_PID,
+        "root_starttime_ticks": 1,
+        "scope_unit": "session",
+        "holder_pid": 999999,
+        "parent_thread": "lane-r6-f3",
+        "purpose": "operator-proxy",
+        "mission_kind": "root",
+        "started_at": 1.0,
+    }
+    reg._store.write_active({rid: dict(row)})
+    lc._reclaim_stranded_allocating_rows(lambda p: p == port)
+    assert rid in reg._load_active()
+    mint_join: list[bool] = []
+
+    def _fake_mint(**kwargs: object) -> reg.Registration:
+        mint_join.append(bool(kwargs.get("join", True)))
+        second_id = "minted-second-rid"
+        active = reg._load_active()
+        active[second_id] = {
+            "registration_id": second_id,
+            "port": 9224,
+            "profile_suffix": "reg-second",
+            "profile": str(reg.cdp_lane.profile_for("reg-second")),
+            "holder": "joiner",
+            "status": "active",
+            "chrome_pid": FAKE_CHROME_PID,
+            "parent_thread": "lane-r6-f3",
+        }
+        reg._store.write_active(active)
+        return reg._row_to_registration(active[second_id])
+
+    monkeypatch.setattr(lc, "_mint_after_join", _fake_mint)
+    monkeypatch.setattr(lc, "_holder_process_identity_dead", lambda _rid, _row: True)
+    monkeypatch.setattr(lc, "_chrome_child_live", lambda _row, _listen: True)
+    out = lc._wait_for_joined_row(
+        row,
+        holder="joiner",
+        purpose="operator-proxy",
+        mission_kind="root",
+        parent_thread="lane-r6-f3",
+        listen=lambda p: p == port,
+        launch_fn=_noop_launch,
+        joined=None,
+    )
+    assert mint_join == [False]
+    assert rid in reg._load_active()
+    assert out.registration_id == "minted-second-rid"

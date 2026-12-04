@@ -50,6 +50,23 @@ from .models import (
 from .ports import _used_ports, _used_suffixes, select_free_registry_port
 from .storage_guard import storage_refused
 
+# Unheld allocating join wait: holder alive without driver lock cannot outlast launch.
+_JOIN_UNHELD_ALIVE_GRACE_S = 2 * cdp_lane._LAUNCH_WAIT_S
+
+
+class UnheldAllocatingJoinExceeded(RegistryError):  # noqa: N818 — spec-bound name
+    """Raised when join wait sees allocating with a live holder but no driver lock too long."""
+
+
+def _reclaim_row_reg_profile(row: dict[str, Any]) -> None:
+    """Move a minted ``reg-`` profile dir to trash when rollbacking or reclaiming a row."""
+    suffix = str(row.get("profile_suffix") or "")
+    profile_path = Path(str(row.get("profile") or ""))
+    if suffix.startswith("reg-") and profile_path.exists():
+        from claude_bundles.cdp_registry import hygiene
+
+        hygiene._reclaim_profile_to_trash(profile_path, suffix)
+
 
 def _peer_lane_ports() -> set[int]:
     with contextlib.suppress(Exception):
@@ -110,12 +127,7 @@ def _rollback_allocating(registration_id: str) -> None:
             )
     _release_driver_lock(registration_id)
     if row_snapshot is not None:
-        suffix = str(row_snapshot.get("profile_suffix") or "")
-        profile_path = Path(str(row_snapshot.get("profile") or ""))
-        if suffix.startswith("reg-") and profile_path.exists():
-            from claude_bundles.cdp_registry import hygiene
-
-            hygiene._reclaim_profile_to_trash(profile_path, suffix)
+        _reclaim_row_reg_profile(row_snapshot)
 
 
 def _operator_join_candidate(row: dict[str, Any]) -> bool:
@@ -187,7 +199,7 @@ def _holder_process_identity_dead(registration_id: str, row: dict[str, Any]) -> 
 
 def _reclaim_stranded_allocating_rows(listen: _ListenFn) -> None:
     """Drop allocating rows whose holder died without a live verified child."""
-    to_release: list[str] = []
+    to_release: list[tuple[str, dict[str, Any]]] = []
     with _store.ports_lock():
         active = _store.load_active()
         changed = False
@@ -204,11 +216,12 @@ def _reclaim_stranded_allocating_rows(listen: _ListenFn) -> None:
                 "stranded_allocating_reclaimed",
                 {"registration_id": rid, **row},
             )
-            to_release.append(str(rid))
+            to_release.append((str(rid), dict(row)))
         if changed:
             _store.write_active(active)
-    for rid in to_release:
+    for rid, row_snapshot in to_release:
         _release_driver_lock(rid)
+        _reclaim_row_reg_profile(row_snapshot)
 
 
 def _supersede_stale_account_row(
@@ -530,7 +543,10 @@ def _wait_for_joined_row(
     reentry: bool = False,
     account_id: str | None = None,
 ) -> Registration:
-    """Poll until the joined row leaves ``allocating``. No deadline.
+    """Poll until the joined row leaves ``allocating``.
+
+    Lock-held join wait has no deadline. An allocating row whose holder is
+    alive but holds no driver lock is bounded by ``_JOIN_UNHELD_ALIVE_GRACE_S``.
 
     The same iteration reads the driver lock before the status. Both reads
     stay outside ``ports_lock``. A nested re-entry raises
@@ -539,6 +555,7 @@ def _wait_for_joined_row(
     ``_LAUNCH_WAIT_S`` stays inside ``_launch_chrome`` only.
     """
     registration_id = str(row["registration_id"])
+    unheld_alive_since: float | None = None
     while True:
         held = process_holds_driver_lock(registration_id) or is_driver_lock_held(
             registration_id
@@ -548,6 +565,8 @@ def _wait_for_joined_row(
             observer(registration_id)
         current = _store.load_active().get(registration_id)
         status = current.get("status") if isinstance(current, dict) else None
+        if status != "allocating" or held:
+            unheld_alive_since = None
         if status == "allocating" and held:
             time.sleep(cdp_lane._POLL_MS / 1000)
             continue
@@ -591,6 +610,14 @@ def _wait_for_joined_row(
                     launch_fn=launch_fn,
                     join=False,
                     account_id=account_id,
+                )
+            now = time.monotonic()
+            if unheld_alive_since is None:
+                unheld_alive_since = now
+            elif now - unheld_alive_since >= _JOIN_UNHELD_ALIVE_GRACE_S:
+                raise UnheldAllocatingJoinExceeded(
+                    f"registration {registration_id!r} unheld allocating join "
+                    f"exceeded {_JOIN_UNHELD_ALIVE_GRACE_S}s"
                 )
             time.sleep(cdp_lane._POLL_MS / 1000)
             continue
