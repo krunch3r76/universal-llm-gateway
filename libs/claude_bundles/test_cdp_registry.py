@@ -1340,3 +1340,172 @@ def test_allocating_row_strips_seat_fields_and_rollback_drops_it(
     _rollback_allocating(str(row["registration_id"]))
     active = json.loads((isolated_registry / "active.json").read_text(encoding="utf-8"))
     assert row["registration_id"] not in active
+
+
+_RC1_CHILD_SNIPPET = """
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("CDP_REGISTRY_HOME", sys.argv[1])
+repo = Path(sys.argv[2])
+sys.path[:0] = [str(repo), str(repo / "libs")]
+os.environ.setdefault("CDP_REGISTRY_SEAT_AUTHORITY", "1")
+
+from claude_bundles import cdp_registry as reg
+
+reg.PORT_RANGE = range(19100, 19110)
+profiles = Path(sys.argv[3])
+reg.cdp_lane.profile_for = lambda suffix: profiles / f"claude-ai-chrome-profile-{suffix}"
+reg.cdp_lane.is_listening = lambda _p: False
+reg.cdp_lane.chrome_port_for_profile = lambda _p: None
+
+mode = sys.argv[4]
+holder = sys.argv[5]
+parent = sys.argv[6]
+
+if mode == "exit_in_launch":
+    def _launch(port, profile):
+        profile.mkdir(parents=True, exist_ok=True)
+        os._exit(0)
+    reg.register_lane(
+        holder=holder,
+        purpose="operator-proxy",
+        mission_kind="root",
+        parent_thread=parent,
+        launch_chrome=_launch,
+        is_listening=lambda _p: False,
+    )
+elif mode == "second":
+    reg.register_lane(
+        holder=holder,
+        purpose="operator-proxy",
+        mission_kind="root",
+        parent_thread=parent,
+        launch_chrome=lambda port, profile: (
+            profile.mkdir(parents=True, exist_ok=True) or 99001
+        ),
+        is_listening=lambda _p: False,
+    )
+"""
+
+
+def test_rc1_fresh_register_after_holder_exit_reclaims_stranded_allocating(
+    g1_registry_isolation,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """RC1-a: a new OS process must not leave two join-group registrations."""
+    ctx = g1_registry_isolation
+    repo = Path(__file__).resolve().parents[2]
+    profiles = reg.cdp_lane.profile_for("rc1-snippet").parent
+    env = os.environ.copy()
+    env["CDP_REGISTRY_HOME"] = str(ctx.registry_root)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["CDP_REGISTRY_SEAT_AUTHORITY"] = "1"
+    parent = "brg-rc1-parent"
+    holder = "brg-rc1-holder"
+    base_argv = [
+        sys.executable,
+        "-c",
+        _RC1_CHILD_SNIPPET,
+        str(ctx.registry_root),
+        str(repo),
+        str(profiles),
+    ]
+    subprocess.run(
+        [*base_argv, "exit_in_launch", holder, parent],
+        env=env,
+        check=False,
+        timeout=30,
+    )
+    active_after_p1 = reg._load_active()
+    assert len(active_after_p1) == 1
+    stranded_rid = next(iter(active_after_p1))
+    assert active_after_p1[stranded_rid]["status"] == "allocating"
+    subprocess.run(
+        [*base_argv, "second", holder, parent],
+        env=env,
+        check=True,
+        timeout=30,
+    )
+    active_after_p3 = reg._load_active()
+    assert len(active_after_p3) == 1
+    only_rid = next(iter(active_after_p3))
+    assert only_rid != stranded_rid or active_after_p3[only_rid]["status"] == "active"
+    log = (ctx.registry_root / "registry.jsonl").read_text(encoding="utf-8")
+    assert log.count('"event": "allocating"') <= 2
+
+
+def test_rc1_prune_keeps_live_active_child(
+    isolated_registry: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RC1-c: prune must not evict an active row whose Chrome is listening."""
+    from claude_bundles.cdp_registry.lifecycle import prune_superseded_lane_hosts
+
+    listen_ports: set[int] = {9224}
+
+    monkeypatch.setattr(reg.cdp_lane, "is_listening", lambda port: port in listen_ports)
+    async def _fake_seal(_rid: str) -> None:
+        return None
+
+    monkeypatch.setattr(
+        "cdp_ask.cse_session_harvest.seal_predecessor_cse_to_tape",
+        _fake_seal,
+    )
+    monkeypatch.setattr(
+        "services.git_integration_worker.cse_session_holders.release_holder_remote",
+        lambda **_k: None,
+    )
+    monkeypatch.setattr(
+        "claude_bundles.cse_provenance.append_episode",
+        lambda **_k: None,
+    )
+
+    reg._store.write_active(
+        {
+            "stranded-alloc": {
+                "registration_id": "stranded-alloc",
+                "port": 9223,
+                "profile_suffix": "reg-stranded",
+                "holder": "h",
+                "status": "allocating",
+                "chrome_pid": None,
+                "holder_pid": 999999,
+                "parent_thread": "lane-rc1",
+                "purpose": "operator-proxy",
+                "started_at": 1.0,
+            },
+            "live-active": {
+                "registration_id": "live-active",
+                "port": 9224,
+                "profile_suffix": "reg-live",
+                "holder": "h",
+                "status": "active",
+                "chrome_pid": 99001,
+                "root_starttime_ticks": 1,
+                "scope_unit": "session",
+                "parent_thread": "lane-rc1",
+                "purpose": "operator-proxy",
+                "seat_lane": "lane-rc1",
+                "seat_bound_at": 2.0,
+                "seat_closed_at": 3.0,
+                "started_at": 2.0,
+            },
+        }
+    )
+    detached = prune_superseded_lane_hosts("lane-rc1")
+    active = reg._load_active()
+    assert "live-active" in active
+    assert active["live-active"]["status"] == "active"
+    assert "live-active" not in detached
+
+
+def test_prune_superseded_lane_hosts_exported_from_package() -> None:
+    """RC1-d: public package surface exposes prune_superseded_lane_hosts."""
+    from claude_bundles import cdp_registry
+    from claude_bundles.cdp_registry.lifecycle import (
+        prune_superseded_lane_hosts as lifecycle_prune,
+    )
+
+    assert cdp_registry.prune_superseded_lane_hosts is lifecycle_prune

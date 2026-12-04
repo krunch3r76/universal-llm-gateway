@@ -194,10 +194,47 @@ def write_active(active: dict[str, dict[str, Any]]) -> None:
     os.replace(tmp, ACTIVE_JSON)
 
 
+def _ensure_journal_append_starts_on_new_line() -> None:
+    """If the journal tail lacks a newline, append one before the next record."""
+    if not REGISTRY_LOG.exists():
+        return
+    if REGISTRY_LOG.stat().st_size == 0:
+        return
+    with REGISTRY_LOG.open("rb") as fh:
+        fh.seek(-1, 2)
+        if fh.read(1) == b"\n":
+            return
+    with REGISTRY_LOG.open("ab") as fh:
+        fh.write(b"\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def _parse_registry_log_line(raw: str, *, site: str) -> dict[str, Any] | None:
+    """Parse one journal line; skip corrupt lines without raising."""
+    from universal_logging import get_logger
+
+    log = get_logger("cdp_registry.journal")
+    try:
+        row = json.loads(raw)
+    except json.JSONDecodeError:
+        log.warning(
+            "registry journal corrupt line skipped site=%s chars=%s",
+            site,
+            len(raw),
+        )
+        return None
+    if isinstance(row, dict):
+        return row
+    log.warning("registry journal non-object line skipped site=%s", site)
+    return None
+
+
 def append_log(event: str, record: dict[str, Any]) -> None:
     """Append one fsync'd registry log line named by *event*."""
     ensure_dirs()
     line = json.dumps({"event": event, "ts": time.time(), **record}, sort_keys=True)
+    _ensure_journal_append_starts_on_new_line()
     with REGISTRY_LOG.open("a", encoding="utf-8") as fh:
         fh.write(line + "\n")
         fh.flush()
@@ -217,8 +254,8 @@ def read_registry_log() -> list[dict[str, Any]]:
     for raw in REGISTRY_LOG.read_text(encoding="utf-8").splitlines():
         if not raw.strip():
             continue
-        row = json.loads(raw)
-        if isinstance(row, dict):
+        row = _parse_registry_log_line(raw, site="read_registry_log")
+        if row is not None:
             rows.append(row)
     return rows
 

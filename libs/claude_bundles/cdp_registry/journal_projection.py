@@ -126,7 +126,16 @@ def project_fold_tail() -> ProjectionPass:
                 if not raw.strip():
                     continue
                 rows += 1
-                row = json.loads(raw)
+                try:
+                    row = json.loads(raw)
+                except json.JSONDecodeError:
+                    from universal_logging import get_logger
+
+                    get_logger("cdp_registry.journal").warning(
+                        "attachment fold corrupt journal line skipped bytes=%s",
+                        len(raw),
+                    )
+                    continue
                 if isinstance(row, dict) and row.get("event") in FOLD_EVENTS:
                     projected.append(raw)
     if projected:
@@ -157,7 +166,16 @@ def read_fold_rows() -> list[dict[str, Any]]:
         for raw in fh:
             if not raw.strip():
                 continue
-            row = json.loads(raw)
+            try:
+                row = json.loads(raw)
+            except json.JSONDecodeError:
+                from universal_logging import get_logger
+
+                get_logger("cdp_registry.journal").warning(
+                    "attachment fold corrupt projection line skipped bytes=%s",
+                    len(raw),
+                )
+                continue
             if isinstance(row, dict):
                 out.append(row)
     return out

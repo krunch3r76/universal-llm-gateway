@@ -145,6 +145,34 @@ def test_partial_trailing_line_waits_for_next_pass(isolated_registry: Path) -> N
     ]
 
 
+def test_torn_tail_then_unrelated_append_log_parses_both_sides(
+    isolated_registry: Path,
+) -> None:
+    """RC2: glued append must not break readers; valid lines remain readable."""
+    log = isolated_registry / "registry.jsonl"
+    for i in range(3):
+        store.append_log(
+            "attachment_observed",
+            {"registration_id": f"rc2-valid-{i}", "i": i},
+        )
+    partial = '{"event": "attachment_bound", "registration_id": "rc2-torn", "ts": 1.0, "pa'
+    with log.open("ab") as fh:
+        fh.write(partial.encode("utf-8"))
+    store.append_log(
+        "attachment_bound",
+        {"registration_id": "rc2-unrelated", "holder": "other"},
+    )
+    rows = store.read_registry_log()
+    assert len(rows) == 4
+    assert rows[0]["registration_id"] == "rc2-valid-0"
+    assert rows[-1]["registration_id"] == "rc2-unrelated"
+    with store.ports_lock():
+        fold_rows = proj.read_fold_rows()
+    assert len(fold_rows) == 4
+    assert fold_rows[-1]["registration_id"] == "rc2-unrelated"
+    assert proj._cursor_path().exists()
+
+
 def test_truncated_journal_rebuilds_projection(isolated_registry: Path) -> None:
     log = isolated_registry / "registry.jsonl"
     store.append_log("attachment_observed", {"registration_id": _RID, "chat_url": _CSE})

@@ -24,7 +24,7 @@ from .driver_locks import (
     is_driver_lock_held,
     process_holds_driver_lock,
 )
-from .hygiene import reclaim_best_effort, reclaim_profile_for_detached_row
+from .hygiene import _pid_alive, reclaim_best_effort, reclaim_profile_for_detached_row
 from .models import (
     MISSION_KINDS,
     STATUS_DORMANT,
@@ -48,7 +48,6 @@ from .models import (
 
 # Re-export _used_ports logic via ports module internals
 from .ports import _used_ports, _used_suffixes, select_free_registry_port
-from .registry_module import registry_package
 from .storage_guard import storage_refused
 
 
@@ -151,6 +150,65 @@ def _join_target(
             str(row.get("registration_id") or ""),
         ),
     )
+
+
+def _chrome_child_live(row: dict[str, Any], listen: _ListenFn) -> bool:
+    """True when the row's Chrome is listening or a verified child pid is alive."""
+    port = row.get("port")
+    if isinstance(port, int) and listen(port):
+        return True
+    pid = row.get("chrome_pid")
+    stored = row.get("root_starttime_ticks")
+    if not isinstance(pid, int) or stored is None:
+        return False
+    ident = cdp_lane.launch_identity(pid)
+    if ident.get("root_starttime_ticks") != stored:
+        return False
+    return _pid_alive(pid)
+
+
+def _holder_process_identity_dead(registration_id: str, row: dict[str, Any]) -> bool:
+    """True when no driver lock is held and the recorded holder process is gone."""
+    if process_holds_driver_lock(registration_id) or is_driver_lock_held(
+        registration_id
+    ):
+        return False
+    holder_pid = row.get("holder_pid")
+    if not isinstance(holder_pid, int):
+        return True
+    if not _pid_alive(holder_pid):
+        return True
+    recorded = row.get("holder_starttime_ticks")
+    if recorded is None:
+        return False
+    live_ticks = cdp_lane._read_starttime_ticks(holder_pid)
+    return live_ticks is None or int(live_ticks) != int(recorded)
+
+
+def _reclaim_stranded_allocating_rows(listen: _ListenFn) -> None:
+    """Drop allocating rows whose holder died without a live verified child."""
+    to_release: list[str] = []
+    with _store.ports_lock():
+        active = _store.load_active()
+        changed = False
+        for rid, row in list(active.items()):
+            if not isinstance(row, dict) or row.get("status") != "allocating":
+                continue
+            if not _holder_process_identity_dead(str(rid), row):
+                continue
+            if _chrome_child_live(row, listen):
+                continue
+            active.pop(rid, None)
+            changed = True
+            _store.append_log(
+                "stranded_allocating_reclaimed",
+                {"registration_id": rid, **row},
+            )
+            to_release.append(str(rid))
+        if changed:
+            _store.write_active(active)
+    for rid in to_release:
+        _release_driver_lock(rid)
 
 
 def _supersede_stale_account_row(
@@ -315,6 +373,7 @@ def reserve_allocating_row(
             "status": "allocating",
             "chrome_pid": None,
             "holder_pid": os.getpid(),
+            "holder_starttime_ticks": cdp_lane._read_starttime_ticks(os.getpid()),
             "started_at": time.time(),
             "account_id": norm_account,
         }
@@ -504,16 +563,36 @@ def _wait_for_joined_row(
                 f"(status={status!r})"
             )
         if status == "allocating":
-            return _mint_after_join(
-                holder=holder,
-                purpose=purpose,
-                mission_kind=mission_kind,
-                parent_thread=parent_thread,
-                listen=listen,
-                launch_fn=launch_fn,
-                join=False,
-                account_id=account_id,
-            )
+            _reclaim_stranded_allocating_rows(listen)
+            current = _store.load_active().get(registration_id)
+            if not isinstance(current, dict):
+                return _mint_after_join(
+                    holder=holder,
+                    purpose=purpose,
+                    mission_kind=mission_kind,
+                    parent_thread=parent_thread,
+                    listen=listen,
+                    launch_fn=launch_fn,
+                    join=False,
+                    account_id=account_id,
+                )
+            if current.get("status") != "allocating":
+                continue
+            if _holder_process_identity_dead(registration_id, current):
+                if not _chrome_child_live(current, listen):
+                    _reclaim_stranded_allocating_rows(listen)
+                return _mint_after_join(
+                    holder=holder,
+                    purpose=purpose,
+                    mission_kind=mission_kind,
+                    parent_thread=parent_thread,
+                    listen=listen,
+                    launch_fn=launch_fn,
+                    join=False,
+                    account_id=account_id,
+                )
+            time.sleep(cdp_lane._POLL_MS / 1000)
+            continue
         re_row, minted = reserve_allocating_row(
             holder=holder,
             purpose=purpose,
@@ -575,6 +654,7 @@ def register_lane(
     parent = _normalize_parent_thread(parent_thread)
     reclaim_best_effort()
     listen = is_listening or cdp_lane.is_listening
+    _reclaim_stranded_allocating_rows(listen)
     launch_fn = launch_chrome or cdp_lane._launch_chrome
     row, minted = reserve_allocating_row(
         holder=holder,
@@ -948,6 +1028,7 @@ def prune_superseded_lane_hosts(parent_thread: str | None = None) -> list[str]:
     lane_filter = (parent_thread or "").strip() or None
     evict_rids: list[str] = []
     appended = False
+    listen = cdp_lane.is_listening
     with _store.ports_lock():
         active = _store.load_active()
         fold_rows = read_fold_rows()
@@ -993,9 +1074,18 @@ def prune_superseded_lane_hosts(parent_thread: str | None = None) -> list[str]:
             keep = set(open_ids)
             if newest:
                 keep.add(newest)
-            for rid, _row in closed:
-                if rid not in keep:
-                    evict_rids.append(rid)
+            for rid, row in closed:
+                if rid in keep:
+                    continue
+                if isinstance(row, dict) and _chrome_child_live(row, listen):
+                    continue
+                if (
+                    isinstance(row, dict)
+                    and row.get("status") == "allocating"
+                    and not _holder_process_identity_dead(str(rid), row)
+                ):
+                    continue
+                evict_rids.append(rid)
         for rid in evict_rids:
             row = active.get(rid)
             if not isinstance(row, dict):

@@ -117,6 +117,10 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "chat_url_for_registration": (".session_address", "chat_url_for_registration"),
     "current_seat_for_lane": (".session_address", "current_seat_for_lane"),
     "detach": (".lifecycle", "detach"),
+    "prune_superseded_lane_hosts": (
+        ".lifecycle",
+        "prune_superseded_lane_hosts",
+    ),
     "count_capacity_lanes": (".session_address", "count_capacity_lanes"),
     "list_active": (".session_address", "list_active"),
     "list_capacity": (".session_address", "list_capacity"),
