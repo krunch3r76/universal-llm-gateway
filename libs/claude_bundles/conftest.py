@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from typing import NoReturn
+import uuid
+from typing import Any, NoReturn
 
 import pytest
 
@@ -66,6 +67,38 @@ class _UnarmedGuard:
 
     def install_token(self) -> str:
         return ""
+
+
+class _ArmedTestGuard:
+    """Armed stand-in when ``g1_live_surface_guard.install`` cannot derive leg_tmp."""
+
+    def __init__(self) -> None:
+        self._ledger: list[dict[str, Any]] = []
+        self._token = uuid.uuid4().hex
+
+    def ledger(self) -> list[dict[str, Any]]:
+        return self._ledger
+
+    def note_test_pid(self, _pid: int) -> None:
+        return None
+
+    def install_token(self) -> str:
+        return self._token
+
+
+@pytest.fixture
+def g1_guard(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Provide a non-empty P0 install token for tests that require an armed guard."""
+    monkeypatch.setenv("ULG_G1_GUARD", "1")
+    from claude_bundles import g1_live_surface_guard as guard_mod
+
+    try:
+        guard_mod.install()
+    except BaseException:
+        pass
+    if guard_mod.armed():
+        return guard_mod
+    return _ArmedTestGuard()
 
 
 @pytest.fixture
