@@ -22,6 +22,41 @@ _SESSION_ID_SAFE = re.compile(
 _MAILBOX_ID_SAFE = re.compile(r"^[0-9]{1,18}$")
 DIALOGUE_ROLES = frozenset({"user", "assistant"})
 _MOLTEN_TRANSCRIPT_HEADER = re.compile(r"(?m)^(## (?:User|Assistant))\s*$")
+# Cursor's chat-to-markdown writer (workbench.glass.main.js, ``tHk``) emits a tool
+# bubble as ``### Tool <Title>`` and, when the call has arguments, a blank line,
+# an N-backtick fence (N = longest backtick run in the args + 1, min 3), the raw
+# args, the same fence. Thinking bubbles are not written at all. Any other
+# ``###`` line belongs to the message body.
+_TOOL_SECTION_HEADER = re.compile(r"^### Tool(?: .*)?$")
+_FENCE_OPEN = re.compile(r"^(`{3,})$")
+
+
+def _strip_tool_sections(body: str) -> str:
+    """Remove ``### Tool …`` sections from one turn body; keep every other line.
+
+    A header without the blank-line + fence shape drops only the header line, and
+    an unterminated fence is treated the same way: dialogue is never swallowed
+    to the end of the turn on a malformed tool dump.
+    """
+    lines = body.split("\n")
+    kept: list[str] = []
+    idx = 0
+    while idx < len(lines):
+        if not _TOOL_SECTION_HEADER.match(lines[idx]):
+            kept.append(lines[idx])
+            idx += 1
+            continue
+        fence = (
+            _FENCE_OPEN.match(lines[idx + 2])
+            if idx + 2 < len(lines) and lines[idx + 1] == ""
+            else None
+        )
+        close = idx + 3
+        if fence:
+            while close < len(lines) and lines[close] != fence.group(1):
+                close += 1
+        idx = close + 1 if fence and close < len(lines) else idx + 1
+    return "\n".join(kept).strip("\n")
 
 
 def filter_dialogue_role_messages(
@@ -45,8 +80,9 @@ def messages_from_molten_transcript_markdown(
 
     Full-session export: ``conversation.open`` rows are a recent window only
     (``hasOlder``). The markdown transcript includes prior turns. Keep only
-    ``## User`` / ``## Assistant`` bodies; drop ``### Tool`` / other subsections
-    and apply the shared role gate.
+    ``## User`` / ``## Assistant`` bodies; drop ``### Tool`` sections (see
+    ``_strip_tool_sections``) and keep every other body line, including ``###``
+    headings, fences, tables and ``---`` rules, then apply the shared role gate.
     """
     text = str(transcript or "")
     if not text.strip():
@@ -59,9 +95,8 @@ def messages_from_molten_transcript_markdown(
         header = parts[idx]
         body = parts[idx + 1]
         idx += 2
-        # Tool / thinking dumps are ### subsections under Assistant.
-        body = re.split(r"(?m)^### ", body, maxsplit=1)[0].strip()
-        if not body:
+        body = _strip_tool_sections(body)
+        if not body.strip():
             continue
         role = "user" if "User" in header else "assistant"
         out.append({"role": role, "content": body})

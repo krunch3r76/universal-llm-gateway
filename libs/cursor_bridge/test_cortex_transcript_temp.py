@@ -124,3 +124,50 @@ def test_read_transcript_export_checks_messages_sha256(tmp_path: Path, monkeypat
     assert loaded["ok"] is True
     assert loaded["uri"] == f"cortex://tmp/cursor-transcripts/current_{sid}.json"
     assert loaded["payload"]["messages"][0]["content"] == "a"
+
+
+def test_molten_markdown_keeps_h3_fence_rule_and_drops_only_tool_sections() -> None:
+    """``###`` headings inside an answer survive; only ``### Tool`` sections go.
+
+    Shape of the tool section follows Cursor's chat-to-markdown writer: header,
+    blank, N-backtick fence (longer than any backtick run in the args), args,
+    same fence. The 4-backtick case proves a fenced block inside the args cannot
+    end the section early.
+    """
+    from cursor_bridge.cortex_transcript_temp import (
+        messages_from_molten_transcript_markdown,
+    )
+
+    answer = (
+        "Intro line.\n"
+        "\n"
+        "### Open items\n"
+        "\n"
+        "- one\n"
+        "\n"
+        "```python\n"
+        "### not a heading, inside a fence\n"
+        "x = 1\n"
+        "```\n"
+        "\n"
+        "---\n"
+        "\n"
+        "### Compare paths\n"
+        "\n"
+        "| a | b |\n"
+        "|---|---|\n"
+        "| 1 | 2 |"
+    )
+    md = (
+        "# Session\n\n"
+        "## User\n\nquestion\n\n"
+        f"## Assistant\n\n{answer}\n\n"
+        "### Tool Run Terminal Command V2\n\n```\n{\"command\":\"ls\"}\n```\n\n"
+        "### Tool Mcp\n\n````\n{\"args\":\"```\\nSECRET\\n```\"}\n````\n\n"
+        "## Assistant\n\nafter tools\n"
+    )
+    assert messages_from_molten_transcript_markdown(md) == [
+        {"role": "user", "content": "question"},
+        {"role": "assistant", "content": answer},
+        {"role": "assistant", "content": "after tools"},
+    ]

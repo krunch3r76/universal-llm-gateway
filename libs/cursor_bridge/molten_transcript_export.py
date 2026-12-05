@@ -30,6 +30,11 @@ from cursor_bridge.cursor_agents_hop import (
     list_pages,
     pick_chat_page,
 )
+from cursor_bridge.molten_voice_wake import (
+    VOICE_SUMMARY_JS,
+    drop_harness_wake_lines,
+    voice_only_turns_missing,
+)
 
 # Bound full-session exports so hop chains cannot grow without limit.
 # Keep the newest dialogue messages; drop the oldest when over cap.
@@ -99,22 +104,37 @@ def redact_conversation_fetch_payload(payload: Any) -> dict[str, Any]:
     return out
 
 
-def dialogue_messages_from_fetch(fetched: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+def dialogue_export_from_fetch(
+    fetched: dict[str, Any],
+) -> tuple[list[dict[str, Any]], str, dict[str, int]]:
     """Prefer full-session transcript markdown over the recent open-row window.
 
-    Returns ``(messages, source)`` where source is
-    ``molten.conversation.transcript`` or ``molten.conversation.open``.
+    Harness ``BRIDGE_WAKE`` lines are dropped from user turns on both sources
+    before they are compared. Returns ``(messages, source, wake_stats)`` where
+    source is ``molten.conversation.transcript`` or ``molten.conversation.open``.
     """
-    from_transcript = messages_from_molten_transcript_markdown(
-        fetched.get("transcript") if isinstance(fetched.get("transcript"), str) else ""
+    from_transcript, transcript_wake = drop_harness_wake_lines(
+        messages_from_molten_transcript_markdown(
+            fetched.get("transcript")
+            if isinstance(fetched.get("transcript"), str)
+            else ""
+        )
     )
-    from_rows = messages_from_conversation_rows(list(fetched.get("rows") or []))
+    from_rows, rows_wake = drop_harness_wake_lines(
+        messages_from_conversation_rows(list(fetched.get("rows") or []))
+    )
     # Full markdown includes prior turns scrolled out of the open window.
     if len(from_transcript) >= len(from_rows) and from_transcript:
-        return from_transcript, "molten.conversation.transcript"
+        return from_transcript, "molten.conversation.transcript", transcript_wake
     if from_rows:
-        return from_rows, "molten.conversation.open"
-    return from_transcript, "molten.conversation.transcript"
+        return from_rows, "molten.conversation.open", rows_wake
+    return from_transcript, "molten.conversation.transcript", transcript_wake
+
+
+def dialogue_messages_from_fetch(fetched: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+    """``dialogue_export_from_fetch`` without the wake stats (read/steer callers)."""
+    messages, source, _wake = dialogue_export_from_fetch(fetched)
+    return messages, source
 
 
 def cap_dialogue_messages(
@@ -161,12 +181,18 @@ def build_export_payload(
     *,
     source: str,
     gui_host: str | None = None,
+    voice_only_turns_missing: int | None = None,
 ) -> dict[str, Any]:
-    """Build the continuity-style wrapper written to Cortex temp."""
+    """Build the continuity-style wrapper written to Cortex temp.
+
+    ``voice_only_turns_missing`` is the top-level count of spoken-only assistant
+    replies known to be absent from ``messages`` (``None`` = voice store unread).
+    """
     observed = datetime.now(UTC).isoformat()
     return {
         "transcript_id": session_id,
         "jsonl_path": None,
+        "voice_only_turns_missing": voice_only_turns_missing,
         "meta": {
             "surface": "molten",
             "tools": "none",
@@ -250,6 +276,7 @@ _FETCH_ROWS_JS = r"""
     return {ok: false, reason: 'conversation_open_rejected', detail: String(e && e.message || e)};
   }
   const rows = (opened && opened.rows) || [];
+  /*VOICE*/
   // open() rows are a recent window (hasOlder=true hides prior turns).
   // conversation.transcript returns the full session markdown (house-visible history).
   let transcript = '';
@@ -271,6 +298,7 @@ _FETCH_ROWS_JS = r"""
     transcript,
     transcriptChars: transcript.length,
     transcriptError,
+    voice,
     rows: rows.map((r) => {
       const base = {
         kind: r && r.kind,
@@ -283,7 +311,7 @@ _FETCH_ROWS_JS = r"""
     }),
   };
 })()
-"""
+""".replace("/*VOICE*/", VOICE_SUMMARY_JS)
 
 
 _EXPLORER_FALLBACK_JS = r"""
@@ -417,7 +445,7 @@ def export_molten_transcript(
             "path_kind": "shell_write",
         }
 
-    messages, source = dialogue_messages_from_fetch(fetched)
+    messages, source, wake_stats = dialogue_export_from_fetch(fetched)
     if not messages:
         rows = list(fetched.get("rows") or [])
         return {
@@ -435,6 +463,7 @@ def export_molten_transcript(
         messages,
         source=source,
         gui_host=gui_host,
+        voice_only_turns_missing=voice_only_turns_missing(fetched),
     )
     meta = payload.setdefault("meta", {})
     if isinstance(meta, dict):
@@ -442,6 +471,9 @@ def export_molten_transcript(
         meta["has_older"] = bool(fetched.get("hasOlder"))
         meta["message_source"] = source
         meta.update(cap_meta)
+        meta.update(wake_stats)
+        voice = fetched.get("voice")
+        meta["voice_source"] = voice if isinstance(voice, dict) else None
         if mb:
             meta["mailbox"] = mb
     written = write_export_json(
@@ -460,6 +492,8 @@ def export_molten_transcript(
     written["message_source"] = source
     written["capped"] = bool(cap_meta.get("capped"))
     written["dialogue_total"] = cap_meta.get("dialogue_total")
+    written.update(wake_stats)
+    written["voice_only_turns_missing"] = payload["voice_only_turns_missing"]
     written["gui_host"] = gui_host
     if mb:
         written["mailbox"] = mb
