@@ -10,7 +10,7 @@ lead_claim_authority: server_contract_overrides_packet_prose
 # chat-dispatch (no team_dispatch_admit assembly), Stargate /providers/cursor/*
 # native relay (ban check runs at GIW only after POST), CDP seats without a
 # resolved cursor/xai model id. Match after model_id normalization
-# (cursor/grok-4.7 ≡ xai/grok-4.7 slug). Override on team_dispatch generate
+# (cursor/grok-4.5 ≡ xai/grok-4.5 slug). Override on team_dispatch generate
 # only: ban_override=true + ban_override_reason (audit event
 # dispatch.model_ban.override), echoed on cursor-sdk worker POST.
 # scope: all — every role at the covered entry points above (not unlisted surfaces).
@@ -102,7 +102,7 @@ impresario:
     - cdp/fable-5
     - cursor/muse-wonder-1.0
     - cursor/composer-2.5
-    - cursor/grok-4.7
+    - cursor/grok-4.5
   cdp_reroute_for_critic: false
   ear: {model: cursor/composer-2.5, fast: false}
   ear_patrol: {model: cursor/composer-2.5, effort: low, fast: true}
@@ -205,7 +205,7 @@ workflows:
     model: cursor/composer-2.5
     jobs: [conductor]
   auto_judgment:
-    # Judgment omit-model defaults to grok-4.7 for cursor-sdk judgment-class
+    # Judgment omit-model defaults to grok-4.5 for cursor-sdk judgment-class
     # jobs. Effort is contract_effort (answer/ask/confer/verify/execute/propagate
     # high; conductor is conductor_drive).
     seat: cursor-sdk

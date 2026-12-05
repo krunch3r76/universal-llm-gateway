@@ -309,7 +309,7 @@ profiles:
     addenda: []
     auto_dispatchable: true
     # F-2: omit-model on cursor/sdk resolves to cursor/composer-2.5 and
-    # cursor/grok-4.7 (CURSOR_SDK_ADMITTED_MODELS). Explicit model= pins admit
+    # cursor/grok-4.5 (CURSOR_SDK_ADMITTED_MODELS omit-path pair). Explicit model= pins admit
     # carded Other Models pool ids; CURSOR_DENIED_MODELS is an extra layer.
     # Knob trust lives on CURSOR_MODEL_CAPABILITIES, not here.
     # Knob trust per model id lives in libs/cursor_capabilities/cursor_capabilities.py.
@@ -347,7 +347,7 @@ profiles:
 #   Cursor consult: team_dispatch(op="handoff", seat="cursor") → cursor IDE mailbox.
 #   Omit-model (Stargate generate): contract=implement or mechanical →
 #     workflows.mechanical_implement (cursor/composer-2.5). Every other
-#     omit-model contract → workflows.auto_judgment (cursor/grok-4.7).
+#     omit-model contract → workflows.auto_judgment (cursor/grok-4.5).
 #     Judgment contracts (answer, confer, ask, verify, execute, propagate,
 #     freeform, sketch, …) omit to grok; contract=conductor → conductor_drive
 #     (composer). omit-effort follows contract_effort (high for judgment except
@@ -356,7 +356,7 @@ profiles:
 #     packet must be dense. cursor-sdk is platform=sdk on the Cursor
 #     subscription, NOT an Anthropic-API generate lane.
 #   Recon+investigate: contract=investigate|seed|recon → workflows.investigate
-#     (cursor/grok-4.7). investigate omit-effort is high; seed omit-effort is
+#     (cursor/grok-4.5). investigate omit-effort is high; seed omit-effort is
 #     low; recon omit-effort is medium. conductor and freeform omit-effort
 #     are low. Returns facts + OPEN FORK
 #     lines, never a bind. Ranking/bind → CDP (cdp/fable, cdp/opus-5).

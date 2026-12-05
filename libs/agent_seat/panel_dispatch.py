@@ -26,8 +26,8 @@ from agent_seat.role_entity_sync import resolve_dispatch_capabilities
 DEFAULT_PANEL_MEMBERS: tuple[tuple[str, str | None], ...] = (
     ("skeptic", None),
     # Out-of-roster cursor/claude-fable-5-1 and cursor/gpt-5.6-terra are not
-    # spent. cursor/grok-4.7 is the in-use cursor reviewer on the role allowlist.
-    ("reviewer", "cursor/composer-2.5"),
+    # spent. cursor/grok-4.5 is the in-use cursor reviewer on the role allowlist.
+    ("reviewer", "cursor/grok-4.5"),
 )
 
 TIEBREAKER_ROLE = "synthesizer"
@@ -246,6 +246,13 @@ def build_team_dispatch_body(
         body["seat"] = "cursor-sdk"
         body["model"] = model
         body["lane"] = "A"
+        if reasoning_effort:
+            from cursor_capabilities import suggest_effort_knobs
+
+            bare = model.removeprefix("cursor/")
+            knobs = suggest_effort_knobs(bare, reasoning_effort)
+            if knobs:
+                body["model_knobs"] = knobs
     else:
         body["role"] = spec.role
         if model is not None:

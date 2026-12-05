@@ -35,7 +35,7 @@ _JSON_ONLY = "Return only the JSON object, with no prose before or after it."
 _POSTED: set[str] = set()
 _DEFAULT_MODELS = {
     "cdp": "cdp/opus-5.5",
-    "cursor_pool1": "cursor/grok-4.7",
+    "cursor_pool1": "cursor/grok-4.5",
     "openai": "openai/gpt-5.5",
 }
 _ERROR_CODE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")

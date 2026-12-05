@@ -521,7 +521,7 @@ _DEFAULT_THREAD = "15790"
 _REFUSED_THREAD = "12286"
 _DEFAULT_SEAT_MODELS = {
     "cdp": "cdp/opus-5.5",
-    "cursor_pool1": "cursor/grok-4.7",
+    "cursor_pool1": "cursor/grok-4.5",
     "openai": "openai/gpt-5.5",
 }
 

@@ -30,6 +30,7 @@ from .cursor_sdk_prepared_handle import (
     mint_cursor_sdk_ids,
 )
 from .cursor_sdk_reasoning_effort_reject import reject_nonempty_reasoning_effort
+from .cursor_sdk_review_effort import apply_review_path_effort_knobs
 from .cursor_sdk_skills import resolve_cursor_sdk_skills
 from .cursor_sdk_thread_reuse import (
     probe_continuity_root_thread_id,
@@ -311,6 +312,13 @@ async def prepare_cursor_sdk_generate(
         minted_execution, minted_dispatch = mint_cursor_sdk_ids(request_id=request_id)
         execution_id = execution_id or minted_execution
         dispatch_id = dispatch_id or minted_dispatch
+
+    model_knobs, reasoning_effort = apply_review_path_effort_knobs(
+        resolved_model=str(resolved_model),
+        contract=contract,
+        model_knobs=model_knobs,
+        reasoning_effort=reasoning_effort,
+    )
 
     reject_nonempty_reasoning_effort(
         request_id=request_id,

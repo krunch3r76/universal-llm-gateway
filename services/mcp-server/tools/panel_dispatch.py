@@ -182,7 +182,7 @@ def register_panel_dispatch_tools(mcp: FastMCP) -> None:
 
         **When ``consensus_disposition=panel``** on a material decision: admits
         the default ≥2-family roster (``skeptic`` → xai/grok-4.7,
-        ``reviewer`` → cursor/grok-4.7) via
+        ``reviewer`` → cursor/grok-4.5) via
         ``team_dispatch(op=generate)``.
         Optional ``include_synthesizer`` adds the gemini tiebreaker (inline-only).
 

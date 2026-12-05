@@ -441,7 +441,18 @@ async def _dispatch_review_child(
             ),
         )
     else:
+        from cursor_capabilities import suggest_effort_knobs
+
         scoped_prompt = _REVIEWER_EMPTY_SCOPE_PREFIX + prompt
+        review_knobs: dict[str, str] | None = None
+        if reviewer.effort:
+            bare = (
+                reviewer.model.removeprefix("cursor/")
+                if reviewer.model.startswith("cursor/")
+                else reviewer.model
+            )
+            suggested = suggest_effort_knobs(bare, reviewer.effort)
+            review_knobs = suggested or None
         child_body = TeamDispatchGenerateBody(
             op=_GENERATE_OP,
             seat=_CURSOR_SDK_ROLE,
@@ -449,6 +460,7 @@ async def _dispatch_review_child(
             model=reviewer.model,
             job=contract,
             prompt=scoped_prompt,
+            model_knobs=review_knobs,
             auto_review_child=False,
             spawn_review_provenance=_SPAWN_PROVENANCE,
             prompt_turn_number=child_turn,
@@ -488,7 +500,7 @@ async def _dispatch_review_child(
             dispatch_thread_id=delivery_thread,
             spawn_template_provenance=_SPAWN_PROVENANCE,
             suppress_review_spawn=True,
-            resolved_effort=consultant_rung(reviewer.model, None),
+            resolved_effort=consultant_rung(reviewer.model, review_knobs),
         )
     return result
 
