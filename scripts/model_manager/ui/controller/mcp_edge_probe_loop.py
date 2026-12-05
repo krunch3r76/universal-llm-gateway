@@ -151,7 +151,11 @@ class McpEdgeProbeLoop:
         )
 
     async def _probe_edge(self) -> None:
-        host = external_probe_hostname()
+        from scripts.model_manager.ui.controller.service_config import load_mcp_config
+
+        cfg = load_mcp_config()
+        configured_url = cfg.mcp_server_url if cfg is not None else ""
+        host = external_probe_hostname(configured=configured_url or None)
         addresses: list[str] = []
         error_class: str | None = None
         detail = ""

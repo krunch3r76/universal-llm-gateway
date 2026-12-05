@@ -50,6 +50,39 @@ def test_hostname_reads_public_url_host(monkeypatch):
     assert external_probe_hostname() == "mcp.askapharmd.me"
 
 
+def test_hostname_uses_configured_when_env_absent(monkeypatch):
+    monkeypatch.delenv("MCP_EDGE_PROBE_HOST", raising=False)
+    monkeypatch.delenv("MCP_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("MCP_SERVER_URL", raising=False)
+    assert (
+        external_probe_hostname(
+            configured="https://mcp.example.test/mcp/code/",
+        )
+        == "mcp.example.test"
+    )
+
+
+def test_hostname_env_wins_over_configured(monkeypatch):
+    monkeypatch.delenv("MCP_EDGE_PROBE_HOST", raising=False)
+    monkeypatch.setenv("MCP_PUBLIC_URL", "https://mcp.askapharmd.me/mcp/code/")
+    monkeypatch.delenv("MCP_SERVER_URL", raising=False)
+    assert (
+        external_probe_hostname(
+            configured="https://mcp.example.test/mcp/code/",
+        )
+        == "mcp.askapharmd.me"
+    )
+
+
+def test_hostname_configured_skips_loopback(monkeypatch):
+    monkeypatch.delenv("MCP_EDGE_PROBE_HOST", raising=False)
+    monkeypatch.delenv("MCP_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("MCP_SERVER_URL", raising=False)
+    assert external_probe_hostname(configured="https://127.0.0.1/health") == (
+        "mcp.askapharmd.me"
+    )
+
+
 def test_nameservers_keep_ipv4_only():
     text = "nameserver 127.0.0.53\nnameserver 2001:db8::1\n# comment\n"
     assert nameservers_from_resolv(text) == ["127.0.0.53"]

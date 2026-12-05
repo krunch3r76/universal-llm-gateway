@@ -154,7 +154,13 @@ class GrokbotEgressWatchLoop:
         health_status: int | None = None
         self._health_probe_failed = False
         try:
-            host = external_probe_hostname()
+            from scripts.model_manager.ui.controller.service_config import (
+                load_mcp_config,
+            )
+
+            cfg = load_mcp_config()
+            configured_url = cfg.mcp_server_url if cfg is not None else ""
+            host = external_probe_hostname(configured=configured_url or None)
             if host:
                 addresses = await asyncio.to_thread(resolve_a_records, host)
                 ip = choose_public_ipv4(addresses)

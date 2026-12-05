@@ -27,24 +27,37 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 HEALTH_PATH = "/health"
 
 
-def external_probe_hostname() -> str:
+def _host_from_configured_raw(raw: str) -> str | None:
+    """Normalize a URL or hostname; return None when empty or loopback."""
+    trimmed = raw.strip()
+    if not trimmed:
+        return None
+    host = urlparse(trimmed).hostname if "://" in trimmed else trimmed
+    host = host.strip().lower().rstrip(".")
+    if not host or host in _LOOPBACK_HOSTS:
+        return None
+    return host
+
+
+def external_probe_hostname(*, configured: str | None = None) -> str:
     """Return the public MCP hostname, never a loopback name.
 
-    ``MCP_EDGE_PROBE_HOST`` wins, then the hostname of ``MCP_PUBLIC_URL`` or
-    ``MCP_SERVER_URL``. A loopback or empty value is skipped. The default is
-    ``mcp.askapharmd.me`` when nothing usable is set. Does not read ``/etc/hosts``.
+      Precedence: ``MCP_EDGE_PROBE_HOST``, then ``MCP_PUBLIC_URL`` /
+      ``MCP_SERVER_URL``, then ``configured`` (for example ``mcp_server_url`` from
+    from ``~/.gateway/mcp.yaml``), then ``_DEFAULT_HOST``. A loopback or empty
+      value is skipped at each step. Does not read ``/etc/hosts``.
     """
     for key in ("MCP_EDGE_PROBE_HOST", "MCP_PUBLIC_URL", "MCP_SERVER_URL"):
         raw = os.environ.get(key, "").strip()
         if not raw:
             continue
-        host = raw
-        if "://" in raw:
-            host = urlparse(raw).hostname or ""
-        host = host.strip().lower().rstrip(".")
-        if not host or host in _LOOPBACK_HOSTS:
-            continue
-        return host
+        host = _host_from_configured_raw(raw)
+        if host is not None:
+            return host
+    if configured:
+        host = _host_from_configured_raw(configured)
+        if host is not None:
+            return host
     return _DEFAULT_HOST
 
 
