@@ -64,12 +64,17 @@ def test_sync_script_exports_pythonpath_before_gate() -> None:
     assert workspace_at < pythonpath_at < gate_at
 
 
+def _bare_invoke_env() -> dict[str, str]:
+    """Minimal env: no inherited PYTHONPATH, venv, or pytest pythonpath."""
+    home = os.environ["HOME"]
+    return {"HOME": home, "PATH": "/usr/bin:/bin"}
+
+
 def test_gate_source_tree_sha_without_caller_pythonpath() -> None:
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    bare = _bare_invoke_env()
     proc = subprocess.run(
-        ["bash", "-c", _head_through_gate_import()],
+        ["env", "-i", f"HOME={bare['HOME']}", f"PATH={bare['PATH']}", "bash", "-c", _head_through_gate_import()],
         cwd=str(REPO_ROOT),
-        env=env,
         capture_output=True,
         text=True,
         check=False,
