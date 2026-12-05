@@ -21,7 +21,7 @@ cursor_sdk_other_models_pool: explicit_pin_only
 
 # claude.ai/code compose dispatch (team_dispatch claude_surface=code on model=cdp/…).
 # prohibit (default when absent) → 422 CLAUDE_CODE_DISPATCH_PROHIBITED; allow restores.
-claude_code_dispatch: prohibit
+claude_code_dispatch: allow
 
 model_bans:
   - model: cursor/gemini-4-argon
