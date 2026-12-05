@@ -1,3 +1,4 @@
+# Ad-hoc installs into ~/.venvs/universal: pass -c constraints/opentelemetry.txt (repo root).
 chromadb
 pymupdf4llm
 pymupdf-layout
