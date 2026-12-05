@@ -16,7 +16,14 @@ NO_RESTART_LINE = (
     "with no force retry. When sync_restart targets the service hosting this "
     "dispatch (e.g. git_integration_worker), arm the drain-gated call, report "
     "the returned restart_intent_id, and exit without polling wait_healthy "
-    "in-turn."
+    "in-turn. When the commission explicitly names a no-cache MCP image rebuild, "
+    "the dispatch may run scripts/sync-and-restart-mcp.sh --no-cache once from "
+    "the hub checkout on master (not from an unmerged worktree), then report the "
+    "script result and the new mcp code_version; no other rebuild, script, or "
+    "force. That script path is not manage drain-gated—run only when the "
+    "commission names it, and report in-flight MCP work (another "
+    "sync-and-restart-mcp holder or gate refusal for sync_in_progress) before "
+    "running it."
 )
 
 NESTED_PROMPT_RULE = (
