@@ -65,8 +65,8 @@ async def test_status_handler_list_mode_without_house(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "web_tab.status_report.enumerate_house_agent_tab_index_pairs",
-        lambda: [],
+        "web_tab.status_list_sources.enumerate_house_agent_tab_index_pairs",
+        lambda **_kw: [],
     )
     handler = WebTabStatusHandler()
     out = await handler.execute(None, _Ctx({}))

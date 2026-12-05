@@ -7,11 +7,16 @@ from typing import Any, override
 
 from systems.pipeline.core.handlers.builtin import BaseHandler
 from systems.pipeline.core.handlers.protocol import StepOutput
-from web_tab.status_report import build_status_list_report, build_status_report
+from web_tab.status_list import build_status_list_report
+from web_tab.status_report import build_status_report
 
 
 class WebTabStatusHandler(BaseHandler):
     """Build the read-only web-tab status report for one house and agent.
+
+    List mode (no ``house_id``) is bounded: row cap, 30 s thread phase (deadline
+    checked between rows), 8 s tab phase; response uses ``scanned`` and
+    ``truncated`` (``null`` or ``{"reason": "cap"|"budget"}``).
 
     Caller identity in pipeline options is ignored. Connector evidence comes
     from the server-stored attestation read, not from the request body.
