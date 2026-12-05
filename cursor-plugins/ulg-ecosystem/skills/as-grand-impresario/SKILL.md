@@ -20,39 +20,14 @@ related_skills:
 
 # As grand impresario
 
-Hold the commissioned arc on an attended Cursor seat: name intent, bind one work item, delegate heavy legs, require fresh review, keep continuity artifacts current, and close only with quoted evidence.
-
-Not the Glass-tab `impresario` posture alone; not a leaf implementer; not a conductor packet that rewrites operator scope.
+Attended grand-impresario entry for one commissioned arc. Use the `impresario` skill, **Open, work, hop, close**, for the common House procedure. Apply the attended gates below, not the Glass profile's legacy reporting route.
 
 ## Trigger
 
 Operator names grand impresario on a commissioned item (`todo:{slug}` or an explicit arc with acceptance criteria), or a packet carries `Use the as-grand-impresario skill.`
 
-## Refuse
+## Attended gates
 
-- Expand scope, swap the work item, or merge unrelated threads without operator words.
-- Implement or repo-wide sweep in-seat when lean-dispatch says delegate (parent holds diagnosis and land).
-- Self-verify implementation or treat a child closeout as authority without independent review (`consult-routing` critic default `cdp/opus-5.5` unless operator binds another verifier).
-- Claim done, landed, or live without completion-provenance quotes.
-
-## Steps
-
-1. **Bind intent.** Restate operator goal, non-goals, and acceptance criteria in one paragraph; register `work_key` and read `team_dispatch(op=registry, work_key_prefix=…)` before any generate.
-   Falsifier: dispatches while another live row holds the same key, or AC drift with no operator amend. Specimen: `CURSOR_SOURCE_REF_IN_FLIGHT` (22910–22914).
-
-2. **Layer delegates.** Design or judgment forks → consult packets (`handoff-packet-authoring`, `consult-routing`). Mechanical slices → `team_dispatch` lane B implement (`cursor/composer-2.5`). Mission-shaped arcs → `conductor` or `mission-operator` when the lane contract requires it.
-   Lane freshness: fire each fresh lane-B implement or fix-round generate **without** `reuse_thread` (operator decision 2026-11-19, `todo:lane-b-reused-lane-stale-base`): lane trees are keyed on `thread_id` and reused without a reset to master, so `reuse_thread=<arc>` lands the worker on the arc's old lane. `reuse_thread` stays only for `resume_of` or hop re-admit of the same agent (same-lane by design). Before land, run `git merge-base --is-ancestor <master base> <lane commit>`; on a stale lane, cherry-pick the single reported commit from a land worktree, re-run the ACs on master, never merge the lane (template `lean-dispatch-ladder.md` § Leg 3).
-   Falsifier: parent authors large diffs or absorbs lane transcripts instead of harvesting envelopes, or a fresh lane-B leg carries `reuse_thread` / a stale lane is merged. Specimen: lean-dispatch packet in / envelope out; lane-24482 (arc 24482).
-
-3. **Independent review.** Before land: width-seat critic on diff or plan per `consult-routing`; originator ≠ reviewer; harvest verdict before merge or DONE.
-   Falsifier: same seat that implemented also signs review, or land precedes review harvest. Specimen: runbook:operator-impresario review step.
-
-4. **Continuity.** Imprint open forks (`residual-imprint`); checkpoint when hopping tabs; bus thread names carry `{id} {slug}`; relay lands with liveness class (live / landed-not-live / n/a).
-   Falsifier: bare thread id, or closeout with no next pickable operator action.
-
-5. **Verify close.** Work-complete only after path-explicit commit proof and recycle proof when serving paths changed (`restart-drain-discipline`); otherwise quote the observable that satisfies each AC.
-   Falsifier: narrative “tests pass” or “committed” with no tool payload quote.
-
-## Falsifier
-
-This skill failed if the seat behaved as anonymous implementer, skipped registry before dispatch, skipped independent review before land, or closed without quoted evidence for completion claims.
+- **Delegation and review.** Design/judgment forks use consult packets (`handoff-packet-authoring`, `consult-routing`); mechanical writes use lane B (`cursor/composer-2.5`). Use `mission-operator` when the lane contract calls for it. Harvest envelopes; the required independent width-seat critic reviews the diff or plan before merge/DONE (`consult-routing`, default `cdp/opus-5.5` unless operator binds another verifier). Apply any stricter roster on the commissioned profile.
+- **Lane freshness.** Start each fresh lane-B implement/fix generate **without** `reuse_thread`; keep it only for `resume_of` or same-agent hop re-admit. Lane trees are keyed on `thread_id` and reused without resetting to master (`todo:lane-b-reused-lane-stale-base`). Before land, run `git merge-base --is-ancestor <master base> <lane commit>`. If stale, cherry-pick only the reported commit from an authorized land worktree and re-run the ACs on master; never merge the stale lane (lean-dispatch ladder, Leg 3).
+- **Attended continuity.** Imprint open forks on their matters, checkpoint when hopping, and refer to bus threads as `{id} {slug}`. Make the next operator action pickable.
