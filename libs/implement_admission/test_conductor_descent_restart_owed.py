@@ -234,6 +234,20 @@ def test_skill_nested_dispatch_examples_carry_no_restart_line() -> None:
     assert "contract=implement" in packet
 
 
+def test_no_restart_line_narrow_mcp_nocache_exception() -> None:
+    """Commissioned no-cache MCP rebuild is the sole rebuild escape hatch."""
+    assert "scripts/sync-and-restart-mcp.sh" in NO_RESTART_LINE
+    assert "--no-cache" in NO_RESTART_LINE
+    assert "commission explicitly" in NO_RESTART_LINE
+    assert "hub checkout on master" in NO_RESTART_LINE
+    assert "not manage drain-gated" in NO_RESTART_LINE
+    assert "sync_in_progress" in NO_RESTART_LINE
+    assert NO_RESTART_LINE.count("scripts/sync-and-restart-mcp.sh") == 1
+    assert "Never manage stop, start, rebuild, propagate, or force" in NO_RESTART_LINE
+    assert "never force=true" in NO_RESTART_LINE
+    assert "restart_intent_id" in NO_RESTART_LINE
+
+
 def test_tier_c_lane_b_leaf_preamble_narrowed_restart_rule() -> None:
     """Fails on pre-2026-12-05 absolute no-restart injection (a:37762 narrowing)."""
     text = resolve_prompt_preamble(
