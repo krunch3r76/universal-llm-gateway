@@ -25,6 +25,10 @@ _REPO_DEFAULT = Path(__file__).resolve().parent.parent.parent
 _EMPTY_SNAPSHOT_ID = hashlib.sha256(b"").hexdigest()
 
 
+def _skills_catalog_path(root: Path) -> Path:
+    return root / "config" / "skills.yaml"
+
+
 @dataclass(frozen=True, slots=True)
 class LifeSkillsSnapshot:
     """Immutable in-process skills publish snapshot (S-3)."""
@@ -35,8 +39,23 @@ class LifeSkillsSnapshot:
 
 
 def repo_root() -> Path:
-    """Repository root for SOT reads (container ``PROJECT_ROOT`` or checkout)."""
-    return Path(os.environ.get("PROJECT_ROOT", _REPO_DEFAULT)).resolve()
+    """Repository root for SOT reads (container ``PROJECT_ROOT`` or checkout).
+
+    ``PROJECT_ROOT`` is the workspaces mount (``/data/project``) for fs tools;
+    synced MCP source including ``config/skills.yaml`` lives at the module
+    checkout root (``WORKSPACE_ROOT`` / ``_REPO_DEFAULT``). Prefer whichever
+    root actually contains the skills catalog.
+    """
+    checkout = _REPO_DEFAULT.resolve()
+    env_raw = os.environ.get("PROJECT_ROOT")
+    if env_raw:
+        env_root = Path(env_raw).resolve()
+        if _skills_catalog_path(env_root).is_file():
+            return env_root
+        if _skills_catalog_path(checkout).is_file():
+            return checkout
+        return env_root
+    return checkout
 
 
 def _identity_mismatch(

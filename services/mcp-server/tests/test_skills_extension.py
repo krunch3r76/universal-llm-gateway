@@ -37,11 +37,34 @@ from fastmcp.skills._constants import (  # noqa: E402
     MAX_SKILL_FILES,
     SKILLS_EXTENSION_ID,
 )
-from skills_provider import build_life_skills_snapshot  # noqa: E402
+from skills_provider import build_life_skills_snapshot, repo_root  # noqa: E402
 
 pytestmark = pytest.mark.offline
 
 _ACCEPT = "application/json, text/event-stream"
+
+
+def test_repo_root_uses_project_root_when_catalog_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "skills.yaml").write_text("skills: {}\n", encoding="utf-8")
+    monkeypatch.setenv("PROJECT_ROOT", str(tmp_path))
+    assert repo_root() == tmp_path.resolve()
+
+
+def test_repo_root_falls_back_to_checkout_without_workspaces_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Container layout: PROJECT_ROOT is workspaces; catalog is under /app."""
+    checkout = tmp_path / "app"
+    (checkout / "config").mkdir(parents=True)
+    (checkout / "config" / "skills.yaml").write_text("skills: {}\n", encoding="utf-8")
+    workspaces = tmp_path / "data" / "project"
+    workspaces.mkdir(parents=True)
+    monkeypatch.setenv("PROJECT_ROOT", str(workspaces))
+    monkeypatch.setattr("skills_provider._REPO_DEFAULT", checkout)
+    assert repo_root() == checkout.resolve()
 _MODERN = "2026-07-28"
 _PILOT = frozenset({"agent-bus-discipline", "mission-operator", "orchestration-lanes"})
 _DELIVERY_ROW = {
