@@ -234,7 +234,9 @@ first answer
 
 ### Tool Shell
 
+```
 secret-tool-output-should-not-leak
+```
 
 ## User
 
@@ -246,7 +248,9 @@ latest answer
 
 ### Tool Read
 
+```
 more-secret-tool
+```
 """
     msgs = messages_from_molten_transcript_markdown(md)
     assert msgs == [
@@ -274,7 +278,7 @@ def test_dialogue_messages_from_fetch_prefers_full_transcript_over_window() -> N
         "transcript": (
             "## User\n\nprior turn\n\n"
             "## Assistant\n\nprior reply\n\n"
-            "### Tool Grep\n\nleak-me\n\n"
+            "### Tool Grep\n\n```\nleak-me\n```\n\n"
             "## User\n\nlatest only\n\n"
             "## Assistant\n\nlatest reply\n"
         ),
@@ -353,7 +357,7 @@ def test_export_molten_transcript_caps_long_session_keeping_newest(
     for i in range(1, 7):
         blocks.append(f"## User\n\nuser-{i}\n")
         blocks.append(f"## Assistant\n\nassistant-{i}\n")
-        blocks.append("### Tool Shell\n\nsecret-should-not-appear\n")
+        blocks.append("### Tool Shell\n\n```\nsecret-should-not-appear\n```\n")
     fetched = {
         "ok": True,
         "rowCount": 2,
@@ -441,3 +445,62 @@ def test_redact_export_result_for_cli_success_error_and_explorer_fallback() -> N
     redacted_explorer = redact_export_result_for_cli(explorer)
     assert redacted_explorer["fallback_of"]["kind_counts"] == {"thinking": 1, "tool": 1}
     assert "rows" not in redacted_explorer["fallback_of"]
+
+
+_WAKE = "BRIDGE_WAKE thread=25974 turn=3 tab=9956603f-52bb-4aeb-92f1-6730e062c327 to=cursor from=cursor-sdk"
+
+
+def _wake_fixture_fetch() -> dict:
+    """Transcript with a wake-only user turn (tool section attached, as the writer does)."""
+    md = (
+        "## User\n\nreal question\n\n"
+        "## Assistant\n\n### Plan\n\ndetails\n\n"
+        f"## User\n\n{_WAKE}\n\n### Tool Mcp\n\n```\n{{\"a\":1}}\n```\n\n"
+        f"## User\n\n{_WAKE}\nplus a real follow-up\n\n"
+        "## Assistant\n\nfinal\n"
+    )
+    return {"ok": True, "transcript": md, "rows": []}
+
+
+def test_wake_lines_dropped_from_user_turns_and_counted() -> None:
+    from cursor_bridge.molten_transcript_export import dialogue_export_from_fetch
+
+    messages, source, wake = dialogue_export_from_fetch(_wake_fixture_fetch())
+    assert source == "molten.conversation.transcript"
+    assert messages == [
+        {"role": "user", "content": "real question"},
+        {"role": "assistant", "content": "### Plan\n\ndetails"},
+        {"role": "user", "content": "plus a real follow-up"},
+        {"role": "assistant", "content": "final"},
+    ]
+    assert wake == {"wake_lines_dropped": 2, "wake_messages_dropped": 1}
+
+
+def test_wake_lines_dropped_on_open_row_fallback() -> None:
+    from cursor_bridge.molten_transcript_export import dialogue_export_from_fetch
+
+    rows = [{"kind": "user", "text": _WAKE}, {"kind": "assistant", "text": "hi"}]
+    messages, source, wake = dialogue_export_from_fetch({"ok": True, "rows": rows})
+    assert source == "molten.conversation.open"
+    assert messages == [{"role": "assistant", "content": "hi"}]
+    assert wake["wake_messages_dropped"] == 1
+
+
+def test_export_records_wake_counts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("CORTEX_FILES_ROOT", str(tmp_path))
+    sid = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+    fetched = _wake_fixture_fetch()
+    monkeypatch.setattr(
+        "cursor_bridge.molten_transcript_export.fetch_molten_conversation_rows",
+        lambda *_a, **_k: fetched,
+    )
+    out = export_molten_transcript(sid, gui_host=":8", max_messages=None, mailbox="24611")
+    assert out["ok"] is True
+    data = json.loads(Path(out["path"]).read_text(encoding="utf-8"))
+    assert data["meta"]["voice_replies"] == "not_exported"
+    assert data["meta"]["wake_lines_dropped"] == 2
+    assert data["meta"]["wake_messages_dropped"] == 1
+    assert "BRIDGE_WAKE" not in json.dumps(data["messages"])
+    assert {m["role"] for m in data["messages"]} == {"user", "assistant"}

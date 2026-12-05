@@ -30,6 +30,7 @@ from cursor_bridge.cursor_agents_hop import (
     list_pages,
     pick_chat_page,
 )
+from cursor_bridge.molten_wake_filter import drop_harness_wake_lines
 
 # Bound full-session exports so hop chains cannot grow without limit.
 # Keep the newest dialogue messages; drop the oldest when over cap.
@@ -99,22 +100,37 @@ def redact_conversation_fetch_payload(payload: Any) -> dict[str, Any]:
     return out
 
 
-def dialogue_messages_from_fetch(fetched: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+def dialogue_export_from_fetch(
+    fetched: dict[str, Any],
+) -> tuple[list[dict[str, Any]], str, dict[str, int]]:
     """Prefer full-session transcript markdown over the recent open-row window.
 
-    Returns ``(messages, source)`` where source is
-    ``molten.conversation.transcript`` or ``molten.conversation.open``.
+    Harness ``BRIDGE_WAKE`` lines are dropped from user turns on both sources
+    before they are compared. Returns ``(messages, source, wake_stats)`` where
+    source is ``molten.conversation.transcript`` or ``molten.conversation.open``.
     """
-    from_transcript = messages_from_molten_transcript_markdown(
-        fetched.get("transcript") if isinstance(fetched.get("transcript"), str) else ""
+    from_transcript, transcript_wake = drop_harness_wake_lines(
+        messages_from_molten_transcript_markdown(
+            fetched.get("transcript")
+            if isinstance(fetched.get("transcript"), str)
+            else ""
+        )
     )
-    from_rows = messages_from_conversation_rows(list(fetched.get("rows") or []))
+    from_rows, rows_wake = drop_harness_wake_lines(
+        messages_from_conversation_rows(list(fetched.get("rows") or []))
+    )
     # Full markdown includes prior turns scrolled out of the open window.
     if len(from_transcript) >= len(from_rows) and from_transcript:
-        return from_transcript, "molten.conversation.transcript"
+        return from_transcript, "molten.conversation.transcript", transcript_wake
     if from_rows:
-        return from_rows, "molten.conversation.open"
-    return from_transcript, "molten.conversation.transcript"
+        return from_rows, "molten.conversation.open", rows_wake
+    return from_transcript, "molten.conversation.transcript", transcript_wake
+
+
+def dialogue_messages_from_fetch(fetched: dict[str, Any]) -> tuple[list[dict[str, Any]], str]:
+    """``dialogue_export_from_fetch`` without the wake stats (read/steer callers)."""
+    messages, source, _wake = dialogue_export_from_fetch(fetched)
+    return messages, source
 
 
 def cap_dialogue_messages(
@@ -417,7 +433,7 @@ def export_molten_transcript(
             "path_kind": "shell_write",
         }
 
-    messages, source = dialogue_messages_from_fetch(fetched)
+    messages, source, wake_stats = dialogue_export_from_fetch(fetched)
     if not messages:
         rows = list(fetched.get("rows") or [])
         return {
@@ -442,6 +458,9 @@ def export_molten_transcript(
         meta["has_older"] = bool(fetched.get("hasOlder"))
         meta["message_source"] = source
         meta.update(cap_meta)
+        meta.update(wake_stats)
+        # Spoken-only replies have no chat row and are not extracted (MVP).
+        meta["voice_replies"] = "not_exported"
         if mb:
             meta["mailbox"] = mb
     written = write_export_json(
@@ -460,6 +479,7 @@ def export_molten_transcript(
     written["message_source"] = source
     written["capped"] = bool(cap_meta.get("capped"))
     written["dialogue_total"] = cap_meta.get("dialogue_total")
+    written.update(wake_stats)
     written["gui_host"] = gui_host
     if mb:
         written["mailbox"] = mb
