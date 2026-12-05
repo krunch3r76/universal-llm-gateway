@@ -30,11 +30,7 @@ from cursor_bridge.cursor_agents_hop import (
     list_pages,
     pick_chat_page,
 )
-from cursor_bridge.molten_voice_wake import (
-    VOICE_SUMMARY_JS,
-    drop_harness_wake_lines,
-    voice_only_turns_missing,
-)
+from cursor_bridge.molten_wake_filter import drop_harness_wake_lines
 
 # Bound full-session exports so hop chains cannot grow without limit.
 # Keep the newest dialogue messages; drop the oldest when over cap.
@@ -181,18 +177,12 @@ def build_export_payload(
     *,
     source: str,
     gui_host: str | None = None,
-    voice_only_turns_missing: int | None = None,
 ) -> dict[str, Any]:
-    """Build the continuity-style wrapper written to Cortex temp.
-
-    ``voice_only_turns_missing`` is the top-level count of spoken-only assistant
-    replies known to be absent from ``messages`` (``None`` = voice store unread).
-    """
+    """Build the continuity-style wrapper written to Cortex temp."""
     observed = datetime.now(UTC).isoformat()
     return {
         "transcript_id": session_id,
         "jsonl_path": None,
-        "voice_only_turns_missing": voice_only_turns_missing,
         "meta": {
             "surface": "molten",
             "tools": "none",
@@ -276,7 +266,6 @@ _FETCH_ROWS_JS = r"""
     return {ok: false, reason: 'conversation_open_rejected', detail: String(e && e.message || e)};
   }
   const rows = (opened && opened.rows) || [];
-  /*VOICE*/
   // open() rows are a recent window (hasOlder=true hides prior turns).
   // conversation.transcript returns the full session markdown (house-visible history).
   let transcript = '';
@@ -298,7 +287,6 @@ _FETCH_ROWS_JS = r"""
     transcript,
     transcriptChars: transcript.length,
     transcriptError,
-    voice,
     rows: rows.map((r) => {
       const base = {
         kind: r && r.kind,
@@ -311,7 +299,7 @@ _FETCH_ROWS_JS = r"""
     }),
   };
 })()
-""".replace("/*VOICE*/", VOICE_SUMMARY_JS)
+"""
 
 
 _EXPLORER_FALLBACK_JS = r"""
@@ -463,7 +451,6 @@ def export_molten_transcript(
         messages,
         source=source,
         gui_host=gui_host,
-        voice_only_turns_missing=voice_only_turns_missing(fetched),
     )
     meta = payload.setdefault("meta", {})
     if isinstance(meta, dict):
@@ -472,8 +459,8 @@ def export_molten_transcript(
         meta["message_source"] = source
         meta.update(cap_meta)
         meta.update(wake_stats)
-        voice = fetched.get("voice")
-        meta["voice_source"] = voice if isinstance(voice, dict) else None
+        # Spoken-only replies have no chat row and are not extracted (MVP).
+        meta["voice_replies"] = "not_exported"
         if mb:
             meta["mailbox"] = mb
     written = write_export_json(
@@ -493,7 +480,6 @@ def export_molten_transcript(
     written["capped"] = bool(cap_meta.get("capped"))
     written["dialogue_total"] = cap_meta.get("dialogue_total")
     written.update(wake_stats)
-    written["voice_only_turns_missing"] = payload["voice_only_turns_missing"]
     written["gui_host"] = gui_host
     if mb:
         written["mailbox"] = mb

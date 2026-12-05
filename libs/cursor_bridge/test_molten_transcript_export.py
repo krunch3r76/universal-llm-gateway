@@ -486,14 +486,12 @@ def test_wake_lines_dropped_on_open_row_fallback() -> None:
     assert wake["wake_messages_dropped"] == 1
 
 
-def test_export_records_wake_counts_and_voice_gap(
+def test_export_records_wake_counts(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("CORTEX_FILES_ROOT", str(tmp_path))
     sid = "dddddddd-dddd-dddd-dddd-dddddddddddd"
-    fetched = _wake_fixture_fetch() | {
-        "voice": {"ok": True, "calls": 2, "assistant_utterances": 7, "user_utterances": 4}
-    }
+    fetched = _wake_fixture_fetch()
     monkeypatch.setattr(
         "cursor_bridge.molten_transcript_export.fetch_molten_conversation_rows",
         lambda *_a, **_k: fetched,
@@ -501,16 +499,8 @@ def test_export_records_wake_counts_and_voice_gap(
     out = export_molten_transcript(sid, gui_host=":8", max_messages=None, mailbox="24611")
     assert out["ok"] is True
     data = json.loads(Path(out["path"]).read_text(encoding="utf-8"))
-    assert data["voice_only_turns_missing"] == 7
+    assert data["meta"]["voice_replies"] == "not_exported"
     assert data["meta"]["wake_lines_dropped"] == 2
     assert data["meta"]["wake_messages_dropped"] == 1
     assert "BRIDGE_WAKE" not in json.dumps(data["messages"])
     assert {m["role"] for m in data["messages"]} == {"user", "assistant"}
-
-
-def test_voice_gap_is_unknown_not_zero_when_voice_store_unreadable() -> None:
-    from cursor_bridge.molten_voice_wake import voice_only_turns_missing
-
-    assert voice_only_turns_missing({}) is None
-    assert voice_only_turns_missing({"voice": {"ok": False, "reason": "no_voice_bridge"}}) is None
-    assert voice_only_turns_missing({"voice": {"ok": True, "assistant_utterances": 0}}) == 0
