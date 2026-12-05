@@ -33,14 +33,19 @@ def apply_review_path_effort_knobs(
     bare = _bare_model_id(resolved_model)
     merged: dict[str, str] = dict(model_knobs or {})
 
-    mistaken = merged.pop("reasoning_effort", None)
+    mistaken = merged.get("reasoning_effort")
     if mistaken and "effort" not in merged:
-        merged.update(suggest_effort_knobs(bare, mistaken))
+        suggested = suggest_effort_knobs(bare, mistaken)
+        if suggested:
+            del merged["reasoning_effort"]
+            merged.update(suggested)
 
     top = (reasoning_effort or "").strip()
     if top and "effort" not in merged:
-        merged.update(suggest_effort_knobs(bare, top))
-        reasoning_effort = None
+        suggested = suggest_effort_knobs(bare, top)
+        if suggested:
+            merged.update(suggested)
+            reasoning_effort = None
 
     if bare == "grok-4.5" and "effort" not in merged and "effort" in supported_knobs(bare):
         merged.update(suggest_effort_knobs(bare, "high"))
