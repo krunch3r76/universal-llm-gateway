@@ -47,6 +47,10 @@ def grokbot_egress_watch_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         loop_mod, "external_probe_hostname", _refuse("external_probe_hostname")
     )
+    monkeypatch.setattr(
+        "scripts.model_manager.ui.controller.service_config.load_mcp_config",
+        lambda: None,
+    )
     monkeypatch.setattr(loop_mod, "resolve_a_records", _refuse("resolve_a_records"))
     monkeypatch.setattr(loop_mod, "fetch_health", _refuse("fetch_health"))
     monkeypatch.setattr(loop_mod, "query_events_rows", _refuse("query_events_rows"))

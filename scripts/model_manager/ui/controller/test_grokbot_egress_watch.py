@@ -580,7 +580,9 @@ def test_snapshot_query_failure_warns_once_without_restart(
     monkeypatch.setattr(loop_mod, "read_desktop_status", lambda _path: {"pid": 1})
     monkeypatch.setattr(loop_mod, "desktop_pid_alive", lambda _status: (True, 1))
     monkeypatch.setattr(loop_mod, "read_daemon_log", lambda _path: dialing_log)
-    monkeypatch.setattr(loop_mod, "external_probe_hostname", lambda: "example.invalid")
+    monkeypatch.setattr(
+        loop_mod, "external_probe_hostname", lambda **_kwargs: "example.invalid"
+    )
     monkeypatch.setattr(loop_mod, "resolve_a_records", lambda _host: [])
     monkeypatch.setattr(
         "scripts.model_manager.ui.controller.grokbot_egress_watch_io.open_gc1_bus_turn",
@@ -901,7 +903,7 @@ def _patch_default_snapshot_io(
     monkeypatch.setattr(loop_mod, "read_desktop_status", lambda _path: {"pid": 99})
     monkeypatch.setattr(loop_mod, "desktop_pid_alive", lambda _status: (True, 99))
     monkeypatch.setattr(loop_mod, "read_daemon_log", lambda _path: _CONNECTED_LOG)
-    monkeypatch.setattr(loop_mod, "external_probe_hostname", lambda: host)
+    monkeypatch.setattr(loop_mod, "external_probe_hostname", lambda **_kwargs: host)
     monkeypatch.setattr(
         loop_mod,
         "resolve_a_records",
@@ -1195,7 +1197,7 @@ def test_event_query_row_limit_marks_snapshot_untrusted(
     monkeypatch.setattr(loop_mod, "read_desktop_status", lambda _path: {"pid": 1})
     monkeypatch.setattr(loop_mod, "desktop_pid_alive", lambda _status: (True, 1))
     monkeypatch.setattr(loop_mod, "read_daemon_log", lambda _path: _CONNECTED_LOG)
-    monkeypatch.setattr(loop_mod, "external_probe_hostname", lambda: None)
+    monkeypatch.setattr(loop_mod, "external_probe_hostname", lambda **_kwargs: None)
     monkeypatch.setattr(loop_mod, "query_events_rows", lambda *_a, **_k: rows)
 
     loop = GrokbotEgressWatchLoop(workspace_root=Path("/tmp"))
