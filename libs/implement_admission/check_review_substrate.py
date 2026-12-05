@@ -239,7 +239,7 @@ def cursor_role_turn_sender(job: str, model: str) -> str | None:
     if not is_cursor_check_review_model(model):
         return None
     # Acceptance item 7: delivery is reviewer for every allowlisted model,
-    # including cursor/grok-4.7. cursor_delivery_from_role is absent.
+    # including cursor/grok-4.5. cursor_delivery_from_role is absent.
     return "reviewer"
 
 

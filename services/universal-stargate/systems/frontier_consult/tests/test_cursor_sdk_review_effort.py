@@ -1,0 +1,61 @@
+"""Review-path cursor-sdk effort maps to card ``model_knobs.effort``."""
+
+from __future__ import annotations
+
+from systems.frontier_consult.cursor_sdk_review_effort import (
+    apply_review_path_effort_knobs,
+)
+
+
+def test_remaps_reasoning_effort_in_model_knobs_for_grok45_check_review() -> None:
+    knobs, effort = apply_review_path_effort_knobs(
+        resolved_model="cursor/grok-4.5",
+        contract="check-review",
+        model_knobs={"reasoning_effort": "high"},
+        reasoning_effort=None,
+    )
+    assert effort is None
+    assert knobs == {"effort": "high"}
+
+
+def test_folds_top_level_reasoning_effort_on_code_review() -> None:
+    knobs, effort = apply_review_path_effort_knobs(
+        resolved_model="cursor/grok-4.5",
+        contract="code-review",
+        model_knobs=None,
+        reasoning_effort="high",
+    )
+    assert effort is None
+    assert knobs == {"effort": "high"}
+
+
+def test_non_review_job_unchanged() -> None:
+    knobs, effort = apply_review_path_effort_knobs(
+        resolved_model="cursor/grok-4.5",
+        contract="implement",
+        model_knobs={"reasoning_effort": "high"},
+        reasoning_effort="high",
+    )
+    assert knobs == {"reasoning_effort": "high"}
+    assert effort == "high"
+
+
+def test_grok45_check_review_align_knob_resolution_accepted_high() -> None:
+    from systems.frontier_consult.cursor_sdk_alignment import align_cursor_knobs
+
+    knobs, effort = apply_review_path_effort_knobs(
+        resolved_model="cursor/grok-4.5",
+        contract="check-review",
+        model_knobs=None,
+        reasoning_effort="high",
+    )
+    assert effort is None
+    result = align_cursor_knobs(
+        resolved_model="cursor/grok-4.5",
+        contract="check-review",
+        model_knobs=knobs,
+    )
+    resolution = result.knob_resolution_as_dicts()["effort"]
+    assert resolution["status"] == "accepted"
+    assert resolution["forwarded"] == "high"
+    assert result.aligned_knobs["effort"] == "high"

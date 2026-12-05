@@ -67,12 +67,12 @@ def test_cdp_reroute_for_critic_default_false() -> None:
 
 
 def test_grok_allowed_critic_in_policy() -> None:
-    assert "cursor/grok-4.7" in load_impresario_policy().allowed_critics
+    assert "cursor/grok-4.5" in load_impresario_policy().allowed_critics
 
 
 def test_resolve_roles_grok_critic_model() -> None:
-    roles = resolve_roles(critic_model="cursor/grok-4.7")
-    assert roles.critic.model == "cursor/grok-4.7"
+    roles = resolve_roles(critic_model="cursor/grok-4.5")
+    assert roles.critic.model == "cursor/grok-4.5"
     assert roles.critic.effort_rung == "high"
 
 
@@ -83,9 +83,9 @@ def test_critic_for_role_review_grok_override() -> None:
     mutated["impresario"]["critic_roles"] = copy.deepcopy(
         mutated["impresario"]["critic_roles"]
     )
-    mutated["impresario"]["critic_roles"]["review"] = {"model": "cursor/grok-4.7"}
+    mutated["impresario"]["critic_roles"]["review"] = {"model": "cursor/grok-4.5"}
     parsed = parse_impresario_policy(mutated)
-    assert critic_for_role(parsed, "review").model == "cursor/grok-4.7"
+    assert critic_for_role(parsed, "review").model == "cursor/grok-4.5"
 
 
 def test_registry_errors_clean_after_grok_allowed_critic() -> None:
