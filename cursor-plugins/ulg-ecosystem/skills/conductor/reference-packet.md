@@ -149,7 +149,7 @@ verbatim:
 
 Never manage stop, start, rebuild, propagate, or force (never force=true), and never any manage restart from an unmerged Lane B worktree—cross-lane work this seat cannot see. After this dispatch has landed its own change on hub master, it may run non-forced (drain-gated) manage sync_restart on exactly the services named in restart_owed: for that land, then report; busy-deferred or refused sync_restart is recorded under propagation_residue with no force retry. When sync_restart targets the service hosting this dispatch (e.g. git_integration_worker), arm the drain-gated call, report the returned restart_intent_id, and exit without polling wait_healthy in-turn.
 
-**G7 land nest** (same line; closeout names owed restarts, the nest does not call `manage`):
+**G7 land nest** (same line; closeout names `restart_owed:` from the landed diff. Before hub master land, the nest does not call `manage` or `propagate`; after its own land on hub master, non-forced `sync_restart` per that line):
 
 ```text
 team_dispatch(
