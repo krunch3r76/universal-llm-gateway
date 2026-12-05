@@ -1,15 +1,20 @@
 """No-restart sentence pasted into conductor packets and nested prompts.
 
-Friction a:37762: a nested seat cannot see cross-lane busy state. The operator
-seat restarts after G7 land.
+Friction a:37762: a nested seat cannot see cross-lane busy state. Lane B may
+sync_restart restart_owed slugs only after its own land on hub master.
 """
 
 from __future__ import annotations
 
 NO_RESTART_LINE = (
-    "No manage restart, stop, start, rebuild, or force, and no propagate: "
-    "a restart from this seat kills work it cannot see on other lanes; "
-    "the operator seat restarts after G7 land using restart_owed:."
+    "No manage restart, sync_restart, stop, start, rebuild, propagate, or force "
+    "from an unmerged Lane B worktree (never force=true): a restart from an "
+    "unmerged worktree kills cross-lane work this seat cannot see. After this "
+    "dispatch has landed its own change on hub master, it may run non-forced "
+    "(drain-gated) manage sync_restart on exactly the services named in "
+    "restart_owed: for that land, then wait_healthy and report; if sync_restart "
+    "is busy-deferred or refused, do not retry with force—record under "
+    "propagation_residue and stop."
 )
 
 NESTED_PROMPT_RULE = (
@@ -31,6 +36,8 @@ G7_RESTART_OWED_RULE = (
     "from that same move, write `restart_owed: unavailable (missing_shas)` "
     "and stop. If the helper raises, write "
     "`restart_owed: unavailable (<exception class name>)` and stop. "
-    "Do not assemble a path list. Do not call manage. The operator seat "
-    "restarts the named slugs."
+    "Do not assemble a path list. Before hub master land, follow the "
+    "no-restart line above (no manage lifecycle from an unmerged worktree). "
+    "After G7 land on hub master, the land seat may non-forced sync_restart "
+    "the slugs named in restart_owed: per that same line."
 )

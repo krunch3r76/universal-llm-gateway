@@ -120,12 +120,6 @@ _TIER_C_LEAF_PREAMBLE = (
     "team_dispatch legs, or CDP consults."
 )
 
-_TIER_C_LANE_B_NO_RESTART = (
-    "Do NOT call manage sync_restart/restart/stop/start from an unmerged Lane B "
-    "worktree; record any required service restarts in residue: / "
-    "propagation_residue so the parent/conductor restarts after hub master land."
-)
-
 _BREADTH_RECON_PREAMBLE = (
     "BREADTH RECON — IN-SEAT / DISPATCH DEFAULT (mandatory when owed):\n"
     "Native Cursor Task subagents (explore, generalPurpose, shell, etc.) are "
@@ -680,14 +674,13 @@ def _tier_prefix_blocks(
         ):
             blocks.append(_TIER_C_LEAF_PREAMBLE)
         if lane == "B":
-            for block in (NO_RESTART_LINE, _TIER_C_LANE_B_NO_RESTART):
-                if not _fixed_block_carried_elsewhere(
-                    block,
-                    prompt_preamble=prompt_preamble,
-                    existing_text=existing_text,
-                    allow_restate=allow_restate,
-                ):
-                    blocks.append(block)
+            if not _fixed_block_carried_elsewhere(
+                NO_RESTART_LINE,
+                prompt_preamble=prompt_preamble,
+                existing_text=existing_text,
+                allow_restate=allow_restate,
+            ):
+                blocks.append(NO_RESTART_LINE)
     return blocks
 
 

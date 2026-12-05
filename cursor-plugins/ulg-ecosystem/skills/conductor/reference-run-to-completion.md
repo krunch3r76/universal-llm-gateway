@@ -7,7 +7,7 @@
 The packet admit is a **standing** authorization for the whole mission, not a
 per-G-row one. Default posture once running:
 
-- **Nested implement and land prompts** include this line verbatim: No manage restart, stop, start, rebuild, or force, and no propagate: a restart from this seat kills work it cannot see on other lanes; the operator seat restarts after G7 land using restart_owed:. The G7 land closeout names `restart_owed:` from the landed diff. The nest does not call `manage` or `propagate`.
+- **Nested implement and land prompts** include this line verbatim: No manage restart, sync_restart, stop, start, rebuild, propagate, or force from an unmerged Lane B worktree (never force=true): a restart from an unmerged worktree kills cross-lane work this seat cannot see. After this dispatch has landed its own change on hub master, it may run non-forced (drain-gated) manage sync_restart on exactly the services named in restart_owed: for that land, then wait_healthy and report; if sync_restart is busy-deferred or refused, do not retry with force—record under propagation_residue and stop. The G7 land closeout names `restart_owed:` from the landed diff. Before hub master land, the nest does not call `manage` or `propagate`; after land, non-forced `sync_restart` per that line.
 - **¬ pause between G-rows for a "continue?" ack.** Drive from the first OPEN
   G-row to the last in one continuous commission. CHECKPOINT is a progress
   report, not a waypoint that blocks on a reply before the next G-row starts.

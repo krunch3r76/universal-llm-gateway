@@ -18,6 +18,9 @@ from implement_admission.conductor_no_restart import (
 from implement_admission.restart_owed import restart_owed_line
 from services.git_integration_worker.cursor_sdk_packet import resolve_prompt_preamble
 
+# Pre-ruling absolute ban text; regression guard (Kaywan 2026-12-05).
+_OLD_NO_RESTART_BAN_FRAGMENT = "the operator seat restarts after G7 land"
+
 pytestmark = pytest.mark.offline
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -191,6 +194,8 @@ def test_materialized_packet_carries_no_restart_line(tmp_path: Path) -> None:
     assert "slug_for_service_path / path_prefix" not in mp.text
     assert "missing_shas" in mp.text
     assert "Every nested implement and land prompt" in mp.text
+    assert _OLD_NO_RESTART_BAN_FRAGMENT not in mp.text
+    assert "non-forced sync_restart" in G7_RESTART_OWED_RULE
     rematerialized = materialize_conductor(
         "todo:layer-conductor-unify",
         cortex=_StubCortex(),
@@ -227,3 +232,22 @@ def test_skill_nested_dispatch_examples_carry_no_restart_line() -> None:
     packet = _SKILL_REFS[0].read_text(encoding="utf-8")
     assert "G7 land nest" in packet
     assert "contract=implement" in packet
+
+
+def test_tier_c_lane_b_leaf_preamble_narrowed_restart_rule() -> None:
+    """Fails on pre-2026-12-05 absolute no-restart injection (a:37762 narrowing)."""
+    text = resolve_prompt_preamble(
+        handoff_contract="implement",
+        prompt_preamble=None,
+        inferred_contract="implement",
+        lane="B",
+        lane_worktree="/tmp/lane-worktree",
+        delegation_tier="C",
+        existing_text="commission body",
+    )
+    assert NO_RESTART_LINE in text
+    assert _OLD_NO_RESTART_BAN_FRAGMENT not in text
+    assert "parent/conductor restarts" not in text
+    assert "non-forced" in text
+    assert "landed its own change on hub master" in text
+    assert "The operator seat restarts the named slugs" not in G7_RESTART_OWED_RULE
