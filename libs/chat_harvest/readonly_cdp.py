@@ -148,7 +148,9 @@ class ReadonlyCDP:
 
     def _browser_connection(self) -> tuple[Any, str]:
         version = self.http_get_json("/json/version")
-        ws_url = version.get("webSocketDebuggerUrl") if isinstance(version, dict) else None
+        ws_url = (
+            version.get("webSocketDebuggerUrl") if isinstance(version, dict) else None
+        )
         if not ws_url:
             raise OSError("missing browser webSocketDebuggerUrl")
         return _connect(ws_url, port=self.port, timeout_s=self.timeout_s), ws_url
@@ -161,7 +163,9 @@ class ReadonlyCDP:
     ) -> Any:
         if script is not READY_SCRIPT and script is not COLLECT_SCRIPT:
             raise ReadOnlyViolation("script is not registered for read-only evaluate")
-        expression = "(" + script.text + ")(" + json.dumps(argument, ensure_ascii=True) + ")"
+        expression = (
+            "(" + script.text + ")(" + json.dumps(argument, ensure_ascii=True) + ")"
+        )
         msg_id = _guarded_send(
             conn,
             "Runtime.evaluate",
@@ -217,7 +221,9 @@ class ReadonlyCDP:
 
     def close_tab(self, target_id: str) -> None:
         if self._opened_target_id is None or target_id != self._opened_target_id:
-            raise ReadOnlyViolation("refusing to close a target this session did not open")
+            raise ReadOnlyViolation(
+                "refusing to close a target this session did not open"
+            )
         conn, _ = self._browser_connection()
         try:
             msg_id = _guarded_send(

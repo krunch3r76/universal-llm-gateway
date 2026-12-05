@@ -39,7 +39,9 @@ def _emit_harvested(response: ChatHarvestResponse) -> None:
     )
 
 
-def _should_emit_harvested(req: ChatHarvestRequest, response: ChatHarvestResponse) -> bool:
+def _should_emit_harvested(
+    req: ChatHarvestRequest, response: ChatHarvestResponse
+) -> bool:
     return not req.metadata_only or response.opened_on_demand
 
 
@@ -71,9 +73,7 @@ async def _probe_claude_code_project(
             tab_present=None,
         )
     key = (classified.project_id, classified.thread_id)
-    present = any(
-        claude_code_project_key(t.get("url") or "") == key for t in targets
-    )
+    present = any(claude_code_project_key(t.get("url") or "") == key for t in targets)
     if present:
         return ChatHarvestResponse(
             outcome="harvested",
@@ -96,8 +96,10 @@ async def _probe_claude_code_project(
 async def execute_harvest(req: ChatHarvestRequest) -> ChatHarvestResponse:
     """Full harvest: classify, attach, archive transcript, optional inline view.
 
-    ``claude_code_project`` URLs support probe (``metadata_only``) only; full
-    harvest returns ``claude_code_project_harvest_unsupported`` (HTTP 200).
+    ``claude_code_project`` URLs are probe/observe only. Full harvest returns
+    ``claude_code_project_harvest_unsupported``; paste uses
+    ``claude_code_project_paste_unsupported`` (see ``chat_session_paste``).
+    Both refuse codes return HTTP 200 with a refused body (D4), not 409.
     """
     classified = classify_chat_url(req.url, site=req.site)
     if isinstance(classified, ClassifyRefuse):
@@ -117,9 +119,7 @@ async def execute_harvest(req: ChatHarvestRequest) -> ChatHarvestResponse:
                 conversation_id=classified.conversation_id,
                 url=classified.url,
                 code="claude_code_project_harvest_unsupported",
-                reason=(
-                    "claude.ai/code/project URLs support probe and observe only"
-                ),
+                reason=("claude.ai/code/project URLs support probe and observe only"),
             )
         return await _probe_claude_code_project(classified, cdp_url)
 

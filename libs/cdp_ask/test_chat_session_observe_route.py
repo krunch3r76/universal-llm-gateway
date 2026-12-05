@@ -21,9 +21,7 @@ pytestmark = pytest.mark.offline
 CLAUDE_CHAT_URL = "https://claude.ai/chat/thread-uuid"
 GROK_URL = "https://grok.com/c/47794c69-9fcc-4481-b1a6-f6c9cbf8b768"
 CSE_URL = "https://claude.ai/cowork/cse_abc123"
-PROBE_ENDPOINT_SHA = (
-    "0b478d15a4b71f28d319fc398deb69210827d0e1f623a91cf06ffe58d5ebe006"
-)
+PROBE_ENDPOINT_SHA = "0b478d15a4b71f28d319fc398deb69210827d0e1f623a91cf06ffe58d5ebe006"
 EXECUTE_PROBE_SHA = "221aad3b0415742d64afb117470ef6b6c78b673cd5b769baf1aa59ad10b30bfc"
 
 _HARVEST_FIELDS = [
@@ -83,7 +81,9 @@ def observed_events(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return captured
 
 
-def _install_cdp_fake(monkeypatch: pytest.MonkeyPatch, *, collect: dict[str, Any]) -> list[dict[str, Any]]:
+def _install_cdp_fake(
+    monkeypatch: pytest.MonkeyPatch, *, collect: dict[str, Any]
+) -> list[dict[str, Any]]:
     from chat_harvest.readonly_cdp import set_open_connection
     from chat_harvest.test_readonly_cdp import FakeSocket
 
@@ -138,7 +138,11 @@ def test_observe_200_real_handler_fake_transport(
                 "tag": "div",
                 "text": {"page_text": long_text, "chars": 2000, "cut": False},
                 "controls": [],
-                "position": {"rect": [0, 0, 1, 1], "in_viewport": True, "visible": True},
+                "position": {
+                    "rect": [0, 0, 1, 1],
+                    "in_viewport": True,
+                    "visible": True,
+                },
                 "path": ["main"],
             }
         ],
@@ -160,7 +164,9 @@ def test_observe_200_real_handler_fake_transport(
     monkeypatch.setattr(
         "chat_harvest.readonly_cdp.ReadonlyCDP.http_get_json",
         lambda _self, url: (
-            [target] if url.endswith("/json/list") else {"webSocketDebuggerUrl": "ws://b"}
+            [target]
+            if url.endswith("/json/list")
+            else {"webSocketDebuggerUrl": "ws://b"}
         ),
     )
     ready = {
@@ -200,7 +206,12 @@ def test_observe_emits_one_event_without_page_text(
     observed_events: list[dict[str, Any]],
 ) -> None:
     collect = {
-        "nodes": [{"text": {"page_text": "SECRET_PAGE_TEXT", "chars": 16, "cut": False}, "controls": []}],
+        "nodes": [
+            {
+                "text": {"page_text": "SECRET_PAGE_TEXT", "chars": 16, "cut": False},
+                "controls": [],
+            }
+        ],
         "counts": {"total": 1, "returned": 1},
         "page": {},
         "containers": [],
@@ -217,7 +228,9 @@ def test_observe_emits_one_event_without_page_text(
     monkeypatch.setattr(
         "chat_harvest.readonly_cdp.ReadonlyCDP.http_get_json",
         lambda _self, url: (
-            [target] if url.endswith("/json/list") else {"webSocketDebuggerUrl": "ws://b"}
+            [target]
+            if url.endswith("/json/list")
+            else {"webSocketDebuggerUrl": "ws://b"}
         ),
     )
     ready = {
@@ -240,7 +253,10 @@ def test_observe_emits_one_event_without_page_text(
         json={"url": CLAUDE_CHAT_URL, "match_terms": ["sec", "ret"]},
     )
     assert resp.status_code == 200
-    assert "SECRET_PAGE_TEXT" in resp.json()["observation"]["nodes"][0]["text"]["page_text"]
+    assert (
+        "SECRET_PAGE_TEXT"
+        in resp.json()["observation"]["nodes"][0]["text"]["page_text"]
+    )
     assert len(observed_events) == 1
     assert observed_events[0]["signal"] == "mcp.chat.session.observed"
     assert "SECRET_PAGE_TEXT" not in str(observed_events[0]["payload"])
@@ -275,7 +291,9 @@ def test_invalid_pattern_409_zero_browser_calls(
     monkeypatch: pytest.MonkeyPatch,
     payload: dict[str, Any],
 ) -> None:
-    recorded = _install_cdp_fake(monkeypatch, collect={"nodes": [], "counts": {"total": 0}, "page": {}})
+    recorded = _install_cdp_fake(
+        monkeypatch, collect={"nodes": [], "counts": {"total": 0}, "page": {}}
+    )
     resp = client.post("/v1/chat-session/observe", json=payload)
     assert resp.status_code == 409
     body = resp.json()

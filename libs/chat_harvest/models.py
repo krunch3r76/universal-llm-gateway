@@ -297,14 +297,13 @@ def classify_chat_url(
                         reason=f"invalid claude.ai/code/project path: {path!r}",
                     )
                 project_id = parts[2]
-                thread_vals = parse_qs(
-                    parsed.query, keep_blank_values=True
-                ).get("thread")
+                thread_vals = parse_qs(parsed.query, keep_blank_values=True).get(
+                    "thread"
+                )
                 if thread_vals is None:
                     thread_id = None
-                elif (
-                    len(thread_vals) == 1
-                    and re.fullmatch(r"cmsg_[A-Za-z0-9_-]+", thread_vals[0])
+                elif len(thread_vals) == 1 and re.fullmatch(
+                    r"cmsg_[A-Za-z0-9_-]+", thread_vals[0]
                 ):
                     thread_id = thread_vals[0]
                 else:
@@ -315,9 +314,7 @@ def classify_chat_url(
                 inferred_site = "claude"
                 url_kind = "claude_code_project"
                 conversation_id = (
-                    project_id
-                    if thread_id is None
-                    else f"{project_id}/{thread_id}"
+                    project_id if thread_id is None else f"{project_id}/{thread_id}"
                 )
                 canonical_url = f"https://claude.ai/code/project/{project_id}"
                 if thread_id is not None:

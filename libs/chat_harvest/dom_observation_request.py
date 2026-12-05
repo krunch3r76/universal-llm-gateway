@@ -24,7 +24,9 @@ COMPOSER_SELECTORS = [
     "form",
     "[data-testid='chat-input']",
 ]
-EXCLUDED_PARTS = [p.strip() for p in EXCLUDED_MESSAGE_ANCESTOR_SELECTOR.split(",") if p.strip()]
+EXCLUDED_PARTS = [
+    p.strip() for p in EXCLUDED_MESSAGE_ANCESTOR_SELECTOR.split(",") if p.strip()
+]
 
 WALL_BUDGET_S = 30.0
 READY_POLL_S = 0.25
@@ -74,6 +76,7 @@ def open_tab_state() -> dict[str, Any]:
         "origin": None,
     }
 
+
 DEFAULT_MAX_NODES = 20
 MAX_NODES_CAP = 50
 
@@ -118,7 +121,11 @@ def validate_match_terms(terms: list[str]) -> list[str]:
                 message="match_terms must be strings",
             )
         term = raw.strip()
-        if len(term) < 2 or len(term) > 64 or any(ord(c) < 32 or ord(c) == 127 for c in term):
+        if (
+            len(term) < 2
+            or len(term) > 64
+            or any(ord(c) < 32 or ord(c) == 127 for c in term)
+        ):
             raise InvalidPattern(
                 field="match_terms",
                 limit="2..64 chars, no controls",

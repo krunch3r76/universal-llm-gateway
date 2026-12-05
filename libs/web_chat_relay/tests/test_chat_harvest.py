@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -893,15 +894,11 @@ async def test_harvest_claude_code_project_refuses_without_connect(
 async def test_probe_claude_code_project_no_adapter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import threading
-
-    from chat_harvest.readonly_cdp import set_open_connection
     from cdp_ask.chat_session_harvest import execute_probe
     from cdp_ask.chat_session_models import ChatHarvestRequest
+    from chat_harvest.readonly_cdp import set_open_connection
 
-    thread_page = (
-        "https://claude.ai/code/project/chan_abc?thread=cmsg_x"
-    )
+    thread_page = "https://claude.ai/code/project/chan_abc?thread=cmsg_x"
 
     async def _fail_connect(_cdp_url: str):
         raise AssertionError("connect_cdp must not run for project probe")
@@ -948,9 +945,9 @@ async def test_probe_claude_code_project_no_adapter(
 async def test_probe_claude_code_project_unreachable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from chat_harvest.readonly_cdp import set_open_connection
     from cdp_ask.chat_session_harvest import execute_probe
     from cdp_ask.chat_session_models import ChatHarvestRequest
+    from chat_harvest.readonly_cdp import set_open_connection
 
     set_open_connection(
         lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no socket"))
@@ -1037,9 +1034,13 @@ async def test_paste_claude_code_project_refuses_before_grant(
 async def test_observe_claude_code_project_composite_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """READY_BUDGET_S may wait on project pages; patch observes kwargs and emit."""
-    from chat_harvest.dom_observation_request import ChatObserveRequest
+    """READY_BUDGET_S=10 may wait on project pages with no chat-turn selectors.
+
+    The ``_emit_observed`` patch is the primary guard; ``libs/conftest.py:16-36``
+    ``EVENTS_INGEST_SOCK`` pinning is a second guard, not what this test asserts.
+    """
     from cdp_ask.chat_session_observe import execute_observe
+    from chat_harvest.dom_observation_request import ChatObserveRequest
 
     captured: dict[str, object] = {}
     emit_calls: list[dict[str, object]] = []

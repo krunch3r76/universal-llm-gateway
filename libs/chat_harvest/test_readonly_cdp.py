@@ -61,7 +61,9 @@ class FakeSocket:
             return json.dumps(
                 {"id": msg_id, "result": {"exceptionDetails": {"text": "script boom"}}}
             )
-        return json.dumps({"id": msg_id, "result": {"result": {"value": self._evaluate_value}}})
+        return json.dumps(
+            {"id": msg_id, "result": {"result": {"value": self._evaluate_value}}}
+        )
 
     def settimeout(self, timeout: float) -> None:
         self._timeout = timeout
@@ -175,7 +177,9 @@ def test_wire_expression_is_script_applied_to_json_argument() -> None:
         sock.frames.clear()
         cdp.evaluate(sock, script, arg)
         expr = sock.frames[-1]["params"]["expression"]
-        assert expr == "(" + script.text + ")(" + json.dumps(arg, ensure_ascii=True) + ")"
+        assert (
+            expr == "(" + script.text + ")(" + json.dumps(arg, ensure_ascii=True) + ")"
+        )
 
 
 def test_existing_tab_receives_only_evaluate() -> None:
@@ -190,7 +194,9 @@ def test_existing_tab_receives_only_evaluate() -> None:
 
     def _open(ws: str, **_kwargs: Any) -> FakeSocket:
         assert "page" in ws
-        return FakeSocket(evaluate_value={"turn_nodes": 1, "element_count": 10, "login_wall": False})
+        return FakeSocket(
+            evaluate_value={"turn_nodes": 1, "element_count": 10, "login_wall": False}
+        )
 
     set_open_connection(_open)
     found = cdp.find_matching_target("https://claude.ai/chat/thread-uuid")
@@ -207,7 +213,9 @@ def test_existing_tab_receives_only_evaluate() -> None:
     assert not any(f["method"] in BROWSER_METHODS for f in cdp.frames)
 
 
-def test_no_tab_mints_once_and_closes_even_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_tab_mints_once_and_closes_even_on_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from chat_harvest.dom_observation import run_dom_observation
 
     chat_url = "https://claude.ai/chat/thread-uuid"
@@ -300,7 +308,9 @@ def test_open_on_demand_false_without_match_opens_no_socket() -> None:
 
     cdp = ReadonlyCDP("http://127.0.0.1:9222")
     _fake_http(cdp, [])
-    set_open_connection(lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no socket")))
+    set_open_connection(
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no socket"))
+    )
     out = run_dom_observation(
         chat_url="https://claude.ai/chat/thread-uuid",
         conversation_id="thread-uuid",
@@ -323,7 +333,9 @@ def test_open_on_demand_false_without_match_opens_no_socket() -> None:
 def test_close_refuses_target_it_did_not_open() -> None:
     cdp = ReadonlyCDP("http://127.0.0.1:9222")
     cdp._http_get = lambda url: (_ for _ in ()).throw(AssertionError("no http"))  # noqa: ARG005
-    set_open_connection(lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no socket")))
+    set_open_connection(
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no socket"))
+    )
     with pytest.raises(ReadOnlyViolation):
         cdp.close_tab("foreign-target")
 
@@ -371,9 +383,7 @@ def test_find_matching_target_project_prefix_collision() -> None:
         cdp,
         [{"type": "page", "url": "https://claude.ai/code/project/chan_abcd"}],
     )
-    assert (
-        cdp.find_matching_target("https://claude.ai/code/project/chan_abc") is None
-    )
+    assert cdp.find_matching_target("https://claude.ai/code/project/chan_abc") is None
     _fake_http(
         cdp,
         [
@@ -395,32 +405,49 @@ def test_url_matches_project_kind() -> None:
     from chat_harvest.dom_observation_request import url_matches
 
     thread = "https://claude.ai/code/project/chan_abc?thread=cmsg_x"
-    assert url_matches(
-        "https://claude.ai/code/project/chan_abc?thread=cmsg_x",
-        thread,
-    ) is True
-    assert url_matches(
-        "https://claude.ai/code/project/chan_abc?foo=1&thread=cmsg_x",
-        thread,
-    ) is True
-    assert url_matches(
-        "https://claude.ai/code/project/chan_abc?thread=cmsg_y",
-        thread,
-    ) is False
-    assert url_matches(
-        "https://claude.ai/code/project/chan_abcd",
-        "https://claude.ai/code/project/chan_abc",
-    ) is False
-    assert url_matches(
-        "https://claude.ai/chat/thread-uuid",
-        "https://claude.ai/chat/thread-uuid",
-    ) is True
+    assert (
+        url_matches(
+            "https://claude.ai/code/project/chan_abc?thread=cmsg_x",
+            thread,
+        )
+        is True
+    )
+    assert (
+        url_matches(
+            "https://claude.ai/code/project/chan_abc?foo=1&thread=cmsg_x",
+            thread,
+        )
+        is True
+    )
+    assert (
+        url_matches(
+            "https://claude.ai/code/project/chan_abc?thread=cmsg_y",
+            thread,
+        )
+        is False
+    )
+    assert (
+        url_matches(
+            "https://claude.ai/code/project/chan_abcd",
+            "https://claude.ai/code/project/chan_abc",
+        )
+        is False
+    )
+    assert (
+        url_matches(
+            "https://claude.ai/chat/thread-uuid",
+            "https://claude.ai/chat/thread-uuid",
+        )
+        is True
+    )
 
 
 def test_http_get_refuses_paths_outside_allowlist() -> None:
     cdp = ReadonlyCDP("http://127.0.0.1:9222")
     cdp._http_get = lambda url: (_ for _ in ()).throw(AssertionError("no http"))  # noqa: ARG005
-    set_open_connection(lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no socket")))
+    set_open_connection(
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no socket"))
+    )
     for path in ("/json/new", "/json/activate/x", "/json/close/x"):
         with pytest.raises(ReadOnlyViolation):
             cdp.http_get_json(path)
