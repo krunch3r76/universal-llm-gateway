@@ -108,8 +108,8 @@ Labels ≡ routing shorthand. `address(child) ≡ its packet ∧ ¬its label`; �
 | Duty | Wire | Send it |
 |---|---|---|
 | ripieno | `cursor/composer-2.5` | sweeps, renames, test scaffolds, repetitive edits — mechanical, spec in hand |
-| continuo | `cursor/grok-4.7` low **or** `cursor/composer-2.5` | bug-class sweep across a service; applying a reviewed diff pattern |
-| concertino | `cursor/grok-4.7` high+ | two plausible root causes; a fix shape to choose |
+| continuo | `cursor/composer-2.5` | bug-class sweep across a service; applying a reviewed diff pattern |
+| concertino | `cursor/grok-4.5` high+ (primary); a spawned Grok Bot is the step up when a grok-4.5 closeout is red. Grok Bot covers concertino in the interim, until cursor/grok-4.5 is admitted on master. | two plausible root causes; a fix shape to choose |
 | critic | `cdp/opus-5.5` high | independent review (default reviewer; `impresario.critic`; Fix-loop step 4) |
 | advisor | `anthropic/claude-sonnet-5-5` high, `cost_intent=deliberate_high_cost` (a:41413) | `todo:{slug}` seeding, intent-to-plan, open fork, stuck leg; `Use the lean-dispatch skill` |
 | dramaturg | `cdp/fable-5.1` | architecture-open / stack-killing consult only; never an implement leg |
