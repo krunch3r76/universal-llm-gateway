@@ -7,14 +7,16 @@ sync_restart restart_owed slugs only after its own land on hub master.
 from __future__ import annotations
 
 NO_RESTART_LINE = (
-    "No manage restart, sync_restart, stop, start, rebuild, propagate, or force "
-    "from an unmerged Lane B worktree (never force=true): a restart from an "
-    "unmerged worktree kills cross-lane work this seat cannot see. After this "
-    "dispatch has landed its own change on hub master, it may run non-forced "
-    "(drain-gated) manage sync_restart on exactly the services named in "
-    "restart_owed: for that land, then wait_healthy and report; if sync_restart "
-    "is busy-deferred or refused, do not retry with force—record under "
-    "propagation_residue and stop."
+    "Never manage stop, start, rebuild, propagate, or force (never force=true), "
+    "and never any manage restart from an unmerged Lane B worktree—cross-lane "
+    "work this seat cannot see. After this dispatch has landed its own change on "
+    "hub master, it may run non-forced (drain-gated) manage sync_restart on "
+    "exactly the services named in restart_owed: for that land, then report; "
+    "busy-deferred or refused sync_restart is recorded under propagation_residue "
+    "with no force retry. When sync_restart targets the service hosting this "
+    "dispatch (e.g. git_integration_worker), arm the drain-gated call, report "
+    "the returned restart_intent_id, and exit without polling wait_healthy "
+    "in-turn."
 )
 
 NESTED_PROMPT_RULE = (

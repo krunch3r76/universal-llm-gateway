@@ -43,14 +43,29 @@ class LineageView:
     resume_of: str | None = None
 
 
+def conductor_descended_manage_action_refused(action: str, *, force: bool) -> bool:
+    """Whether a conductor-descended seat may not run *action* (descent already known).
+
+    Non-forced ``sync_restart`` is allowed (Kaywan 2026-12-05). Every other
+    mutating action, and any call with ``force=true``, stays refused.
+    """
+    if action in READ_ONLY_MANAGE_ACTIONS:
+        return False
+    if action == "sync_restart" and not force:
+        return False
+    return True
+
+
 def refusal_body() -> dict[str, str]:
-    """Structured manage refusal. The operator seat restarts after land."""
+    """Structured manage refusal for conductor-descended seats."""
     return {
         "error": (
-            "State-changing manage is refused for a cursor-sdk dispatch that "
+            "This manage action is refused for a cursor-sdk dispatch that "
             "descends from contract=conductor "
             f"({CONDUCTOR_DESCENDED_MANAGE_REASON}). "
-            "The operator seat performs fleet restarts after land."
+            "Non-forced sync_restart is allowed after hub master land; "
+            "stop, start, restart, rebuild, propagate, force=true, and "
+            "lifecycle calls from an unmerged worktree are not."
         ),
         "reason": CONDUCTOR_DESCENDED_MANAGE_REASON,
     }

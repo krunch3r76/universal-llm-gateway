@@ -251,3 +251,6 @@ def test_tier_c_lane_b_leaf_preamble_narrowed_restart_rule() -> None:
     assert "non-forced" in text
     assert "landed its own change on hub master" in text
     assert "The operator seat restarts the named slugs" not in G7_RESTART_OWED_RULE
+    assert "Never manage stop, start, rebuild, propagate, or force" in text
+    assert "restart_intent_id" in NO_RESTART_LINE
+    assert "wait_healthy in-turn" in NO_RESTART_LINE

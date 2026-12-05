@@ -55,11 +55,18 @@ def _block_sock(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
     return captured
 
 
-def test_conductor_descended_sync_restart_refused_before_sock(
+def test_conductor_descended_nonforced_sync_restart_admitted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     manage = _manage_fn()
-    captured = _block_sock(monkeypatch)
+    captured: list[dict] = []
+
+    def _capture(body, timeout):
+        captured.append(body)
+        return {"result": {"status": "ok"}}
+
+    monkeypatch.setattr(manage_mod, "_call_manage", _capture)
+    monkeypatch.setattr(manage_mod, "_extract_result", lambda raw: raw["result"])
     _patch_lookup(
         monkeypatch,
         _rows(("nest-1", LineageView(contract="implement", nest_under="cond-1")),
@@ -70,9 +77,27 @@ def test_conductor_descended_sync_restart_refused_before_sock(
         service="mcp",
         caller_dispatch_id="nest-1",
     )
-    assert captured == []
-    assert result["reason"] == CONDUCTOR_DESCENDED_MANAGE_REASON
-    assert "operator seat" in result["error"]
+    assert result.get("status") == "ok"
+    assert captured[0]["method"] == "sync_restart"
+
+
+def test_conductor_descended_stop_start_still_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    manage = _manage_fn()
+    _block_sock(monkeypatch)
+    _patch_lookup(
+        monkeypatch,
+        _rows(("cond-1", LineageView(contract="conductor"))),
+    )
+    for action in ("stop", "start", "rebuild"):
+        result = manage(
+            action=action,
+            service="mcp",
+            caller_dispatch_id="cond-1",
+        )
+        assert result["reason"] == CONDUCTOR_DESCENDED_MANAGE_REASON
+        assert "operator seat" not in result["error"].lower()
 
 
 def test_force_true_still_refused(monkeypatch: pytest.MonkeyPatch) -> None:

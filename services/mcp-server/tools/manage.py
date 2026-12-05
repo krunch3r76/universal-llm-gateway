@@ -66,7 +66,9 @@ _ATTRIBUTED_LIFECYCLE_ACTIONS = frozenset(
 )
 
 
-def _conductor_descended_manage_refused(dispatch_id: str, action: str) -> bool:
+def _conductor_descended_manage_refused(
+    dispatch_id: str, action: str, *, force: bool = False
+) -> bool:
     """True when a state-changing action must not reach manage.sock.
 
     Lineage is the ledger walk in ``conductor_descent``. An empty dispatch id
@@ -75,15 +77,14 @@ def _conductor_descended_manage_refused(dispatch_id: str, action: str) -> bool:
     using the GIW-stamped dispatch id.
     """
     from implement_admission.conductor_descent import (
-        READ_ONLY_MANAGE_ACTIONS,
+        conductor_descended_manage_action_refused,
         descends_from_conductor,
         ledger_lineage_lookup,
     )
 
-    if action in READ_ONLY_MANAGE_ACTIONS:
-        return False
     try:
-        return descends_from_conductor(dispatch_id, ledger_lineage_lookup)
+        if not descends_from_conductor(dispatch_id, ledger_lineage_lookup):
+            return False
     except Exception:
         logger.warning(
             "conductor descent lookup failed for %s; manage gate fail-open",
@@ -91,6 +92,7 @@ def _conductor_descended_manage_refused(dispatch_id: str, action: str) -> bool:
             exc_info=True,
         )
         return False
+    return conductor_descended_manage_action_refused(action, force=force)
 
 
 def _refuse_giw_force() -> dict[str, str]:
@@ -693,7 +695,7 @@ def register_manage_tools(mcp: FastMCP) -> None:
             caller_thread_id or os.environ.get("ULG_DISPATCH_THREAD_ID", "")
         ).strip()
         if effective_caller and _conductor_descended_manage_refused(
-            effective_caller, action
+            effective_caller, action, force=bool(force)
         ):
             from implement_admission.conductor_descent import refusal_body
 

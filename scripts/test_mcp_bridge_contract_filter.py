@@ -320,8 +320,17 @@ def test_bridge_real_ledger_lookup_refuses_conductor(
         dispatch_id="cond-real",
         lookup=None,
     )
-    assert refused is not None
-    assert refused["error"]["data"]["reason"] == CONDUCTOR_DESCENDED_MANAGE_REASON
+    assert refused is None
+
+    refused_force = refuse_conductor_descended_manage(
+        _manage_call("sync_restart", force=True),
+        dispatch_id="cond-real",
+        lookup=None,
+    )
+    assert refused_force is not None
+    assert (
+        refused_force["error"]["data"]["reason"] == CONDUCTOR_DESCENDED_MANAGE_REASON
+    )
 
 
 def test_bridge_forwards_status_and_non_conductor_restart() -> None:

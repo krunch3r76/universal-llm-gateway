@@ -323,14 +323,11 @@ def refuse_conductor_descended_manage(
         arguments = {}
     action = str(arguments.get("action") or "")
     from implement_admission.conductor_descent import (
-        READ_ONLY_MANAGE_ACTIONS,
+        conductor_descended_manage_action_refused,
         descends_from_conductor,
         ledger_lineage_lookup,
         refusal_body,
     )
-
-    if action in READ_ONLY_MANAGE_ACTIONS:
-        return None
 
     reader = lookup if lookup is not None else ledger_lineage_lookup
     try:
@@ -343,6 +340,9 @@ def refuse_conductor_descended_manage(
         )
         return None
     if not descended:
+        return None
+    force = bool(arguments.get("force"))
+    if not conductor_descended_manage_action_refused(action, force=force):
         return None
     body = refusal_body()
     return {
