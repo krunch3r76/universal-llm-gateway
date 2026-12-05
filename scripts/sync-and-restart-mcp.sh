@@ -54,6 +54,7 @@ done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WORKSPACE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+export PYTHONPATH="${WORKSPACE_ROOT}/libs:${WORKSPACE_ROOT}${PYTHONPATH:+:$PYTHONPATH}"
 OWNER_HOME="$(getent passwd "$(id -u)" | cut -d: -f6)"
 if [[ -z "${OWNER_HOME}" || "${OWNER_HOME}" != /* ]]; then
   echo "ERROR: passwd home for uid $(id -u) missing; refusing mcp compose." >&2
