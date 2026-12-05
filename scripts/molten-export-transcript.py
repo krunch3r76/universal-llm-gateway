@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Export a Molten session transcript to cortex://tmp/cursor-transcripts/ via shell write.
 
-Default is CDP ``conversation.open`` → JSON under CORTEX_FILES_ROOT (torus
-mcp-data bind). Pass ``--explorer-fallback`` only to open the GUI Save As
-picker when the shell path cannot fetch rows.
+Default is CDP ``conversation.transcript`` (full session markdown) via
+``libs/cursor_bridge/molten_transcript_export`` → JSON under CORTEX_FILES_ROOT
+(torus mcp-data bind). Export is user/assistant dialogue only (``### Tool``
+sections and ``BRIDGE_WAKE`` harness lines stripped in the library). Pass
+``--explorer-fallback`` only to open the GUI Save As picker when the shell path
+cannot fetch rows.
 """
 
 from __future__ import annotations
