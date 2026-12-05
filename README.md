@@ -26,18 +26,19 @@ life under material pressure (deadlines, disputes, seasons that punish
 dropped threads) needed a mind that doesn't reset, and the substrate
 that held is the product.
 
-Work in the Cursor IDE and work in claude.ai share this house, so a
+Work in Cursor, claude.ai, and Grok surfaces share this house, so a
 session in one can continue the other. A hard judgment rents a frontier
-model. Long and repeated pipelines run on the open-model local gateway,
-with OpenRouter as the scout for what earns a local slot.
+model — Grok included, as independent review and judgment legs in daily
+production. Long and repeated pipelines run on the open-model local
+gateway, with OpenRouter as the scout for what earns a local slot.
 
 ## Architecture
 
 Four layers. Layer 0 runs alone. Layers 1, 2, and 3 turn on together.
 
 0. **Inference routing (Stargate, `:9999`).** Local llama.cpp or vLLM,
-   cloud (Anthropic, xAI, OpenAI, Google, OpenRouter), or federated GPU
-   nodes. OpenAI-compatible and provider-native APIs on one port.
+   cloud (Anthropic, xAI/Grok, OpenAI, Google, OpenRouter), or federated
+   GPU nodes. OpenAI-compatible and provider-native APIs on one port.
 1. **Persistent memory (Cortex).** Entities, assertions, temporal
    bounds, hybrid search, reasoning links.
 2. **Belief revision.** Fact updates keep history, flag contradictions,
@@ -50,7 +51,7 @@ Four layers. Layer 0 runs alone. Layers 1, 2, and 3 turn on together.
 Client → Master Stargate:9999 (sole client-facing endpoint)
          ├─ Unix socket → Edge container (network_mode: "none") → Gateway → Worker (local)
          ├─ TCP (remote) → Relay Stargate → Edge container → Gateway (federated)
-         ├─ Unix socket → Cloud Proxy → Anthropic/xAI/OpenAI/Google/OpenRouter
+         ├─ Unix socket → Cloud Proxy → Anthropic/xAI(Grok)/OpenAI/Google/OpenRouter
          └─ Unix socket → Cortex API, RAG, Agent Bus, Event Service
 ```
 
