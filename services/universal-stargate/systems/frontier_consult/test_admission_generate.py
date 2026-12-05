@@ -196,7 +196,7 @@ def test_conductor_omit_model_resolves_profile_default() -> None:
         model=None,
         request_id="req-conductor-omit",
     )
-    assert resolved == "cursor/grok-4.7"
+    assert resolved == "cursor/grok-4.5"
     assert resolved == load_auto_judgment_default_model(load_route_policy())
 
 
@@ -216,7 +216,7 @@ def test_conductor_body_kind_omit_model_resolves_judgment_default() -> None:
         model=None,
         request_id="req-body-conductor",
     )
-    assert resolved == "cursor/grok-4.7"
+    assert resolved == "cursor/grok-4.5"
 
 
 def test_conductor_explicit_grok_pin_honored() -> None:
@@ -234,7 +234,7 @@ def test_omit_model_without_packet_kind_resolves_judgment_default() -> None:
         model=None,
         request_id="req-omit-none",
     )
-    assert resolved == "cursor/grok-4.7"
+    assert resolved == "cursor/grok-4.5"
 
 
 def test_omit_model_by_job() -> None:

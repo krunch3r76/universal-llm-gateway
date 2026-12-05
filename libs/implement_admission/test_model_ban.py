@@ -135,7 +135,7 @@ def test_omit_ask_admits_grok_via_auto_judgment() -> None:
         }
     )
     assert plan.get("admitted") is True, plan
-    assert plan.get("model") == "cursor/grok-4.7"
+    assert plan.get("model") == "cursor/grok-4.5"
     assert plan.get("workflow") == "auto_judgment"
 
 

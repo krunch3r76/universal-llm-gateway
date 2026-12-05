@@ -31,7 +31,7 @@ def test_live_file_conformance() -> None:
 
 def test_load_auto_judgment_default_model_live() -> None:
     assert (
-        load_auto_judgment_default_model(load_route_policy()) == "cursor/grok-4.7"
+        load_auto_judgment_default_model(load_route_policy()) == "cursor/grok-4.5"
     )
 
 

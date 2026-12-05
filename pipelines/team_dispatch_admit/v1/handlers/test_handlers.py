@@ -168,7 +168,7 @@ def is_cursor_sdk_generate_admission(
 
 # contract | expected_model | workflow_slot (route_policy.yaml workflows block)
 _COMPOSER = "cursor/composer-2.5"
-_GROK = "cursor/grok-4.7"
+_GROK = "cursor/grok-4.5"
 _GOLDEN_OMIT_TABLE: tuple[tuple[str, str, str], ...] = (
     ("answer", _GROK, "auto_judgment"),
     ("ask", _GROK, "auto_judgment"),

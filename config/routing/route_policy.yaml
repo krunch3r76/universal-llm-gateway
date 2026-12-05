@@ -195,7 +195,7 @@ workflows:
   investigate:
     # investigate omit-effort is high; seed is low; recon stays medium.
     seat: cursor-sdk
-    model: cursor/grok-4.7
+    model: cursor/grok-4.5
     jobs: [investigate, recon, seed]
   conductor_drive:
     # Conductor birth + hop successors — composer floor (impresario driver);
@@ -209,7 +209,7 @@ workflows:
     # jobs. Effort is contract_effort (answer/ask/confer/verify/execute/propagate
     # high; conductor is conductor_drive).
     seat: cursor-sdk
-    model: cursor/grok-4.7
+    model: cursor/grok-4.5
     jobs: [answer, confer, ask, verify, execute, propagate, sketch, none]
   check_review:
     # Reviewer omit-model follows workflows.check_review (anthropic sonnet).
