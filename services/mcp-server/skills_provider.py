@@ -14,6 +14,7 @@ from claude_bundles.catalog import SkillCatalog, SkillCatalogEntry, load_skill_c
 from claude_bundles.delivery_loader import load_delivery_package
 from claude_bundles.publish_set import privilege_widening, publish_set
 from fastmcp import FastMCP
+from fastmcp.skills._constants import MAX_SKILL_BYTES, MAX_SKILL_FILES
 from fastmcp.skills.provider import SkillCatalogProvider
 from fastmcp.skills.skill import Skill
 
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 _LIFE_MOUNT = "/mcp/life"
 _REPO_DEFAULT = Path(__file__).resolve().parent.parent.parent
+_EMPTY_SNAPSHOT_ID = hashlib.sha256(b"").hexdigest()
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +47,10 @@ def _identity_mismatch(
     name = str(fm.get("name", "")).strip()
     if slug == dirname == name:
         return None
-    return f"S-4 identity mismatch slug={slug!r} dirname={dirname!r} frontmatter.name={name!r}"
+    return (
+        f"S-4 identity mismatch slug={slug!r} dirname={dirname!r} "
+        f"frontmatter.name={name!r}"
+    )
 
 
 def _privilege_excluded(entry: SkillCatalogEntry, fm: dict[str, Any]) -> str | None:
@@ -57,12 +62,49 @@ def _privilege_excluded(entry: SkillCatalogEntry, fm: dict[str, Any]) -> str | N
     return "S-6 privilege-widening frontmatter without catalog allow"
 
 
+def _admit_sot_tree(skill_root: Path) -> str | None:
+    """S-8: regular files only, inside root, limits — before reading bytes."""
+    root = skill_root.resolve()
+    if not root.is_dir():
+        return f"S-8 skill root is not a directory: {skill_root!s}"
+    file_count = 0
+    total_bytes = 0
+    has_skill_md = False
+    for dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
+        for name in filenames:
+            path = Path(dirpath) / name
+            if path.is_symlink():
+                rel = path.relative_to(root).as_posix()
+                return f"S-8 symlink rejected: {rel}"
+            if not path.is_file():
+                rel = path.relative_to(root).as_posix()
+                return f"S-8 non-regular file: {rel}"
+            rel = path.relative_to(root).as_posix()
+            if not rel or ".." in rel.split("/"):
+                return f"S-8 invalid relative path: {rel!r}"
+            try:
+                path.resolve().relative_to(root)
+            except ValueError:
+                return f"S-8 path escapes skill root: {rel}"
+            size = path.stat().st_size
+            file_count += 1
+            total_bytes += size
+            if file_count > MAX_SKILL_FILES:
+                return f"S-8 exceeds {MAX_SKILL_FILES} files"
+            if total_bytes > MAX_SKILL_BYTES:
+                return f"S-8 exceeds {MAX_SKILL_BYTES} bytes"
+            if rel == "SKILL.md":
+                has_skill_md = True
+    if not has_skill_md:
+        return "S-8 missing SKILL.md"
+    return None
+
+
 def _snapshot_id(skills: dict[str, Skill]) -> str:
     pairs: list[tuple[str, str]] = []
     for path, skill in sorted(skills.items()):
         for rel, meta in skill.manifest.files.items():
-            uri = f"skill://{path}/{rel}"
-            pairs.append((uri, meta.digest))
+            pairs.append((f"skill://{path}/{rel}", meta.digest))
     payload = "\n".join(f"{u}\t{d}" for u, d in sorted(pairs)).encode()
     return hashlib.sha256(payload).hexdigest()
 
@@ -73,7 +115,11 @@ def build_life_skills_snapshot(
     catalog: SkillCatalog | None = None,
 ) -> LifeSkillsSnapshot:
     """Build the life publish snapshot; per-slug failures are exclusions only (S-15)."""
-    cat = catalog or load_skill_catalog(repo_root=repo, validate_sot=False)
+    cat = catalog or load_skill_catalog(
+        path=repo / "config" / "skills.yaml",
+        repo_root=repo,
+        validate_sot=False,
+    )
     slugs = publish_set(cat, _LIFE_MOUNT)
     skills: dict[str, Skill] = {}
     exclusions: list[str] = []
@@ -82,6 +128,14 @@ def build_life_skills_snapshot(
         entry = cat.entries[slug]
         try:
             sot_path, _ = cat.resolve_sot(slug, repo)
+        except Exception as exc:
+            exclusions.append(f"{slug}: SOT resolve failed: {exc}")
+            continue
+        tree_reason = _admit_sot_tree(sot_path.parent)
+        if tree_reason:
+            exclusions.append(f"{slug}: {tree_reason}")
+            continue
+        try:
             fm, _ = parse_frontmatter(sot_path.read_text(encoding="utf-8"))
         except Exception as exc:
             exclusions.append(f"{slug}: SOT frontmatter read failed: {exc}")
@@ -110,20 +164,40 @@ def build_life_skills_snapshot(
             continue
         skills[slug] = skill
 
-    snap = _snapshot_id(skills)
     return LifeSkillsSnapshot(
-        skills=skills, exclusions=tuple(exclusions), snapshot_id=snap
+        skills=skills,
+        exclusions=tuple(exclusions),
+        snapshot_id=_snapshot_id(skills) if skills else _EMPTY_SNAPSHOT_ID,
     )
+
+
+def _attach_provider(mcp: FastMCP, skills: dict[str, Skill]) -> None:
+    mcp.add_provider(SkillCatalogProvider(skills))
 
 
 def register_life_skills_provider(mcp: FastMCP, repo: Path | None = None) -> str:
     """Register ``SkillCatalogProvider`` on the life server; return ``snapshot_id``."""
     root = (repo or repo_root()).resolve()
-    snapshot = build_life_skills_snapshot(root)
+    try:
+        snapshot = build_life_skills_snapshot(root)
+    except Exception as exc:
+        logger.error("mcp.skills.publish.failed %s", exc)
+        try:
+            _attach_provider(mcp, {})
+        except Exception as reg_exc:
+            logger.error("mcp.skills.publish.failed %s", reg_exc)
+        return _EMPTY_SNAPSHOT_ID
     for line in snapshot.exclusions:
         logger.warning("mcp.skills.publish.exclude %s", line)
-    provider = SkillCatalogProvider(snapshot.skills)
-    mcp.add_provider(provider)
+    try:
+        _attach_provider(mcp, snapshot.skills)
+    except Exception as exc:
+        logger.error("mcp.skills.publish.failed %s", exc)
+        try:
+            _attach_provider(mcp, {})
+        except Exception as reg_exc:
+            logger.error("mcp.skills.publish.failed %s", reg_exc)
+        return _EMPTY_SNAPSHOT_ID
     logger.info(
         "mcp.skills.publish mount=%s snapshot_id=%s skills=%d exclusions=%d",
         _LIFE_MOUNT,
