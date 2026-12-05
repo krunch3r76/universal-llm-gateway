@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,8 +16,9 @@ from fastmcp import FastMCP
 from fastmcp.skills._constants import MAX_SKILL_BYTES, MAX_SKILL_FILES
 from fastmcp.skills.provider import SkillCatalogProvider
 from fastmcp.skills.skill import Skill
+from universal_logging import get_logger
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 _LIFE_MOUNT = "/mcp/life"
 _REPO_DEFAULT = Path(__file__).resolve().parent.parent.parent
@@ -64,13 +64,21 @@ def _privilege_excluded(entry: SkillCatalogEntry, fm: dict[str, Any]) -> str | N
 
 def _admit_sot_tree(skill_root: Path) -> str | None:
     """S-8: regular files only, inside root, limits — before reading bytes."""
-    root = skill_root.resolve()
-    if not root.is_dir():
+    if skill_root.is_symlink():
+        return "S-8 symlink rejected: skill root"
+    if not skill_root.is_dir():
         return f"S-8 skill root is not a directory: {skill_root!s}"
+    root = skill_root
+    root_real = root.resolve()
     file_count = 0
     total_bytes = 0
     has_skill_md = False
-    for dirpath, _dirnames, filenames in os.walk(root, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for name in dirnames:
+            dir_path = Path(dirpath) / name
+            if dir_path.is_symlink():
+                rel = dir_path.relative_to(root).as_posix()
+                return f"S-8 symlink rejected: {rel}"
         for name in filenames:
             path = Path(dirpath) / name
             if path.is_symlink():
@@ -83,7 +91,7 @@ def _admit_sot_tree(skill_root: Path) -> str | None:
             if not rel or ".." in rel.split("/"):
                 return f"S-8 invalid relative path: {rel!r}"
             try:
-                path.resolve().relative_to(root)
+                path.resolve().relative_to(root_real)
             except ValueError:
                 return f"S-8 path escapes skill root: {rel}"
             size = path.stat().st_size

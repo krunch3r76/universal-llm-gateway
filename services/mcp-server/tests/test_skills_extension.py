@@ -398,3 +398,48 @@ def test_f2_too_many_files_excluded(tmp_path: Path) -> None:
     snapshot = build_life_skills_snapshot(tmp_path, catalog=catalog)
     assert slug not in snapshot.skills
     assert any("S-8" in line and "files" in line for line in snapshot.exclusions)
+
+
+def test_f2_symlink_skill_root_excluded_mount_lists_remaining(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    good, bad = "good-skill", "symlink-root-skill"
+    _write_catalog(
+        tmp_path,
+        {good: dict(_DELIVERY_ROW), bad: dict(_DELIVERY_ROW)},
+    )
+    _write_skill_sot(tmp_path, good)
+    outside = tmp_path / "outside_skill_root"
+    outside.mkdir()
+    (outside / "SKILL.md").write_text(
+        "---\nname: symlink-root-skill\ndescription: Outside via root symlink.\n---\n# X\n",
+        encoding="utf-8",
+    )
+    link = tmp_path / ".claude" / "skills" / bad
+    link.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(outside, link)
+    with _life_http_client(monkeypatch, tmp_path) as client:
+        result = _post_rpc(client, MCP_LIFE_PATH, "skills/list", req_id=23)
+    uris = {row["uri"] for row in result["skills"]}
+    assert uris == {f"skill://{good}/SKILL.md"}
+
+
+def test_f2_nested_symlink_dir_excluded(tmp_path: Path) -> None:
+    slug = "nested-symlink-dir"
+    _write_catalog(tmp_path, {slug: dict(_DELIVERY_ROW)})
+    _write_skill_sot(tmp_path, slug)
+    skill_dir = tmp_path / ".claude" / "skills" / slug
+    outside = tmp_path / "outside_subdir"
+    outside.mkdir()
+    (outside / "note.txt").write_text("x", encoding="utf-8")
+    os.symlink(outside, skill_dir / "refs")
+    from claude_bundles.catalog import load_skill_catalog  # noqa: PLC0415
+
+    catalog = load_skill_catalog(
+        path=tmp_path / "config" / "skills.yaml",
+        repo_root=tmp_path,
+        validate_sot=False,
+    )
+    snapshot = build_life_skills_snapshot(tmp_path, catalog=catalog)
+    assert slug not in snapshot.skills
+    assert any("S-8" in line and "refs" in line for line in snapshot.exclusions)
