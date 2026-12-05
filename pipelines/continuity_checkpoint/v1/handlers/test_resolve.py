@@ -56,6 +56,43 @@ async def test_claude_ai_resolve_missing_chat_url() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "chat_url",
+    [
+        "https://claude.ai/code/project/chan_abc",
+        "https://claude.ai/code/project/chan_abc?thread=cmsg_x",
+    ],
+)
+async def test_claude_ai_resolve_project_url_refused(chat_url: str) -> None:
+    ctx = _Ctx()
+    ctx.options = {
+        "thread": "10223",
+        "surface": "claude_ai",
+        "from_agent": "cursor",
+        "chat_url": chat_url,
+    }
+    handler = ContinuityCheckpointResolveHandler()
+    out = await handler.execute(_Step(), ctx)
+    assert out.json["refused"]["code"] == "checkpoint.chat_url_unsupported_kind"
+    assert "transcript_id" not in out.json
+
+
+@pytest.mark.asyncio
+async def test_claude_ai_resolve_malformed_project_path_unchanged() -> None:
+    ctx = _Ctx()
+    ctx.options = {
+        "thread": "10223",
+        "surface": "claude_ai",
+        "from_agent": "cursor",
+        "chat_url": "https://claude.ai/code/project/abc",
+    }
+    handler = ContinuityCheckpointResolveHandler()
+    out = await handler.execute(_Step(), ctx)
+    assert out.json.get("refused") is None
+    assert out.json["transcript_id"] == "abc"
+
+
+@pytest.mark.asyncio
 async def test_claude_ai_resolve_unclassified_url() -> None:
     ctx = _Ctx()
     ctx.options = {

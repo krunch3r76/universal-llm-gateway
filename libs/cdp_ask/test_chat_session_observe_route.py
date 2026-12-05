@@ -54,6 +54,7 @@ _RESPONSE_FIELDS = [
     "reason",
     "site",
     "streaming",
+    "tab_present",
     "truncated",
     "turn_count",
     "url",
@@ -377,6 +378,31 @@ def test_probe_never_enters_observe_path(
     for url in (CLAUDE_CHAT_URL, GROK_URL):
         resp = client.post("/v1/chat-session/probe", json={"url": url})
         assert resp.status_code == 200
+
+
+PROJECT_URL = "https://claude.ai/code/project/chan_abc"
+
+
+def test_harvest_route_project_url_200_refused(client: TestClient) -> None:
+    resp = client.post("/v1/chat-session/harvest", json={"url": PROJECT_URL})
+    assert resp.status_code == 200
+    assert resp.json()["code"] == "claude_code_project_harvest_unsupported"
+
+
+def test_paste_route_project_url_grant_order(
+    client: TestClient,
+) -> None:
+    without = client.post("/v1/chat-session/paste", json={"url": PROJECT_URL})
+    assert without.status_code == 409
+    assert without.json()["code"] == "grant_required"
+    with_grant = client.post(
+        "/v1/chat-session/paste",
+        json={"url": PROJECT_URL, "grant": "operator", "prompt_text": "x"},
+    )
+    assert with_grant.status_code == 200
+    body = with_grant.json()
+    assert body["code"] == "claude_code_project_paste_unsupported"
+    assert body["ok"] is False
 
 
 def test_probe_models_field_names_frozen() -> None:

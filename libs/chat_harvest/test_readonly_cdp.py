@@ -328,6 +328,95 @@ def test_close_refuses_target_it_did_not_open() -> None:
         cdp.close_tab("foreign-target")
 
 
+def test_find_matching_target_project_not_thread() -> None:
+    target = {
+        "type": "page",
+        "url": "https://claude.ai/code/project/chan_abc?thread=cmsg_x",
+    }
+    cdp = ReadonlyCDP("http://127.0.0.1:9222")
+    _fake_http(cdp, [target])
+    assert cdp.find_matching_target("https://claude.ai/code/project/chan_abc") is None
+
+
+def test_find_matching_target_project_thread_with_extra_query() -> None:
+    target = {
+        "type": "page",
+        "url": "https://claude.ai/code/project/chan_abc?foo=1&thread=cmsg_x",
+    }
+    cdp = ReadonlyCDP("http://127.0.0.1:9222")
+    _fake_http(cdp, [target])
+    thread_url = "https://claude.ai/code/project/chan_abc?thread=cmsg_x"
+    found = cdp.find_matching_target(thread_url)
+    assert found is target
+
+
+def test_find_matching_target_project_other_thread() -> None:
+    target = {
+        "type": "page",
+        "url": "https://claude.ai/code/project/chan_abc?thread=cmsg_y",
+    }
+    cdp = ReadonlyCDP("http://127.0.0.1:9222")
+    _fake_http(cdp, [target])
+    assert (
+        cdp.find_matching_target(
+            "https://claude.ai/code/project/chan_abc?thread=cmsg_x"
+        )
+        is None
+    )
+
+
+def test_find_matching_target_project_prefix_collision() -> None:
+    cdp = ReadonlyCDP("http://127.0.0.1:9222")
+    _fake_http(
+        cdp,
+        [{"type": "page", "url": "https://claude.ai/code/project/chan_abcd"}],
+    )
+    assert (
+        cdp.find_matching_target("https://claude.ai/code/project/chan_abc") is None
+    )
+    _fake_http(
+        cdp,
+        [
+            {
+                "type": "page",
+                "url": "https://claude.ai/code/project/chan_abc?thread=cmsg_x1",
+            }
+        ],
+    )
+    assert (
+        cdp.find_matching_target(
+            "https://claude.ai/code/project/chan_abc?thread=cmsg_x"
+        )
+        is None
+    )
+
+
+def test_url_matches_project_kind() -> None:
+    from chat_harvest.dom_observation_request import url_matches
+
+    thread = "https://claude.ai/code/project/chan_abc?thread=cmsg_x"
+    assert url_matches(
+        "https://claude.ai/code/project/chan_abc?thread=cmsg_x",
+        thread,
+    ) is True
+    assert url_matches(
+        "https://claude.ai/code/project/chan_abc?foo=1&thread=cmsg_x",
+        thread,
+    ) is True
+    assert url_matches(
+        "https://claude.ai/code/project/chan_abc?thread=cmsg_y",
+        thread,
+    ) is False
+    assert url_matches(
+        "https://claude.ai/code/project/chan_abcd",
+        "https://claude.ai/code/project/chan_abc",
+    ) is False
+    assert url_matches(
+        "https://claude.ai/chat/thread-uuid",
+        "https://claude.ai/chat/thread-uuid",
+    ) is True
+
+
 def test_http_get_refuses_paths_outside_allowlist() -> None:
     cdp = ReadonlyCDP("http://127.0.0.1:9222")
     cdp._http_get = lambda url: (_ for _ in ()).throw(AssertionError("no http"))  # noqa: ARG005

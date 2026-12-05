@@ -12,6 +12,8 @@ from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import urlopen
 
+from chat_harvest.models import claude_code_project_key
+
 PAGE_METHODS = frozenset({"Runtime.evaluate"})
 BROWSER_METHODS = frozenset({"Target.createTarget", "Target.closeTarget"})
 HTTP_PATH_ALLOWLIST = frozenset({"/json/version", "/json/list"})
@@ -236,6 +238,13 @@ class ReadonlyCDP:
             self._opened_target_id = None
 
     def find_matching_target(self, chat_url: str) -> dict[str, Any] | None:
+        want = claude_code_project_key(chat_url)
+        if want is not None:
+            for target in self.list_page_targets():
+                page_key = claude_code_project_key(target.get("url") or "")
+                if page_key == want:
+                    return target
+            return None
         needle = chat_url.rstrip("/").lower()
         for target in self.list_page_targets():
             page_url = (target.get("url") or "").rstrip("/").lower()

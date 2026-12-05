@@ -9,6 +9,7 @@ from browser_governance.contract import EXCLUDED_MESSAGE_ANCESTOR_SELECTOR
 from claude_bundles.cdp_registry.ports import PORT_RANGE
 from pydantic import BaseModel
 
+from chat_harvest.models import claude_code_project_key
 from chat_harvest.readonly_cdp import conversation_tail
 
 MESSAGE_SELECTORS = [
@@ -56,6 +57,9 @@ def script_config(terms: list[str], max_nodes: int) -> dict[str, Any]:
 
 
 def url_matches(page_url: str, chat_url: str) -> bool:
+    want = claude_code_project_key(chat_url)
+    if want is not None:
+        return claude_code_project_key(page_url) == want
     tail = conversation_tail(chat_url)
     return bool(tail and tail in (page_url or "").lower())
 
