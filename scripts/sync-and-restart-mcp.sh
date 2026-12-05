@@ -389,6 +389,9 @@ _rollback_running_tree_from_last_healthy() {
   if [[ -d "${base}/pipelines.local" ]]; then
     _tar_stream_tree "$base" pipelines.local "ROLLBACK_TAR_ROOT" || return 1
   fi
+  if [[ -d "${base}/cursor-plugins/ulg-ecosystem/skills" ]]; then
+    _tar_stream_tree "$base" "cursor-plugins/ulg-ecosystem/skills" "ROLLBACK_TAR_ROOT" || return 1
+  fi
   if [[ -f "${base}/sitecustomize.py" ]] && ! _container_path_hits_mount "/app/sitecustomize.py"; then
     docker cp "${base}/sitecustomize.py" "mcp-server:/app/sitecustomize.py" || return 1
   fi
@@ -533,6 +536,14 @@ _enumerate_sync_copy_paths() {
         printf '%s\n' "$rel"
       fi
     done < <(_list_root "$WORKSPACE_ROOT" "services/mcp-server/tools/local")
+  fi
+  if [[ -d "${WORKSPACE_ROOT}/cursor-plugins/ulg-ecosystem/skills" ]]; then
+    while IFS= read -r rel; do
+      [[ -z "$rel" ]] && continue
+      if ! _container_path_hits_mount "/app/${rel}"; then
+        printf '%s\n' "$rel"
+      fi
+    done < <(_list_root "$WORKSPACE_ROOT" "cursor-plugins/ulg-ecosystem/skills")
   fi
 }
 
@@ -818,7 +829,7 @@ _chown_mcp_app_tree() {
   fi
   if ! "${runner[@]}" sh -c "
       set -e
-      for root in libs services config pipelines pipelines.local services/mcp-server/tools/local; do
+      for root in libs services config pipelines pipelines.local services/mcp-server/tools/local cursor-plugins/ulg-ecosystem/skills; do
         [[ -e \"/app/\${root}\" ]] || continue
         find \"/app/\${root}\" ${prune_script} -exec chown mcp:mcp {} +
       done
@@ -854,6 +865,10 @@ sync_source_into_container() {
   if [[ -d "$WORKSPACE_ROOT/services/mcp-server/tools/local" ]]; then
     _note_synced_root "services/mcp-server/tools/local"
     _sync_tree_root_via_tar "services/mcp-server/tools/local"
+  fi
+  if [[ -d "$WORKSPACE_ROOT/cursor-plugins/ulg-ecosystem/skills" ]]; then
+    _note_synced_root "cursor-plugins/ulg-ecosystem/skills"
+    _sync_tree_root_via_tar "cursor-plugins/ulg-ecosystem/skills"
   fi
   _chown_mcp_app_tree
   if _mcp_container_running; then

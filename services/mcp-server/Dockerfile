@@ -42,6 +42,7 @@ COPY --chown=mcp:mcp services/ /app/services/
 COPY --chown=mcp:mcp config/ /app/config/
 COPY --chown=mcp:mcp sitecustomize.py /app/
 COPY --chown=mcp:mcp pipelines/ /app/pipelines/
+COPY --chown=mcp:mcp cursor-plugins/ulg-ecosystem/skills/ /app/cursor-plugins/ulg-ecosystem/skills/
 ENV PYTHONPATH=/app/libs
 ENV WORKSPACE_ROOT=/app
 
