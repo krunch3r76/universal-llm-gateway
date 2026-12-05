@@ -18,7 +18,6 @@ def _model_set_details(plan: dict) -> dict:
     assert "composer-2.5" in hint and "grok-4.7" in hint
     assert details.get("allowed_models") == [
         "cursor/composer-2.5",
-        "cursor/grok-4.5",
         "cursor/grok-4.7",
     ]
     return details

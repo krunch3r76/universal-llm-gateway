@@ -14,9 +14,7 @@ from cursor_capabilities.model_pools import OTHER_MODELS_BARE
 
 
 def test_cursor_sdk_admitted_models_constant() -> None:
-    assert CURSOR_SDK_ADMITTED_MODELS == frozenset(
-        {"composer-2.5", "grok-4.5", "grok-4.7"}
-    )
+    assert CURSOR_SDK_ADMITTED_MODELS == frozenset({"composer-2.5", "grok-4.7"})
     assert CURSOR_SDK_ADMITTED_MODELS <= set(CURSOR_MODEL_CAPABILITIES.keys())
 
 
@@ -26,8 +24,6 @@ def test_cursor_sdk_admitted_models_constant() -> None:
         "cursor/composer-2.5",
         "composer-2.5",
         "cursor/COMPOSER-2.5",
-        "cursor/grok-4.5",
-        "grok-4.5",
         "cursor/grok-4.7",
         "grok-4.7",
     ],
@@ -108,7 +104,8 @@ def test_explicit_pin_admits_gemini_4_neon_other_models_pool() -> None:
 
 def test_explicit_pin_admits_grok_4_5_cursor_models_pool() -> None:
     assert is_cursor_sdk_model_admitted("cursor/grok-4.5", explicit_pin=True) is True
-    assert is_cursor_sdk_model_admitted("cursor/grok-4.5") is True
+    # Omit path stays the composer/grok-4.7 pair allowlist.
+    assert is_cursor_sdk_model_admitted("cursor/grok-4.5") is False
 
 
 @pytest.mark.parametrize("bare_id", sorted(OTHER_MODELS_BARE))

@@ -47,12 +47,11 @@ CURSOR_DENIED_MODELS: Final[frozenset[str]] = frozenset()
 
 # Cursor-sdk generate admits only these bare wire ids (pair allowlist).
 CURSOR_SDK_ADMITTED_MODELS: Final[frozenset[str]] = frozenset(
-    {"composer-2.5", "grok-4.5", "grok-4.7"}
+    {"composer-2.5", "grok-4.7"}
 )
 
 CURSOR_SDK_ADMITTED_MODELS_PREFIXED: Final[tuple[str, ...]] = (
     "cursor/composer-2.5",
-    "cursor/grok-4.5",
     "cursor/grok-4.7",
 )
 
