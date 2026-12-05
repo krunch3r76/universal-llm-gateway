@@ -75,7 +75,16 @@ def ensure_venv(workspace_root: Path) -> None:
 
     pip_exe = venv_python.parent / "pip"
     constraints = workspace_root / OTEL_CONSTRAINTS_FILE
-    pip_cmd = [str(pip_exe), "install", "-r", str(requirements), "-c", str(constraints)]
+    pip_cmd = [
+        str(pip_exe),
+        "install",
+        "-r",
+        str(requirements),
+        "-r",
+        str(constraints),
+        "-c",
+        str(constraints),
+    ]
     print("Installing requirements from", requirements, file=sys.stderr)
     result = subprocess.run(pip_cmd, cwd=workspace_root)
     if result.returncode != 0:
