@@ -24,6 +24,10 @@ async def test_claude_surface_code_refused_by_default(
     )
     published: list[object] = []
     monkeypatch.setattr(
+        "implement_admission.claude_code_dispatch.load_claude_code_dispatch_mode",
+        lambda *_a, **_k: "prohibit",
+    )
+    monkeypatch.setattr(
         "systems.frontier_consult.claude_code_dispatch_gate.publish_frontier_event",
         lambda event: published.append(event),
     )
