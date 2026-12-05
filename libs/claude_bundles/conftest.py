@@ -87,17 +87,14 @@ class _ArmedTestGuard:
 
 
 @pytest.fixture
-def g1_guard(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """Provide a non-empty P0 install token for tests that require an armed guard."""
-    monkeypatch.setenv("ULG_G1_GUARD", "1")
-    from claude_bundles import g1_live_surface_guard as guard_mod
+def g1_guard() -> _ArmedTestGuard:
+    """P0 ``install_token`` for tests that opt in; does not call ``install()``.
 
-    try:
-        guard_mod.install()
-    except BaseException:
-        pass
-    if guard_mod.armed():
-        return guard_mod
+    ``g1_live_surface_guard.install`` registers a process-wide ``sys.addaudithook``
+    and is meant for pytest runs with ``--basetemp``. Isolation tests under
+    ``g1_registry_isolation`` stay on ``_UnarmedGuard`` unless they name this
+    fixture; ``_ArmedTestGuard`` supplies token + ledger without arming the hook.
+    """
     return _ArmedTestGuard()
 
 
@@ -105,8 +102,8 @@ def g1_guard(monkeypatch: pytest.MonkeyPatch) -> Any:
 def g1_registry_isolation(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tmp_path
 ):
-    try:
+    if "g1_guard" in request.fixturenames:
         guard = request.getfixturevalue("g1_guard")
-    except pytest.FixtureLookupError:
+    else:
         guard = _UnarmedGuard()
     yield apply_g1_registry_isolation(monkeypatch, tmp_path, guard=guard)

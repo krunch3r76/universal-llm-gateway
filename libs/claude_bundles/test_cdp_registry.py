@@ -606,7 +606,9 @@ def test_unheld_allocating_join_exceeded_lazy_export() -> None:
 
 
 def test_launch_failure_rolls_back_allocating(
-    g1_registry_isolation, monkeypatch: pytest.MonkeyPatch
+    g1_guard,
+    g1_registry_isolation,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """AP10 P0: one CookieSeedError; O1–O4 before any second register or hygiene."""
     from claude_bundles.cdp_cookie_seed import CookieSeedError
