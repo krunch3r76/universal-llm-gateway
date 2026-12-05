@@ -47,7 +47,9 @@ is_headless() {
 }
 
 REQUIREMENTS_FILE="$SCRIPT_DIR/requirements.host.txt"
+OTEL_CONSTRAINTS_FILE="$SCRIPT_DIR/constraints/opentelemetry.txt"
 STAMP_FILE="$VENV_DIR/.requirements-stamp"
+# Stamp tracks requirements.host.txt only; constraints-only bumps need an explicit pip install.
 
 if [[ ! -f "$VENV_PYTHON" ]]; then
     check_venv_support
@@ -77,7 +79,7 @@ if [[ ! -f "$VENV_PYTHON" ]]; then
     cp "$SCRIPT_DIR/sitecustomize.py" $SITE_PACKAGES/
 
     echo "Installing host requirements ..." >&2
-    "$VENV_DIR/bin/pip" install -r "$REQUIREMENTS_FILE"
+    "$VENV_DIR/bin/pip" install -r "$REQUIREMENTS_FILE" -r "$OTEL_CONSTRAINTS_FILE" -c "$OTEL_CONSTRAINTS_FILE"
     cp "$REQUIREMENTS_FILE" "$STAMP_FILE"
     echo ""
     if is_headless "${1:-}"; then
@@ -88,7 +90,7 @@ if [[ ! -f "$VENV_PYTHON" ]]; then
     echo ""
 elif ! diff -q "$REQUIREMENTS_FILE" "$STAMP_FILE" &>/dev/null; then
     echo "requirements.host.txt changed — syncing venv ..." >&2
-    "$VENV_DIR/bin/pip" install -r "$REQUIREMENTS_FILE"
+    "$VENV_DIR/bin/pip" install -r "$REQUIREMENTS_FILE" -r "$OTEL_CONSTRAINTS_FILE" -c "$OTEL_CONSTRAINTS_FILE"
     cp "$REQUIREMENTS_FILE" "$STAMP_FILE"
     echo "" >&2
 fi

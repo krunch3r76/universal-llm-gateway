@@ -1,0 +1,11 @@
+# Pin the OpenTelemetry stack as a unit so api/sdk/proto stay aligned.
+# MCP's unpinned dependency let api drift ahead of sdk and broke `import chromadb`
+# (ImportError: _ExtendedAttributes); friction a:45719. Bump the whole set together.
+
+opentelemetry-api==1.46.1
+opentelemetry-sdk==1.46.1
+opentelemetry-proto==1.46.1
+opentelemetry-exporter-otlp-proto-common==1.46.1
+opentelemetry-exporter-otlp-proto-grpc==1.46.1
+opentelemetry-semantic-conventions==0.67b1
+opentelemetry-exporter-otlp-common==0.67b1
