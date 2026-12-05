@@ -82,6 +82,8 @@ def _tls_cert_paths() -> tuple[str, str]:
     if cert_dir:
         return f"{cert_dir}/fullchain.pem", f"{cert_dir}/privkey.pem"
     return _DEFAULT_TLS_CERT, _DEFAULT_TLS_KEY
+
+
 _HOST = "0.0.0.0"
 _PORT = 443
 _TCP_KEEPIDLE = 10
@@ -582,6 +584,10 @@ def _build_server(
             "Overflow tools (not in _PRIMARY_TOOLS — add to promote): %s",
             sorted(overflow_registry),
         )
+    if surface == "life":
+        from skills_provider import register_life_skills_provider  # noqa: PLC0415
+
+        register_life_skills_provider(mcp)
     return mcp, overflow_metadata, overflow_registry
 
 

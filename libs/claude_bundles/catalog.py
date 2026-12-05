@@ -42,6 +42,8 @@ class SkillCatalogEntry:
     delivery_priority: int | None = None
     sot_dirname: str | None = None
     host_local: bool = False
+    mcp_skills_delivery: bool = False
+    mcp_skills_privilege_widening_allowed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +196,14 @@ def _parse_entry(slug: str, raw: object) -> SkillCatalogEntry:
         raise CatalogValidationError(
             f"{slug}: host_local is only valid for surface_class=cursor_only"
         )
+    mcp_skills_delivery = raw.get("mcp_skills_delivery", False)
+    if not isinstance(mcp_skills_delivery, bool):
+        raise CatalogValidationError(f"{slug}: mcp_skills_delivery must be a boolean")
+    privilege_allowed = raw.get("mcp_skills_privilege_widening_allowed", False)
+    if not isinstance(privilege_allowed, bool):
+        raise CatalogValidationError(
+            f"{slug}: mcp_skills_privilege_widening_allowed must be a boolean"
+        )
     return SkillCatalogEntry(
         slug=slug,
         surface_class=surface,  # type: ignore[arg-type]
@@ -202,6 +212,8 @@ def _parse_entry(slug: str, raw: object) -> SkillCatalogEntry:
         delivery_priority=priority,
         sot_dirname=str(sot_dirname).strip() if sot_dirname else None,
         host_local=host_local,
+        mcp_skills_delivery=mcp_skills_delivery,
+        mcp_skills_privilege_widening_allowed=privilege_allowed,
     )
 
 

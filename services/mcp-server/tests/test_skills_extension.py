@@ -1,0 +1,263 @@
+"""SEP-2640 Skills extension on /mcp/life (blueprint V-1, V-3..V-7)."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from starlette.testclient import TestClient
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+MCP_SERVER_DIR = REPO_ROOT / "services" / "mcp-server"
+sys.path.insert(0, str(MCP_SERVER_DIR))
+sys.path.insert(0, str(REPO_ROOT / "libs"))
+sys.path.insert(0, str(REPO_ROOT / "services" / "universal-stargate"))
+
+os.environ.setdefault("MCP_AUTH_TOKEN", "test-noop")
+os.environ.setdefault("MCP_OAUTH_DISABLED", "1")
+os.environ.setdefault("PROJECT_ROOT", str(REPO_ROOT))
+os.environ["FASTMCP_JSON_RESPONSE"] = "1"
+
+from claude_bundles.bundle_description import parse_frontmatter  # noqa: E402
+from claude_bundles.delivery_loader import load_delivery_package  # noqa: E402
+from claude_bundles.publish_set import publish_set  # noqa: E402
+from dual_endpoint_http import (  # noqa: E402
+    MCP_CODE_PATH,
+    MCP_LIFE_PATH,
+    build_dual_endpoint_app,
+)
+from fastmcp.skills._constants import SKILLS_EXTENSION_ID  # noqa: E402
+from skills_provider import build_life_skills_snapshot  # noqa: E402
+
+pytestmark = pytest.mark.offline
+
+_ACCEPT = "application/json, text/event-stream"
+_MODERN = "2026-07-28"
+_PILOT = frozenset({"agent-bus-discipline", "mission-operator", "orchestration-lanes"})
+
+
+def _modern_meta() -> dict[str, Any]:
+    return {
+        "io.modelcontextprotocol/protocolVersion": _MODERN,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+
+
+def _rpc_params(**extra: Any) -> dict[str, Any]:
+    return {"_meta": _modern_meta(), **extra}
+
+
+def _headers(method: str, *, name: str | None = None) -> dict[str, str]:
+    out = {
+        "accept": _ACCEPT,
+        "mcp-protocol-version": _MODERN,
+        "mcp-method": method,
+    }
+    if name is not None:
+        out["mcp-name"] = name
+    return out
+
+
+def _post_rpc(
+    client: TestClient,
+    mount: str,
+    method: str,
+    *,
+    params: dict[str, Any] | None = None,
+    req_id: int = 1,
+) -> dict[str, Any]:
+    response = client.post(
+        f"{mount}/",
+        json={
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": method,
+            "params": params if params is not None else _rpc_params(),
+        },
+        headers=_headers(method),
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert "result" in payload, payload
+    return payload["result"]
+
+
+@pytest.fixture(scope="module")
+def dual_app():
+    from server import _build_server  # noqa: PLC0415
+
+    life_mcp, _, _ = _build_server("life")
+    code_mcp, _, _ = _build_server("code")
+    app = build_dual_endpoint_app(life_mcp, code_mcp)
+    return app
+
+
+@pytest.fixture(scope="module")
+def http_client(dual_app):
+    with TestClient(dual_app) as client:
+        yield client
+
+
+def test_v1_life_declares_skills_code_does_not(http_client: TestClient) -> None:
+    life = _post_rpc(http_client, MCP_LIFE_PATH, "server/discover")
+    code = _post_rpc(http_client, MCP_CODE_PATH, "server/discover", req_id=2)
+    life_ext = (life.get("capabilities") or {}).get("extensions") or {}
+    code_ext = (code.get("capabilities") or {}).get("extensions") or {}
+    assert SKILLS_EXTENSION_ID in life_ext
+    assert SKILLS_EXTENSION_ID not in code_ext
+    assert "resources" in (life.get("capabilities") or {})
+    assert "directoryRead" not in (life.get("capabilities") or {})
+
+
+def test_v3_skills_list_pilot_uris_and_frontmatter(http_client: TestClient) -> None:
+    result = _post_rpc(http_client, MCP_LIFE_PATH, "skills/list", req_id=3)
+    listed = result["skills"]
+    uris = {row["uri"] for row in listed}
+    expected_uris = {f"skill://{slug}/SKILL.md" for slug in _PILOT}
+    assert uris == expected_uris
+    for row in listed:
+        slug = row["uri"].removeprefix("skill://").removesuffix("/SKILL.md")
+        package = load_delivery_package(REPO_ROOT, slug)
+        fm, _ = parse_frontmatter(package["SKILL.md"].decode("utf-8"))
+        assert row["frontmatter"] == fm
+
+
+def test_v4_resources_read_match_manifest(http_client: TestClient) -> None:
+    result = _post_rpc(http_client, MCP_LIFE_PATH, "skills/list", req_id=4)
+    for entry in result["skills"]:
+        for resource in entry["resources"]:
+            uri = resource["uri"]
+            response = http_client.post(
+                f"{MCP_LIFE_PATH}/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 5,
+                    "method": "resources/read",
+                    "params": _rpc_params(uri=uri),
+                },
+                headers=_headers("resources/read", name=uri),
+            )
+            assert response.status_code == 200, response.text
+            read = response.json()["result"]
+            blob = read["contents"][0]["text"]
+            if isinstance(blob, str):
+                raw = blob.encode("utf-8")
+            else:
+                raw = bytes(blob)
+            assert len(raw) == resource["size"]
+            digest = f"sha256:{hashlib.sha256(raw).hexdigest()}"
+            assert digest == resource["digest"]
+
+
+def test_v5_mcp_bytes_equal_loader() -> None:
+    snapshot = build_life_skills_snapshot(REPO_ROOT)
+    for slug, skill in snapshot.skills.items():
+        loader = load_delivery_package(REPO_ROOT, slug)
+        assert skill.files["SKILL.md"] == loader["SKILL.md"]
+
+
+def test_v6_unknown_uris_fail_closed(http_client: TestClient) -> None:
+    for req_id, uri in enumerate(
+        ("skill://build-pipeline/SKILL.md", "skill://not-in-pilot-at-all/SKILL.md"),
+        start=6,
+    ):
+        response = http_client.post(
+            f"{MCP_LIFE_PATH}/",
+            json={
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "resources/read",
+                "params": _rpc_params(uri=uri),
+            },
+            headers=_headers("resources/read", name=uri),
+        )
+        payload = response.json()
+        assert payload.get("error", {}).get("code") == -32602, payload
+
+
+def test_v7_violation_excludes_slug_without_stopping_mount(tmp_path: Path) -> None:
+    good = "good-skill"
+    bad = "bad-priv"
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    (cfg / "skills.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "skills": {
+                    good: {
+                        "surface_class": "life_local",
+                        "mcp_surface_required": "none",
+                        "mcp_skills_delivery": True,
+                    },
+                    bad: {
+                        "surface_class": "life_local",
+                        "mcp_surface_required": "none",
+                        "mcp_skills_delivery": True,
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    def write_sot(slug: str, extra_fm: str = "") -> None:
+        path = tmp_path / ".claude" / "skills" / slug / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            f"---\nname: {slug}\ndescription: Test skill {slug} for admission.\n"
+            f"{extra_fm}---\n# Body\n\nContent for {slug}.\n",
+            encoding="utf-8",
+        )
+
+    write_sot(good)
+    write_sot(bad, "allowed-tools: Bash\n")
+
+    from claude_bundles.catalog import load_skill_catalog  # noqa: PLC0415
+
+    catalog = load_skill_catalog(
+        path=cfg / "skills.yaml", repo_root=tmp_path, validate_sot=False
+    )
+    assert publish_set(catalog, "/mcp/life") == frozenset({good, bad})
+    snapshot = build_life_skills_snapshot(tmp_path, catalog=catalog)
+    assert good in snapshot.skills
+    assert bad not in snapshot.skills
+    assert any("S-6" in line for line in snapshot.exclusions), snapshot.exclusions
+
+
+def test_v7_name_mismatch_excluded(tmp_path: Path) -> None:
+    slug = "name-bad"
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    (cfg / "skills.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "skills": {
+                    slug: {
+                        "surface_class": "life_local",
+                        "mcp_surface_required": "none",
+                        "mcp_skills_delivery": True,
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    path = tmp_path / ".claude" / "skills" / slug / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "---\nname: other-name\ndescription: Mismatch test skill.\n---\n# X\n",
+        encoding="utf-8",
+    )
+    from claude_bundles.catalog import load_skill_catalog  # noqa: PLC0415
+
+    catalog = load_skill_catalog(
+        path=cfg / "skills.yaml", repo_root=tmp_path, validate_sot=False
+    )
+    snapshot = build_life_skills_snapshot(tmp_path, catalog=catalog)
+    assert slug not in snapshot.skills
+    assert any("S-4" in line for line in snapshot.exclusions)
