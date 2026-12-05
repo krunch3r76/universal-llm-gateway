@@ -8,7 +8,7 @@ import re
 from typing import Any, override
 from urllib.parse import urlparse
 
-from chat_harvest.models import ClassifyRefuse, classify_chat_url
+from chat_harvest.models import ClassifyOk, ClassifyRefuse, classify_chat_url
 from continuity_tape.events import stargate_continuity_checkpoint_admitted
 from cortex_store.transcript_assembly import (
     _transcripts_root,
@@ -38,7 +38,10 @@ def _transcript_id_from_chat_url(chat_url: str, classified_id: str = "") -> str 
 
 
 class ContinuityCheckpointResolveHandler(BaseHandler):
-    """Resolve jsonl_path via explicit path or transcript_id (no discover default)."""
+    """Resolve jsonl_path via explicit path or transcript_id (no discover default).
+
+    Refuses ``claude_code_project`` chat URLs — probe/observe only, no sealable transcript.
+    """
 
     step_type = "continuity_checkpoint_resolve_v1"
 
@@ -76,6 +79,14 @@ class ContinuityCheckpointResolveHandler(BaseHandler):
                     "chat_url is required for claude_ai surface",
                 )
             classified = classify_chat_url(str(chat_url))
+            if (
+                isinstance(classified, ClassifyOk)
+                and classified.url_kind == "claude_code_project"
+            ):
+                return _refused(
+                    "checkpoint.chat_url_unsupported_kind",
+                    "claude.ai/code/project URLs are probe/observe only; no transcript to checkpoint",
+                )
             classified_id = (
                 classified.conversation_id
                 if not isinstance(classified, ClassifyRefuse)
