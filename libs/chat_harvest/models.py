@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from continuity_tape.messages import messages_sha256 as _messages_sha256
 from pydantic import BaseModel, Field
 
 Site = Literal["grok", "claude"]
+UrlKind = Literal["conversation", "claude_code_project"]
 TurnAuthor = Literal["user", "assistant"]
 TurnSource = Literal["archive", "dom"]
 IncludeTurns = Literal["none", "last", "range"]
@@ -71,6 +73,7 @@ class ChatHarvestResponse(BaseModel):
     alignment: str | None = None
     streaming: bool = False
     truncated: bool = False
+    tab_present: bool | None = None
     messages: list[dict[str, Any]] = Field(default_factory=list)
     existing_sha256: str | None = None
     conflict: ConflictDetail | None = None
@@ -108,6 +111,9 @@ class ClassifyOk(BaseModel):
     site: Site
     conversation_id: str
     url: str
+    url_kind: UrlKind
+    project_id: str | None = None
+    thread_id: str | None = None
 
 
 class ClassifyRefuse(BaseModel):
@@ -220,6 +226,16 @@ def build_harvest_response(
     )
 
 
+def claude_code_project_key(url: str) -> tuple[str, str | None] | None:
+    """Return (project_id, thread_id) when *url* is a classified claude_code_project URL."""
+    result = classify_chat_url(url)
+    if isinstance(result, ClassifyOk) and result.url_kind == "claude_code_project":
+        if result.project_id is None:
+            return None
+        return (result.project_id, result.thread_id)
+    return None
+
+
 def _normalize_host(host: str) -> str:
     host = (host or "").lower()
     if host.startswith("www."):
@@ -240,6 +256,10 @@ def classify_chat_url(
     host = _normalize_host(parsed.hostname or "")
     path = parsed.path or "/"
     path_lower = path.lower()
+    url_kind: UrlKind = "conversation"
+    project_id: str | None = None
+    thread_id: str | None = None
+    canonical_url: str | None = None
 
     if host == "grok.com":
         parts = [p for p in path.split("/") if p]
@@ -268,6 +288,37 @@ def classify_chat_url(
             if len(parts) == 1 or path_lower in ("/code", "/code/"):
                 inferred_site = "claude"
                 conversation_id = ""
+            elif len(parts) >= 2 and parts[1] == "project":
+                if len(parts) != 3 or not re.fullmatch(
+                    r"chan_[A-Za-z0-9_-]+", parts[2]
+                ):
+                    return ClassifyRefuse(
+                        code="invalid_claude_code_project_path",
+                        reason=f"invalid claude.ai/code/project path: {path!r}",
+                    )
+                project_id = parts[2]
+                thread_vals = parse_qs(parsed.query, keep_blank_values=True).get(
+                    "thread"
+                )
+                if thread_vals is None:
+                    thread_id = None
+                elif len(thread_vals) == 1 and re.fullmatch(
+                    r"cmsg_[A-Za-z0-9_-]+", thread_vals[0]
+                ):
+                    thread_id = thread_vals[0]
+                else:
+                    return ClassifyRefuse(
+                        code="invalid_claude_code_project_path",
+                        reason=f"invalid claude.ai/code/project thread query: {path!r}",
+                    )
+                inferred_site = "claude"
+                url_kind = "claude_code_project"
+                conversation_id = (
+                    project_id if thread_id is None else f"{project_id}/{thread_id}"
+                )
+                canonical_url = f"https://claude.ai/code/project/{project_id}"
+                if thread_id is not None:
+                    canonical_url = f"{canonical_url}?thread={thread_id}"
             elif len(parts) >= 2 and parts[1].startswith("session_"):
                 inferred_site = "claude"
                 conversation_id = parts[1].removeprefix("session_")
@@ -300,5 +351,10 @@ def classify_chat_url(
         )
 
     return ClassifyOk(
-        site=inferred_site, conversation_id=conversation_id, url=url.strip()
+        site=inferred_site,
+        conversation_id=conversation_id,
+        url=canonical_url or url.strip(),
+        url_kind=url_kind,
+        project_id=project_id,
+        thread_id=thread_id,
     )

@@ -12,6 +12,8 @@ from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import urlopen
 
+from chat_harvest.models import claude_code_project_key
+
 PAGE_METHODS = frozenset({"Runtime.evaluate"})
 BROWSER_METHODS = frozenset({"Target.createTarget", "Target.closeTarget"})
 HTTP_PATH_ALLOWLIST = frozenset({"/json/version", "/json/list"})
@@ -146,7 +148,9 @@ class ReadonlyCDP:
 
     def _browser_connection(self) -> tuple[Any, str]:
         version = self.http_get_json("/json/version")
-        ws_url = version.get("webSocketDebuggerUrl") if isinstance(version, dict) else None
+        ws_url = (
+            version.get("webSocketDebuggerUrl") if isinstance(version, dict) else None
+        )
         if not ws_url:
             raise OSError("missing browser webSocketDebuggerUrl")
         return _connect(ws_url, port=self.port, timeout_s=self.timeout_s), ws_url
@@ -159,7 +163,9 @@ class ReadonlyCDP:
     ) -> Any:
         if script is not READY_SCRIPT and script is not COLLECT_SCRIPT:
             raise ReadOnlyViolation("script is not registered for read-only evaluate")
-        expression = "(" + script.text + ")(" + json.dumps(argument, ensure_ascii=True) + ")"
+        expression = (
+            "(" + script.text + ")(" + json.dumps(argument, ensure_ascii=True) + ")"
+        )
         msg_id = _guarded_send(
             conn,
             "Runtime.evaluate",
@@ -215,7 +221,9 @@ class ReadonlyCDP:
 
     def close_tab(self, target_id: str) -> None:
         if self._opened_target_id is None or target_id != self._opened_target_id:
-            raise ReadOnlyViolation("refusing to close a target this session did not open")
+            raise ReadOnlyViolation(
+                "refusing to close a target this session did not open"
+            )
         conn, _ = self._browser_connection()
         try:
             msg_id = _guarded_send(
@@ -236,6 +244,13 @@ class ReadonlyCDP:
             self._opened_target_id = None
 
     def find_matching_target(self, chat_url: str) -> dict[str, Any] | None:
+        want = claude_code_project_key(chat_url)
+        if want is not None:
+            for target in self.list_page_targets():
+                page_key = claude_code_project_key(target.get("url") or "")
+                if page_key == want:
+                    return target
+            return None
         needle = chat_url.rstrip("/").lower()
         for target in self.list_page_targets():
             page_url = (target.get("url") or "").rstrip("/").lower()

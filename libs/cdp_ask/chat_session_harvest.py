@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from chat_harvest.claude_chat_adapter import execute_claude_harvest
+from chat_harvest.dom_observation_request import InvalidCdpUrl, validate_cdp_url
 from chat_harvest.grok_adapter import execute_grok_harvest
-from chat_harvest.models import ClassifyRefuse, classify_chat_url
+from chat_harvest.models import (
+    ClassifyOk,
+    ClassifyRefuse,
+    classify_chat_url,
+    claude_code_project_key,
+)
+from chat_harvest.readonly_cdp import ReadonlyCDP
 from web_chat_relay.grok_session import DEFAULT_CDP_URL
 
 from cdp_ask.chat_session_events import emit, mcp_chat_session_harvested
@@ -30,12 +39,68 @@ def _emit_harvested(response: ChatHarvestResponse) -> None:
     )
 
 
-def _should_emit_harvested(req: ChatHarvestRequest, response: ChatHarvestResponse) -> bool:
+def _should_emit_harvested(
+    req: ChatHarvestRequest, response: ChatHarvestResponse
+) -> bool:
     return not req.metadata_only or response.opened_on_demand
 
 
+async def _probe_claude_code_project(
+    classified: ClassifyOk,
+    cdp_url: str,
+) -> ChatHarvestResponse:
+    try:
+        validated = validate_cdp_url((cdp_url or "").strip() or DEFAULT_CDP_URL)
+    except InvalidCdpUrl:
+        return ChatHarvestResponse(
+            outcome="refused",
+            site=classified.site,
+            conversation_id=classified.conversation_id,
+            url=classified.url,
+            code="invalid_cdp_url",
+            reason="cdp_url must be loopback http",
+        )
+    try:
+        targets = await asyncio.to_thread(ReadonlyCDP(validated).list_page_targets)
+    except OSError as exc:
+        return ChatHarvestResponse(
+            outcome="unreachable",
+            site=classified.site,
+            conversation_id=classified.conversation_id,
+            url=classified.url,
+            code="unreachable",
+            reason=str(exc),
+            tab_present=None,
+        )
+    key = (classified.project_id, classified.thread_id)
+    present = any(claude_code_project_key(t.get("url") or "") == key for t in targets)
+    if present:
+        return ChatHarvestResponse(
+            outcome="harvested",
+            site=classified.site,
+            conversation_id=classified.conversation_id,
+            url=classified.url,
+            tab_present=True,
+        )
+    return ChatHarvestResponse(
+        outcome="no_tab",
+        site=classified.site,
+        conversation_id=classified.conversation_id,
+        url=classified.url,
+        code="no_tab",
+        reason="no matching claude.ai/code/project tab",
+        tab_present=False,
+    )
+
+
 async def execute_harvest(req: ChatHarvestRequest) -> ChatHarvestResponse:
-    """Full harvest: classify, attach, archive transcript, optional inline view."""
+    """Full harvest: classify, attach, archive transcript, optional inline view.
+
+    ``claude_code_project`` URLs are probe/observe only. Full harvest returns
+    ``claude_code_project_harvest_unsupported``; paste uses
+    ``claude_code_project_paste_unsupported`` (see ``chat_session_paste``).
+    Both refuse codes return HTTP 200 with a refused body (D4), not 409.
+    """
     classified = classify_chat_url(req.url, site=req.site)
     if isinstance(classified, ClassifyRefuse):
         return ChatHarvestResponse(
@@ -44,6 +109,20 @@ async def execute_harvest(req: ChatHarvestRequest) -> ChatHarvestResponse:
             reason=classified.reason,
         )
 
+    cdp_url = (req.cdp_url or "").strip() or DEFAULT_CDP_URL
+
+    if classified.url_kind == "claude_code_project":
+        if not req.metadata_only:
+            return ChatHarvestResponse(
+                outcome="refused",
+                site=classified.site,
+                conversation_id=classified.conversation_id,
+                url=classified.url,
+                code="claude_code_project_harvest_unsupported",
+                reason=("claude.ai/code/project URLs support probe and observe only"),
+            )
+        return await _probe_claude_code_project(classified, cdp_url)
+
     if not classified.conversation_id:
         return ChatHarvestResponse(
             outcome="no_conversation",
@@ -51,8 +130,6 @@ async def execute_harvest(req: ChatHarvestRequest) -> ChatHarvestResponse:
             conversation_id="",
             url=classified.url,
         )
-
-    cdp_url = (req.cdp_url or "").strip() or DEFAULT_CDP_URL
 
     if classified.site == "grok":
         result = await execute_grok_harvest(

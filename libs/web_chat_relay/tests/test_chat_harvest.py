@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -91,6 +92,7 @@ def test_classify_chat_url_table(
     assert result.ok is True
     assert result.site == expected_site
     assert result.conversation_id == expected_id
+    assert result.url_kind == "conversation"
 
 
 def test_writer_first_write(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -789,6 +791,288 @@ async def test_claude_harvest_cse_url_refuses_without_connect(
     )
     assert result.outcome == "refused"
     assert result.code == "use_cse_session"
+
+
+PROJECT_URL = "https://claude.ai/code/project/chan_abc"
+THREAD_PROJECT_URL = "https://claude.ai/code/project/chan_abc?thread=cmsg_x"
+
+
+@pytest.mark.parametrize(
+    ("url", "project_id", "thread_id", "conversation_id", "canonical"),
+    [
+        (
+            PROJECT_URL,
+            "chan_abc",
+            None,
+            "chan_abc",
+            "https://claude.ai/code/project/chan_abc",
+        ),
+        (
+            THREAD_PROJECT_URL,
+            "chan_abc",
+            "cmsg_x",
+            "chan_abc/cmsg_x",
+            THREAD_PROJECT_URL,
+        ),
+        (
+            "https://claude.ai/code/project/chan_abc?foo=1&thread=cmsg_x#frag",
+            "chan_abc",
+            "cmsg_x",
+            "chan_abc/cmsg_x",
+            "https://claude.ai/code/project/chan_abc?thread=cmsg_x",
+        ),
+        (
+            "https://claude.ai/code/project/chan_abc/",
+            "chan_abc",
+            None,
+            "chan_abc",
+            "https://claude.ai/code/project/chan_abc",
+        ),
+        (
+            "https://www.claude.ai/code/project/chan_abc",
+            "chan_abc",
+            None,
+            "chan_abc",
+            "https://claude.ai/code/project/chan_abc",
+        ),
+    ],
+)
+def test_classify_claude_code_project_ok(
+    url: str,
+    project_id: str,
+    thread_id: str | None,
+    conversation_id: str,
+    canonical: str,
+) -> None:
+    result = classify_chat_url(url)
+    assert result.ok is True
+    assert result.url_kind == "claude_code_project"
+    assert result.project_id == project_id
+    assert result.thread_id == thread_id
+    assert result.conversation_id == conversation_id
+    assert result.url == canonical
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://claude.ai/code/project",
+        "https://claude.ai/code/project/chan_",
+        "https://claude.ai/code/project/abc",
+        "https://claude.ai/code/project/chan_abc/extra",
+        "https://claude.ai/code/project/chan_abc?thread=cmsg_a&thread=cmsg_b",
+        "https://claude.ai/code/project/chan_abc?thread=bogus",
+        "https://claude.ai/code/project/chan_abc?thread=",
+    ],
+)
+def test_classify_claude_code_project_refuse(url: str) -> None:
+    result = classify_chat_url(url)
+    assert isinstance(result, ClassifyRefuse)
+    assert result.code == "invalid_claude_code_project_path"
+
+
+@pytest.mark.asyncio
+async def test_harvest_claude_code_project_refuses_without_connect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _fail_connect(_cdp_url: str):
+        raise AssertionError("connect_cdp must not be called for project URLs")
+
+    monkeypatch.setattr(
+        "chat_harvest.claude_chat_adapter.connect_cdp",
+        _fail_connect,
+    )
+    from cdp_ask.chat_session_harvest import execute_harvest
+    from cdp_ask.chat_session_models import ChatHarvestRequest
+
+    result = await execute_harvest(ChatHarvestRequest(url=PROJECT_URL))
+    assert result.outcome == "refused"
+    assert result.code == "claude_code_project_harvest_unsupported"
+
+
+@pytest.mark.asyncio
+async def test_probe_claude_code_project_no_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cdp_ask.chat_session_harvest import execute_probe
+    from cdp_ask.chat_session_models import ChatHarvestRequest
+    from chat_harvest.readonly_cdp import set_open_connection
+
+    thread_page = "https://claude.ai/code/project/chan_abc?thread=cmsg_x"
+
+    async def _fail_connect(_cdp_url: str):
+        raise AssertionError("connect_cdp must not run for project probe")
+
+    monkeypatch.setattr(
+        "chat_harvest.claude_chat_adapter.connect_cdp",
+        _fail_connect,
+    )
+    set_open_connection(
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no socket"))
+    )
+    recorded: list[int] = []
+
+    class _FakeReadonlyCDP:
+        def __init__(self, _base: str) -> None:
+            pass
+
+        def list_page_targets(self) -> list[dict[str, str]]:
+            recorded.append(threading.get_ident())
+            return [{"type": "page", "url": thread_page}]
+
+    monkeypatch.setattr(
+        "cdp_ask.chat_session_harvest.ReadonlyCDP",
+        _FakeReadonlyCDP,
+    )
+    try:
+        threaded = await execute_probe(
+            ChatHarvestRequest(url=THREAD_PROJECT_URL, cdp_url="http://127.0.0.1:9222")
+        )
+        assert threaded.outcome == "harvested"
+        assert threaded.tab_present is True
+
+        unthreaded = await execute_probe(
+            ChatHarvestRequest(url=PROJECT_URL, cdp_url="http://127.0.0.1:9222")
+        )
+        assert unthreaded.outcome == "no_tab"
+        assert unthreaded.tab_present is False
+        assert recorded and recorded[0] != threading.get_ident()
+    finally:
+        set_open_connection(None)
+
+
+@pytest.mark.asyncio
+async def test_probe_claude_code_project_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cdp_ask.chat_session_harvest import execute_probe
+    from cdp_ask.chat_session_models import ChatHarvestRequest
+    from chat_harvest.readonly_cdp import set_open_connection
+
+    set_open_connection(
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("no socket"))
+    )
+
+    class _FakeReadonlyCDP:
+        def __init__(self, _base: str) -> None:
+            pass
+
+        def list_page_targets(self) -> list[dict[str, str]]:
+            raise OSError("cdp down")
+
+    monkeypatch.setattr(
+        "cdp_ask.chat_session_harvest.ReadonlyCDP",
+        _FakeReadonlyCDP,
+    )
+    try:
+        result = await execute_probe(
+            ChatHarvestRequest(url=PROJECT_URL, cdp_url="http://127.0.0.1:9222")
+        )
+        assert result.outcome == "unreachable"
+        assert result.tab_present is None
+    finally:
+        set_open_connection(None)
+
+
+@pytest.mark.asyncio
+async def test_probe_claude_code_project_invalid_cdp_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cdp_ask.chat_session_harvest import execute_probe
+    from cdp_ask.chat_session_models import ChatHarvestRequest
+
+    constructed = 0
+
+    class _FakeReadonlyCDP:
+        def __init__(self, _base: str) -> None:
+            nonlocal constructed
+            constructed += 1
+
+        def list_page_targets(self) -> list[dict[str, str]]:
+            raise AssertionError("must not list tabs")
+
+    monkeypatch.setattr(
+        "cdp_ask.chat_session_harvest.ReadonlyCDP",
+        _FakeReadonlyCDP,
+    )
+    result = await execute_probe(
+        ChatHarvestRequest(
+            url=PROJECT_URL,
+            cdp_url="http://10.0.0.5:9222",
+        )
+    )
+    assert result.outcome == "refused"
+    assert result.code == "invalid_cdp_url"
+    assert constructed == 0
+
+
+@pytest.mark.asyncio
+async def test_paste_claude_code_project_refuses_before_grant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cdp_ask.chat_session_models import ChatPasteRequest
+    from cdp_ask.chat_session_paste import execute_paste
+
+    async def _boom(*_a: object, **_k: object) -> None:
+        raise AssertionError("execute_claude_paste must not run")
+
+    monkeypatch.setattr(
+        "cdp_ask.chat_session_paste.execute_claude_paste",
+        _boom,
+    )
+    req = ChatPasteRequest.model_construct(
+        url=PROJECT_URL,
+        grant=None,
+        prompt_text="x",
+    )
+    result = await execute_paste(req)
+    assert result.ok is False
+    assert result.code == "claude_code_project_paste_unsupported"
+
+
+@pytest.mark.asyncio
+async def test_observe_claude_code_project_composite_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """READY_BUDGET_S=10 may wait on project pages with no chat-turn selectors.
+
+    The ``_emit_observed`` patch is the primary guard; ``libs/conftest.py:16-36``
+    ``EVENTS_INGEST_SOCK`` pinning is a second guard, not what this test asserts.
+    """
+    from cdp_ask.chat_session_observe import execute_observe
+    from chat_harvest.dom_observation_request import ChatObserveRequest
+
+    captured: dict[str, object] = {}
+    emit_calls: list[dict[str, object]] = []
+
+    def _fake_run(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {"outcome": "observed", "observation": {"looked": True}}
+
+    def _record_emit(result: dict[str, object]) -> None:
+        emit_calls.append(dict(result))
+
+    monkeypatch.setattr(
+        "cdp_ask.chat_session_observe.run_dom_observation",
+        _fake_run,
+    )
+    monkeypatch.setattr(
+        "cdp_ask.chat_session_observe._emit_observed",
+        _record_emit,
+    )
+    url = "https://claude.ai/code/project/chan_abc?thread=cmsg_x&extra=1"
+    await execute_observe(
+        ChatObserveRequest(
+            url=url,
+            match_terms=["zz"],
+            open_on_demand=False,
+        )
+    )
+    assert captured["conversation_id"] == "chan_abc/cmsg_x"
+    assert captured["scope"] == "conversation:chan_abc/cmsg_x"
+    assert captured["chat_url"] == THREAD_PROJECT_URL
+    assert len(emit_calls) == 1
+    assert emit_calls[0]["conversation_id"] == "chan_abc/cmsg_x"
 
 
 def test_claude_turns_from_dom_strip_thinking_prefix() -> None:

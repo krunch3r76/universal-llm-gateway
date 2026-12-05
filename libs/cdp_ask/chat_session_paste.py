@@ -29,13 +29,27 @@ def _emit_pasted(response: ChatPasteResponse) -> None:
 
 
 async def execute_paste(req: ChatPasteRequest) -> ChatPasteResponse:
-    """Paste after classifier + grant gates; emit pasted once both pass."""
+    """Paste after classifier + grant gates; emit pasted once both pass.
+
+    Project URLs refuse with ``claude_code_project_paste_unsupported`` before the
+    grant check; over HTTP a missing grant still yields 409 ``grant_required`` first.
+    """
     classified = classify_chat_url(req.url, site=req.site)
     if isinstance(classified, ClassifyRefuse):
         return ChatPasteResponse(
             ok=False,
             code=classified.code,
             reason=classified.reason,
+        )
+
+    if classified.url_kind == "claude_code_project":
+        return ChatPasteResponse(
+            ok=False,
+            site=classified.site,
+            conversation_id=classified.conversation_id,
+            url=classified.url,
+            code="claude_code_project_paste_unsupported",
+            reason="claude.ai/code/project URLs support probe and observe only",
         )
 
     grant = getattr(req, "grant", None)

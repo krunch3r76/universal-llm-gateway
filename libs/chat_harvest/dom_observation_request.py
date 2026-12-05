@@ -9,6 +9,7 @@ from browser_governance.contract import EXCLUDED_MESSAGE_ANCESTOR_SELECTOR
 from claude_bundles.cdp_registry.ports import PORT_RANGE
 from pydantic import BaseModel
 
+from chat_harvest.models import claude_code_project_key
 from chat_harvest.readonly_cdp import conversation_tail
 
 MESSAGE_SELECTORS = [
@@ -23,7 +24,9 @@ COMPOSER_SELECTORS = [
     "form",
     "[data-testid='chat-input']",
 ]
-EXCLUDED_PARTS = [p.strip() for p in EXCLUDED_MESSAGE_ANCESTOR_SELECTOR.split(",") if p.strip()]
+EXCLUDED_PARTS = [
+    p.strip() for p in EXCLUDED_MESSAGE_ANCESTOR_SELECTOR.split(",") if p.strip()
+]
 
 WALL_BUDGET_S = 30.0
 READY_POLL_S = 0.25
@@ -56,6 +59,9 @@ def script_config(terms: list[str], max_nodes: int) -> dict[str, Any]:
 
 
 def url_matches(page_url: str, chat_url: str) -> bool:
+    want = claude_code_project_key(chat_url)
+    if want is not None:
+        return claude_code_project_key(page_url) == want
     tail = conversation_tail(chat_url)
     return bool(tail and tail in (page_url or "").lower())
 
@@ -69,6 +75,7 @@ def open_tab_state() -> dict[str, Any]:
         "time_origin_ms": None,
         "origin": None,
     }
+
 
 DEFAULT_MAX_NODES = 20
 MAX_NODES_CAP = 50
@@ -114,7 +121,11 @@ def validate_match_terms(terms: list[str]) -> list[str]:
                 message="match_terms must be strings",
             )
         term = raw.strip()
-        if len(term) < 2 or len(term) > 64 or any(ord(c) < 32 or ord(c) == 127 for c in term):
+        if (
+            len(term) < 2
+            or len(term) > 64
+            or any(ord(c) < 32 or ord(c) == 127 for c in term)
+        ):
             raise InvalidPattern(
                 field="match_terms",
                 limit="2..64 chars, no controls",

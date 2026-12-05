@@ -1,7 +1,8 @@
 """MCP chat_session tool — thin httpx relay to Jupiter CDP-ask chat-session routes.
 
-Ops: harvest (read), probe (read), observe (read), paste (write). Product-chat URLs only —
-grok.com and claude.ai/chat. No claude_bundles, web_chat_relay, or chat_harvest
+Ops: harvest (read), probe (read), observe (read), paste (write). Product-chat URLs —
+grok.com, claude.ai/chat, and claude.ai/code/project/chan_* (optional ?thread=cmsg_*;
+probe and observe only; harvest and paste refuse). No claude_bundles, web_chat_relay, or chat_harvest
 imports — relay only per [universal:mcp].
 """
 
@@ -42,7 +43,9 @@ def register_chat_session_tool(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         """Product-chat harvest, metadata probe, DOM observe, and grant-gated paste.
 
-        Targets grok.com and claude.ai/chat URLs via ``/v1/chat-session/*``.
+        Targets grok.com, claude.ai/chat, and claude.ai/code/project/chan_* URLs
+        (optional ``?thread=cmsg_*``) via ``/v1/chat-session/*``. Project URLs accept
+        ``probe`` and ``observe`` only; ``harvest`` and ``paste`` refuse with structured codes.
         The ``observe`` op returns page text under ``page_text`` keys as untrusted content.
         Cowork CSE URLs must use ``cse_session`` instead.
         """
