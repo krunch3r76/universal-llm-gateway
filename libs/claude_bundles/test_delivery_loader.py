@@ -33,7 +33,9 @@ _LOADER_FORBIDDEN = frozenset(
 )
 
 
-def _write_minimal_catalog(repo: Path, slug: str, *, surface: str = "life_local") -> None:
+def _write_minimal_catalog(
+    repo: Path, slug: str, *, surface: str = "life_local"
+) -> None:
     cfg = repo / "config"
     cfg.mkdir(parents=True)
     (cfg / "skills.yaml").write_text(
@@ -107,9 +109,9 @@ def test_load_delivery_package_two_repos_same_slug_differ(tmp_path: Path) -> Non
 
 
 def test_publish_set_disabled_delivery_is_empty() -> None:
-    catalog = load_skill_catalog(repo_root=_REPO, validate_sot=False)
-    assert publish_set(catalog, "/mcp/life") == frozenset()
-    assert publish_set(catalog, "/mcp/code") == frozenset()
+    catalog = SimpleNamespace(entries={})
+    assert publish_set(catalog, "/mcp/life") == frozenset()  # type: ignore[arg-type]
+    assert publish_set(catalog, "/mcp/code") == frozenset()  # type: ignore[arg-type]
 
 
 def test_publish_set_life_excludes_code_surface() -> None:
@@ -157,8 +159,12 @@ def test_mcp_skills_delivery_enabled_defaults_disabled() -> None:
     )
     assert mcp_skills_delivery_enabled(explicit_off) is False
     catalog = load_skill_catalog(repo_root=_REPO, validate_sot=False)
-    for entry in catalog.entries.values():
-        assert mcp_skills_delivery_enabled(entry) is False
+    pilot = frozenset(
+        {"agent-bus-discipline", "mission-operator", "orchestration-lanes"}
+    )
+    for slug, entry in catalog.entries.items():
+        expected = slug in pilot
+        assert mcp_skills_delivery_enabled(entry) is expected, slug
 
 
 def test_mcp_skills_delivery_enabled_rejects_str() -> None:

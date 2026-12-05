@@ -12,7 +12,9 @@
 #
 #   2. mcp_surface_required — runtime MCP compatibility (code ⊇ life ⊇ none).
 #
-#   3. ecosystem plugin delivery — skill_shared ⊥ mcp_endpoint_ready:
+#   3. mcp_skills_delivery — SEP-2640 publish on /mcp/life (boolean; absent ⇒ off).
+#
+#   4. ecosystem plugin delivery — skill_shared ⊥ mcp_endpoint_ready:
 #        ship skill/command bodies via cursor-plugins/ulg-ecosystem census now;
 #        promote script transports (e.g. project-ask) to MCP only when
 #        seat-agnostic invocation is required (decision:ecosystem-code-cascade-
@@ -33,6 +35,7 @@ skills:
   agent-bus-discipline:
     surface_class: shared_sync
     mcp_surface_required: life
+    mcp_skills_delivery: true
   checkpoint-discipline:
     surface_class: shared_sync
     mcp_surface_required: life
@@ -100,6 +103,7 @@ skills:
   mission-operator:
     surface_class: shared_sync
     mcp_surface_required: life
+    mcp_skills_delivery: true
   conductor:
     # cursor-sdk mission operator of a continuity root (off-tick G-row drive).
     # cursor_only: IDE/plugin census; needs team_dispatch on code MCP.
@@ -108,6 +112,7 @@ skills:
   orchestration-lanes:
     surface_class: shared_sync
     mcp_surface_required: life
+    mcp_skills_delivery: true
   claude-ai-bundle-sync:
     surface_class: cursor_only
     mcp_surface_required: none
