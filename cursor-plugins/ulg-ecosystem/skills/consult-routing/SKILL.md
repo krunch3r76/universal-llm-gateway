@@ -221,10 +221,10 @@ GIW Auto lane `resolve_desired_model(auto)` for judgment contracts).
 
 | workflow | seat | model | contracts |
 |---|---|---|---|
-| auto_judgment | cursor-sdk | cursor/grok-4.7 | answer, confer, ask, verify, execute, propagate, sketch, none |
+| auto_judgment | cursor-sdk | cursor/grok-4.5 | answer, confer, ask, verify, execute, propagate, sketch, none |
 | check_review | reviewer | anthropic/claude-sonnet-5-5 | — |
 | conductor_drive | cursor-sdk | cursor/composer-2.5 | conductor |
-| investigate | cursor-sdk | cursor/grok-4.7 | investigate, recon, seed |
+| investigate | cursor-sdk | cursor/grok-4.5 | investigate, recon, seed |
 | mechanical_implement | cursor-sdk | cursor/composer-2.5 | implement |
 
 **Roaming bare ids:** `composer-2.5`, `grok-4.7`
