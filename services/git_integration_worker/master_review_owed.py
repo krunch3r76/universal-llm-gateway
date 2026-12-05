@@ -50,9 +50,16 @@ _GIT_TIMEOUT_S = 10.0
 _LEDGER_CONNECT_TIMEOUT_S = 1.0
 _LEDGER_CONNECT_BUDGET_S = 2.0
 INITIAL_REVIEW_WINDOW_BASE = "cff8a035e09c1dfe6f1cd1b676ca575eb9a430c1"
-GAP_THREAD = "15851"
-GAP_TO = "grok-bot-gc1"
+GAP_LEGACY_THREAD = "15851"
+GAP_THREAD = GAP_LEGACY_THREAD  # legacy verdict scan only; gap notices use GAP_NOTICE_*
+GAP_NOTICE_SLUG = "giw-master-review-owed"
+GAP_NOTICE_IDEMPOTENCY_KEY = "giw-master-review-owed-notice"
+GAP_TO_DEFAULT = "cursor"
+GAP_TO = GAP_TO_DEFAULT
 GAP_FROM = "git-integration-worker"
+_VERDICT_SCAN_CURSOR_COLS = frozenset(
+    {"verdict_scan_after_turn", "verdict_scan_after_turn_notice"}
+)
 DATA_FILE = Path(__file__).with_name("master_review_owed_rows.json")
 K43_LEDGER_OVERRIDE_SPOOL = "master_review_k43_ledger_override.jsonl"
 MASTER_REF = "refs/heads/master"
@@ -207,7 +214,8 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
             id INTEGER PRIMARY KEY CHECK (id = 1),
             review_window_base TEXT NOT NULL,
             verdict_scan_before_id INTEGER NOT NULL,
-            verdict_scan_after_turn INTEGER NOT NULL DEFAULT 0
+            verdict_scan_after_turn INTEGER NOT NULL DEFAULT 0,
+            verdict_scan_after_turn_notice INTEGER NOT NULL DEFAULT 0
         )
         """
     )
@@ -224,6 +232,11 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         conn.execute(
             "ALTER TABLE master_review_owed_state "
             "ADD COLUMN verdict_scan_after_turn INTEGER NOT NULL DEFAULT 0"
+        )
+    if "verdict_scan_after_turn_notice" not in columns:
+        conn.execute(
+            "ALTER TABLE master_review_owed_state "
+            "ADD COLUMN verdict_scan_after_turn_notice INTEGER NOT NULL DEFAULT 0"
         )
     owed_columns = {
         str(row[1]) for row in conn.execute("PRAGMA table_info(master_review_owed)")
@@ -294,7 +307,8 @@ def _open_ledger(
 
 def _state(conn: sqlite3.Connection) -> sqlite3.Row:
     row = conn.execute(
-        "SELECT review_window_base, verdict_scan_before_id, verdict_scan_after_turn "
+        "SELECT review_window_base, verdict_scan_before_id, verdict_scan_after_turn, "
+        "verdict_scan_after_turn_notice "
         "FROM master_review_owed_state WHERE id = 1"
     ).fetchone()
     if row is None:
@@ -709,6 +723,90 @@ def _group_ranges(window: Sequence[str], gaps: set[str]) -> list[list[str]]:
     return ranges
 
 
+def _gap_notice_slug() -> str:
+    slug = os.environ.get("GIW_MASTER_REVIEW_NOTICE_SLUG", GAP_NOTICE_SLUG).strip()
+    return slug or GAP_NOTICE_SLUG
+
+
+def _agent_bus_db_configured() -> bool:
+    if os.environ.get("AGENT_BUS_DB_PATH", "").strip():
+        return True
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return False
+    return True
+
+
+def _thread_id_for_slug(slug: str) -> str | None:
+    if not _agent_bus_db_configured():
+        return None
+    from agent_bus_store.db.connection import connect
+
+    try:
+        with connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM threads WHERE slug = ? LIMIT 1",
+                (slug,),
+            ).fetchone()
+    except RuntimeError as exc:
+        if "refusing to open the live agent-bus DB under pytest" in str(exc):
+            return None
+        raise
+    if row is None:
+        return None
+    return str(row["id"])
+
+
+def gap_notice_thread_id_for_scan() -> str | None:
+    """Resolve notice thread for verdict scan without minting."""
+    override = os.environ.get("GIW_MASTER_REVIEW_NOTICE_THREAD", "").strip()
+    if override:
+        return override
+    if not _agent_bus_db_configured():
+        return None
+    return _thread_id_for_slug(_gap_notice_slug())
+
+
+def ensure_gap_notice_thread_id() -> str:
+    """Idempotent notice thread for gap posts (never role:root)."""
+    override = os.environ.get("GIW_MASTER_REVIEW_NOTICE_THREAD", "").strip()
+    if override:
+        return override
+    if not _agent_bus_db_configured():
+        raise RuntimeError("agent bus DB required to mint gap notice thread")
+    slug = _gap_notice_slug()
+    existing = _thread_id_for_slug(slug)
+    if existing:
+        return existing
+    from agent_bus_store.db.thread_mint import mint_thread
+
+    try:
+        detail, _hold_ms = mint_thread(
+            slug=slug,
+            summary="GIW master review owed: gap notices and VERDICT replies",
+            tags=[],
+            idempotency_key=GAP_NOTICE_IDEMPOTENCY_KEY,
+        )
+    except RuntimeError as exc:
+        if "refusing to open the live agent-bus DB under pytest" in str(exc):
+            raise RuntimeError(
+                "agent bus DB required to mint gap notice thread"
+            ) from exc
+        raise
+    thread_id = str(detail.get("id") or detail.get("thread_id") or "")
+    if not thread_id:
+        raise RuntimeError("gap notice thread mint returned no id")
+    return thread_id
+
+
+def gap_notice_to_agent() -> str:
+    to_agent = os.environ.get("GIW_MASTER_REVIEW_NOTICE_TO", GAP_TO_DEFAULT).strip()
+    return to_agent or GAP_TO_DEFAULT
+
+
+def gap_notice_delivery_target() -> tuple[str, str]:
+    return ensure_gap_notice_thread_id(), gap_notice_to_agent()
+
+
 def _default_poster(subject: str, body: str, tag: str) -> None:
     """Post one notice. Under pytest this raises so a test ledger cannot hit the bus."""
     del tag
@@ -718,10 +816,12 @@ def _default_poster(subject: str, body: str, tag: str) -> None:
 
     from services.git_integration_worker.cursor_bus import CursorBusClient
 
+    thread_id, to_agent = gap_notice_delivery_target()
+
     async def _send() -> None:
         result = await CursorBusClient().reply(
-            thread_id=GAP_THREAD,
-            to_agent=GAP_TO,
+            thread_id=thread_id,
+            to_agent=to_agent,
             from_agent=GAP_FROM,
             subject=subject,
             body=body,
@@ -815,7 +915,14 @@ def _resolve_turns(
 
 
 def _bus_verdict_turns(after_turn: int) -> list[dict[str, Any]]:
-    """Read one oldest-first page of thread 15851 after ``after_turn``.
+    """Read one oldest-first page of legacy house thread 15851 after ``after_turn``."""
+    return _bus_verdict_turns_for_thread(GAP_LEGACY_THREAD, after_turn)
+
+
+def _bus_verdict_turns_for_thread(
+    thread_id: str, after_turn: int
+) -> list[dict[str, Any]]:
+    """Read one oldest-first page of ``thread_id`` after ``after_turn``.
 
     ``last`` without ``after_turn`` is newest-first and drops a canonical line
     that sits behind the page. Raises on transport failure.
@@ -832,7 +939,7 @@ def _bus_verdict_turns(after_turn: int) -> list[dict[str, Any]]:
             resp = await client.get(
                 "/turns",
                 params={
-                    "thread": GAP_THREAD,
+                    "thread": thread_id,
                     "after_turn": after_turn,
                     "last": SCAN_CAP,
                 },
@@ -854,12 +961,40 @@ def _bus_verdict_turns(after_turn: int) -> list[dict[str, Any]]:
     return asyncio.run(_fetch())
 
 
+def _scan_live_verdict_threads(conn: sqlite3.Connection, repo: Path) -> None:
+    """Page legacy 15851 and the gap-notice thread (when minted) for VERDICT lines."""
+    state = _state(conn)
+    legacy_after = int(state["verdict_scan_after_turn"] or 0)
+    legacy_turns = _bus_verdict_turns_for_thread(GAP_LEGACY_THREAD, legacy_after)
+    _scan_turns(
+        conn,
+        repo,
+        legacy_turns,
+        cursor_column="verdict_scan_after_turn",
+    )
+    notice_thread = gap_notice_thread_id_for_scan()
+    if not notice_thread:
+        return
+    notice_after = int(state["verdict_scan_after_turn_notice"] or 0)
+    notice_turns = _bus_verdict_turns_for_thread(notice_thread, notice_after)
+    _scan_turns(
+        conn,
+        repo,
+        notice_turns,
+        cursor_column="verdict_scan_after_turn_notice",
+    )
+
+
 def _scan_turns(
     conn: sqlite3.Connection,
     repo: Path,
     turns: Sequence[dict[str, Any]],
+    *,
+    cursor_column: str = "verdict_scan_after_turn",
 ) -> None:
-    cursor = int(_state(conn)["verdict_scan_after_turn"] or 0)
+    if cursor_column not in _VERDICT_SCAN_CURSOR_COLS:
+        raise ValueError(f"unknown verdict scan cursor column {cursor_column!r}")
+    cursor = int(_state(conn)[cursor_column] or 0)
     seen = 0
     advanced = cursor
     ordered = sorted(turns, key=lambda turn: int(turn.get("turn_number") or 0))
@@ -891,7 +1026,7 @@ def _scan_turns(
             advanced = number
     if advanced != cursor:
         conn.execute(
-            "UPDATE master_review_owed_state SET verdict_scan_after_turn=? WHERE id=1",
+            f"UPDATE master_review_owed_state SET {cursor_column}=? WHERE id=1",
             (advanced,),
         )
         conn.commit()
@@ -932,11 +1067,14 @@ def unreviewed_master_commits(
     except (OSError, json.JSONDecodeError, ValueError, KeyError):
         return _fail("data_file_unreadable")
     try:
-        turns = _resolve_turns(
-            verdict_turns,
-            after_turn=int(_state(conn)["verdict_scan_after_turn"] or 0),
-        )
-        _scan_turns(conn, root, turns)
+        if verdict_turns is not None:
+            turns = _resolve_turns(
+                verdict_turns,
+                after_turn=int(_state(conn)["verdict_scan_after_turn"] or 0),
+            )
+            _scan_turns(conn, root, turns)
+        else:
+            _scan_live_verdict_threads(conn, root)
     except _GitTimeoutError:
         return _fail("git_timeout")
     except Exception:

@@ -1,0 +1,8 @@
+# propagation_residue — lane-25922 giw master review gap notice thread routing
+restart_owed:
+  - service: git_integration_worker
+reason: >-
+  lane-25922: route master_review_owed gap NOTICE| posts and verdict scan to
+  dedicated non-role:root thread (slug giw-master-review-owed); legacy 15851
+  scan cursor unchanged.
+landed_sha: pending

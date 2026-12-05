@@ -980,7 +980,7 @@ def test_watermark_pages_oldest_first_and_binds_line_behind_the_tip(
             assert params is not None
             seen.append(dict(params))
             assert params["last"] == mro.SCAN_CAP
-            assert params["thread"] == "15851"
+            assert params["thread"] == mro.GAP_LEGACY_THREAD
             after = int(params["after_turn"])  # type: ignore[arg-type]
             page = [row for row in store if int(row["turn_number"]) > after][
                 : mro.SCAN_CAP
@@ -1332,3 +1332,128 @@ def test_gap_notice_text_invites_review(monkeypatch: pytest.MonkeyPatch) -> None
     assert "post-land review is welcome" in text
     assert "violation" not in text.lower()
     assert "refuse" not in text.lower()
+
+
+@pytest.mark.offline
+def test_ensure_gap_notice_thread_mints_without_role_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "bus.db"
+    monkeypatch.setenv("AGENT_BUS_DB_PATH", str(db))
+    monkeypatch.delenv("GIW_MASTER_REVIEW_NOTICE_THREAD", raising=False)
+    from agent_bus_store.db import init_db
+
+    init_db()
+    first = mro.ensure_gap_notice_thread_id()
+    second = mro.ensure_gap_notice_thread_id()
+    assert first == second
+    from agent_bus_store.db.connection import connect
+
+    with connect() as conn:
+        tags = [
+            str(row[0])
+            for row in conn.execute(
+                "SELECT tag FROM thread_tags WHERE thread_id = ?", (first,)
+            ).fetchall()
+        ]
+        slug = conn.execute(
+            "SELECT slug FROM threads WHERE id = ?", (first,)
+        ).fetchone()[0]
+    assert slug == mro.GAP_NOTICE_SLUG
+    assert "role:root" not in tags
+
+
+@pytest.mark.offline
+def test_notice_on_role_root_house_still_422(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agent_bus_store import create_app
+    from agent_bus_store.auth import require_token
+    from agent_bus_store.db import init_db
+    from fastapi.testclient import TestClient
+
+    db = tmp_path / "bus.db"
+    monkeypatch.setenv("AGENT_BUS_DB_PATH", str(db))
+    cortex_root = tmp_path / "cortex-files"
+    cortex_root.mkdir()
+    monkeypatch.setenv("CORTEX_FILES_ROOT", str(cortex_root))
+    import cortex_store.dispatch_ops._thread_sidecar as sidecar_mod
+
+    monkeypatch.setattr(sidecar_mod, "_FILES_ROOT", cortex_root)
+    init_db()
+    app = create_app(db_path=str(db))
+    app.dependency_overrides[require_token] = lambda: None
+    with TestClient(app) as client:
+        house = client.post(
+            "/threads/with-turn",
+            json={
+                "slug": "k115-gap-notice-house",
+                "from": "cursor",
+                "to": "web",
+                "subject": "HOUSE-BIRTH|init",
+                "body": "house init",
+                "tags": ["role:root"],
+            },
+        )
+        assert house.status_code == 201, house.text
+        house_id = house.json()["thread"]["id"]
+        tip = "ab" * 20
+        resp = client.post(
+            "/threads/send",
+            json={
+                "thread": house_id,
+                "from": mro.GAP_FROM,
+                "to": "web",
+                "subject": f"NOTICE|gap|{tip}",
+                "body": "gap notice body",
+            },
+        )
+        assert resp.status_code == 422, resp.text
+        detail = resp.json()["detail"]
+        assert detail.get("code") == "house_chat_turn_requires_paste_lane"
+
+
+@pytest.mark.offline
+def test_gap_notice_delivery_target_uses_notice_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "bus.db"
+    monkeypatch.setenv("AGENT_BUS_DB_PATH", str(db))
+    monkeypatch.delenv("GIW_MASTER_REVIEW_NOTICE_THREAD", raising=False)
+    from agent_bus_store.db import init_db
+
+    init_db()
+    thread_id, to_agent = mro.gap_notice_delivery_target()
+    assert thread_id != mro.GAP_LEGACY_THREAD
+    assert to_agent == mro.GAP_TO_DEFAULT
+
+
+def test_verdict_scan_advances_notice_thread_cursor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = _pin_ledger(monkeypatch)
+    repo = root / "repo"
+    base, tip = _init_repo(repo, 2)
+    canonical = f"VERDICT: APPROVE range={base}..{tip} head={tip}"
+    notice_thread = "99001"
+    conn, reason = mro._open_ledger(EXT4)
+    assert conn is not None and reason is None
+    turns = [
+        {
+            "turn_number": 1,
+            "thread": notice_thread,
+            "body": canonical,
+        }
+    ]
+    mro._scan_turns(
+        conn,
+        repo,
+        turns,
+        cursor_column="verdict_scan_after_turn_notice",
+    )
+    assert int(mro._state(conn)["verdict_scan_after_turn_notice"]) == 1
+    bound = conn.execute(
+        "SELECT verdict FROM master_review_owed WHERE tip_sha = ?", (tip,)
+    ).fetchone()
+    assert bound is not None and bound["verdict"] == "APPROVE"
+    assert int(mro._state(conn)["verdict_scan_after_turn"] or 0) == 0
