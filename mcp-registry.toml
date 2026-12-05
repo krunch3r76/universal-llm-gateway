@@ -19,7 +19,7 @@ name = "user-vortex"
 transport = "http"
 
 # Required for http transport.
-url = "https://mcp.k-1.me/mcp"
+url = "https://mcp.askapharmd.me/mcp"
 
 # Projection targets:
 #   cursor           — Cursor descriptor dir + auto-discovered tools/*.json

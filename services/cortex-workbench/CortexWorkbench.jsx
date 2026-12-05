@@ -1,6 +1,6 @@
 // Cortex Workbench v2.2.0 — React JSX, dual transport (sandbox + standalone)
 // Sandbox (claude.ai):  Anthropic API → MCP tools for data, Anthropic API direct for AI
-// Standalone (Vite):    REST to mcp.k-1.me/cortex-api + /llm/v1/messages
+// Standalone (Vite):    REST to mcp.askapharmd.me/cortex-api + /llm/v1/messages
 //
 // Model tiering (cost optimization):
 //   HAIKU  — MCP data ops, structured extraction (12x cheaper than Sonnet)
@@ -8,10 +8,10 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 
-const CORTEX_API = "https://mcp.k-1.me/cortex-api";
-const LLM_API = "https://mcp.k-1.me/llm/v1/messages";
+const CORTEX_API = "https://mcp.askapharmd.me/cortex-api";
+const LLM_API = "https://mcp.askapharmd.me/llm/v1/messages";
 const ANTHROPIC_API = "https://api.anthropic.com/v1/messages";
-const MCP_SERVER = { type: "url", url: "https://mcp.k-1.me/mcp", name: "vortex" };
+const MCP_SERVER = { type: "url", url: "https://mcp.askapharmd.me/mcp", name: "vortex" };
 
 // Model tiering — cheap models for structured tasks, capable models for nuance
 const MODELS = {

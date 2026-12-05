@@ -1,5 +1,5 @@
 /** Default house MCP when ULG_MCP_HTTP_URL is unset (same as cursor-sdk bridge MCP_URL default). */
-export const ULG_MCP_HTTP_DEFAULT = "https://mcp.k-1.me/mcp/code";
+export const ULG_MCP_HTTP_DEFAULT = "https://mcp.askapharmd.me/mcp/code";
 
 const MCP_CODE_PATH = "/mcp/code";
 

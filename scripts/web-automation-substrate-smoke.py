@@ -112,7 +112,7 @@ def resolve_env() -> tuple[str, str, dict[str, str]]:
         if url:
             url_source = "yaml:mcp_server_url"
     if not url:
-        url = "https://mcp.k-1.me/mcp/code/"
+        url = "https://mcp.askapharmd.me/mcp/code/"
         url_source = "default"
     url = _seat_code_mcp_url(url)
     if not token:

@@ -2,7 +2,7 @@
 
 Manage's edge-probe loop calls these helpers. The MCP container healthcheck
 hits ``https://localhost/health`` from inside the container, and io's hosts
-file maps ``mcp.k-1.me`` to ``127.0.0.1``, so a hostname GET from this host
+file maps ``mcp.askapharmd.me`` to ``127.0.0.1``, so a hostname GET from this host
 is loopback. Callers resolve an A record over DNS and connect only to a
 globally routable IPv4 address. The local resolver stub is not that DNS
 server: it answers this name from the hosts file.
@@ -22,7 +22,7 @@ import struct
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-_DEFAULT_HOST = "mcp.k-1.me"
+_DEFAULT_HOST = "mcp.askapharmd.me"
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 HEALTH_PATH = "/health"
 
@@ -32,7 +32,7 @@ def external_probe_hostname() -> str:
 
     ``MCP_EDGE_PROBE_HOST`` wins, then the hostname of ``MCP_PUBLIC_URL`` or
     ``MCP_SERVER_URL``. A loopback or empty value is skipped. The default is
-    ``mcp.k-1.me`` when nothing usable is set. Does not read ``/etc/hosts``.
+    ``mcp.askapharmd.me`` when nothing usable is set. Does not read ``/etc/hosts``.
     """
     for key in ("MCP_EDGE_PROBE_HOST", "MCP_PUBLIC_URL", "MCP_SERVER_URL"):
         raw = os.environ.get(key, "").strip()
@@ -68,7 +68,7 @@ def probe_nameservers(stub_text: str, uplink_text: str = "") -> list[str]:
     """Return nameservers that will not answer from the local hosts file.
 
     The systemd-resolved stub (``127.0.0.53``) returns ``127.0.0.1`` for
-    ``mcp.k-1.me`` because ``/etc/hosts`` maps that name. Loopback servers
+    ``mcp.askapharmd.me`` because ``/etc/hosts`` maps that name. Loopback servers
     are dropped. When none remain, uplink resolv text is used, then
     ``1.1.1.1``. A LAN resolver such as ``10.0.0.1`` is kept.
     """

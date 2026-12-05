@@ -5,7 +5,7 @@ These providers support remote MCP on their Responses API but not on chat
 completions.  The bridge translates: chat request -> Responses request with
 ``type: "mcp"`` tool -> Responses response -> chat completion response.
 
-Provider connects to ``mcp.k-1.me:443`` and runs the tool loop on its side.
+Provider connects to ``mcp.askapharmd.me:443`` and runs the tool loop on its side.
 """
 
 from __future__ import annotations

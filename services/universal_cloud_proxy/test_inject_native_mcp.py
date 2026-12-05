@@ -74,13 +74,13 @@ def test_anthropic_inject_normalizes_bare_mcp_url_to_code_mount(
     cfg.write_text("auth_token: admin\nanthropic_callback_token: callback-tok\n")
     monkeypatch.setenv("MCP_CONFIG_PATH", str(cfg))
     body: dict = {"model": "claude-sonnet-4-6"}
-    provider_url = "https://mcp.k-1.me/mcp"
+    provider_url = "https://mcp.askapharmd.me/mcp"
     with (
         patch(_PATCH_EXECUTOR, return_value=MagicMock()),
         patch(_PATCH_CONFIG, return_value={"url": provider_url, "token": ""}),
     ):
         inject_native_mcp("anthropic", body)
-    assert body["mcp_servers"][0]["url"] == "https://mcp.k-1.me/mcp/code/"
+    assert body["mcp_servers"][0]["url"] == "https://mcp.askapharmd.me/mcp/code/"
 
 
 def test_anthropic_inject_bare_mcp_url_requires_normalize_mcp_public_url(
@@ -91,7 +91,7 @@ def test_anthropic_inject_bare_mcp_url_requires_normalize_mcp_public_url(
     cfg = tmp_path / "mcp.yaml"
     cfg.write_text("auth_token: admin\nanthropic_callback_token: callback-tok\n")
     monkeypatch.setenv("MCP_CONFIG_PATH", str(cfg))
-    provider_url = "https://mcp.k-1.me/mcp"
+    provider_url = "https://mcp.askapharmd.me/mcp"
     body: dict = {"model": "claude-sonnet-4-6"}
     real_normalize = native_mcp_inject.normalize_mcp_public_url
 
@@ -113,7 +113,7 @@ def test_anthropic_inject_bare_mcp_url_requires_normalize_mcp_public_url(
         patch.object(native_mcp_inject, "normalize_mcp_public_url", real_normalize),
     ):
         inject_native_mcp("anthropic", body)
-    assert body["mcp_servers"][0]["url"] == "https://mcp.k-1.me/mcp/code/"
+    assert body["mcp_servers"][0]["url"] == "https://mcp.askapharmd.me/mcp/code/"
 
 
 def test_anthropic_inject_pairs_toolset_and_uses_callback_token(

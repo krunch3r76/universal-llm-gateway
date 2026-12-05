@@ -3,13 +3,13 @@
 
 Opens Customize → Connectors, ensures the life-surface connector exists under
 the desired display name (default ``toys``), Connect/Reconnect + OAuth Approve
-on mcp.k-1.me when needed.
+on mcp.askapharmd.me when needed.
 
 If the life URL is already connected under a different display name (e.g.
 ``vortex``), removes that row and re-adds as ``--connector-name`` (claude.ai
 has no in-UI rename — only Remove).
 
-Default URL: https://mcp.k-1.me/mcp/life
+Default URL: https://mcp.askapharmd.me/mcp/life
 
 Playbook: agent_skill:claude-ai-mcp-connect → .cursor/skills/claude-ai-mcp-connect/SKILL.md
 
@@ -19,11 +19,11 @@ Plain restore may exit ``already_connected`` while chat tools remain stale.
 
 Usage (CDP host / Jupiter):
   BROWSER_CDP_URL=http://127.0.0.1:9222 python scripts/cortex/restore_claude_mcp_connector.py \\
-    --mcp-url 'https://mcp.k-1.me/mcp/life' --connector-name toys --force-reconnect
+    --mcp-url 'https://mcp.askapharmd.me/mcp/life' --connector-name toys --force-reconnect
 
 From Cursor / remote seat:
   scripts/cortex/claude-ai-sync-jupiter refresh-connector \\
-    --mcp-url 'https://mcp.k-1.me/mcp/life' --connector-name toys
+    --mcp-url 'https://mcp.askapharmd.me/mcp/life' --connector-name toys
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ from restore_claude_mcp_connector_mutate import (  # noqa: E402
     add_custom_connector,
     remove_named_connector,
 )
-DEFAULT_MCP_URL = "https://mcp.k-1.me/mcp/life"
+DEFAULT_MCP_URL = "https://mcp.askapharmd.me/mcp/life"
 DEFAULT_CONNECTOR_NAME = "toys"
 _LEGACY_NAMES = ("vortex",)
 _CONNECTION_ISSUE = re.compile(r"connection (issue|expired)", re.I)
@@ -218,7 +218,7 @@ async def _back_to_list(page: Page) -> Page:
 async def _open_exact_connector(page: Page, connector_name: str, mcp_url: str) -> Page:
     """Open the named row or the full URL. Do not match the bare host.
 
-    ``toys`` and a code connector share ``mcp.k-1.me``. Host matching would
+    ``toys`` and a code connector share ``mcp.askapharmd.me``. Host matching would
     open the life row and then fail, or worse, treat it as the code connector.
     """
     row = await _row_matching(page, connector_name, mcp_url)

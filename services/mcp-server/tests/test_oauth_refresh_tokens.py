@@ -22,8 +22,8 @@ def _pkce_pair() -> tuple[str, str]:
 def _service(*, clients: list[OAuthClientConfig] | None = None) -> OAuthService:
     return OAuthService(
         config=OAuthServerConfig(
-            issuer="https://mcp.k-1.me",
-            resource_server_url="https://mcp.k-1.me/mcp",
+            issuer="https://mcp.askapharmd.me",
+            resource_server_url="https://mcp.askapharmd.me/mcp",
             supported_scopes=["mcp"],
             dynamic_client_redirect_hosts=["grok.com"],
             clients=clients or [],

@@ -18,10 +18,10 @@ def _gateway_mcp_urls() -> tuple[str, str]:
     """Read code + life URLs from ``~/.gateway/mcp.yaml`` (same source as Claude refresh)."""
     cfg_path = Path.home() / ".gateway" / "mcp.yaml"
     if not cfg_path.is_file():
-        issuer = "https://mcp.k-1.me"
+        issuer = "https://mcp.askapharmd.me"
         return f"{issuer}/mcp/code/", f"{issuer}/mcp/life/"
     cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-    issuer = str((cfg.get("oauth") or {}).get("issuer", "https://mcp.k-1.me")).rstrip("/")
+    issuer = str((cfg.get("oauth") or {}).get("issuer", "https://mcp.askapharmd.me")).rstrip("/")
     code = str(cfg.get("mcp_server_url") or f"{issuer}/mcp/code").strip().rstrip("/")
     life = f"{issuer}/mcp/life"
     return f"{code}/", f"{life}/"

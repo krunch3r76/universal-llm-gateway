@@ -7,8 +7,8 @@ runs the same OAuth reconnect path as restore_claude_mcp_connector.py.
 Usage (Jupiter CDP):
   BROWSER_CDP_URL=http://127.0.0.1:9222 \\
     python scripts/cortex/repoint_claude_mcp_connector.py \\
-    --from-url https://mcp.k-1.me/mcp \\
-    --to-url https://mcp.k-1.me/mcp/life
+    --from-url https://mcp.askapharmd.me/mcp \\
+    --to-url https://mcp.askapharmd.me/mcp/life
 """
 
 from __future__ import annotations
@@ -39,8 +39,8 @@ from restore_claude_mcp_connector import (  # noqa: E402
     oauth_authorize_pattern,
 )
 
-DEFAULT_FROM = "https://mcp.k-1.me/mcp"
-DEFAULT_TO = "https://mcp.k-1.me/mcp/life"
+DEFAULT_FROM = "https://mcp.askapharmd.me/mcp"
+DEFAULT_TO = "https://mcp.askapharmd.me/mcp/life"
 
 
 async def _fill_url(page: Page, to_url: str, from_url: str) -> None:

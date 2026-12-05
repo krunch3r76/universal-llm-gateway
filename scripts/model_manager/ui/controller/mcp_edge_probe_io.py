@@ -1,7 +1,7 @@
 """Sockets for the public MCP edge probe: DNS, TLS, and the wait-call query.
 
 The manage loop calls these. DNS skips the resolved stub, which answers
-``mcp.k-1.me`` from ``/etc/hosts``, and asks an uplink resolver instead.
+``mcp.askapharmd.me`` from ``/etc/hosts``, and asks an uplink resolver instead.
 TLS uses that public address with the public name as SNI. The wait-call
 query is the event-service read the listener-silence check classifies.
 """

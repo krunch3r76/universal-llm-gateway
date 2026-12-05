@@ -20,5 +20,5 @@ def test_default_connector_uses_sand_data_launcher() -> None:
 
 @pytest.mark.offline
 def test_launcher_invocation_normalizes_url_trailing_slash() -> None:
-    cmd = connector_launcher_invocation("https://mcp.k-1.me/mcp/life")
-    assert cmd.endswith("https://mcp.k-1.me/mcp/life/")
+    cmd = connector_launcher_invocation("https://mcp.askapharmd.me/mcp/life")
+    assert cmd.endswith("https://mcp.askapharmd.me/mcp/life/")

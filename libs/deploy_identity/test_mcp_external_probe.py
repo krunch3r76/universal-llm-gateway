@@ -29,7 +29,7 @@ from deploy_identity.mcp_external_probe import (
 _PUBLIC = "73.189.160.136"
 
 
-def _a_response(ip: str, name: str = "mcp.k-1.me") -> bytes:
+def _a_response(ip: str, name: str = "mcp.askapharmd.me") -> bytes:
     query = build_dns_query(name, txn_id=7)
     header = struct.pack(">HHHHHH", 7, 0x8180, 1, 1, 0, 0)
     answer = struct.pack(">H", 0xC00C) + struct.pack(">HHIH", 1, 1, 60, 4)
@@ -39,15 +39,15 @@ def _a_response(ip: str, name: str = "mcp.k-1.me") -> bytes:
 
 def test_hostname_skips_loopback_and_defaults(monkeypatch):
     monkeypatch.setenv("MCP_EDGE_PROBE_HOST", "127.0.0.1")
-    monkeypatch.setenv("MCP_PUBLIC_URL", "https://mcp.k-1.me/mcp/code/")
-    assert external_probe_hostname() == "mcp.k-1.me"
+    monkeypatch.setenv("MCP_PUBLIC_URL", "https://mcp.askapharmd.me/mcp/code/")
+    assert external_probe_hostname() == "mcp.askapharmd.me"
 
 
 def test_hostname_reads_public_url_host(monkeypatch):
     monkeypatch.delenv("MCP_EDGE_PROBE_HOST", raising=False)
-    monkeypatch.setenv("MCP_PUBLIC_URL", "https://mcp.k-1.me/mcp/code/")
+    monkeypatch.setenv("MCP_PUBLIC_URL", "https://mcp.askapharmd.me/mcp/code/")
     monkeypatch.delenv("MCP_SERVER_URL", raising=False)
-    assert external_probe_hostname() == "mcp.k-1.me"
+    assert external_probe_hostname() == "mcp.askapharmd.me"
 
 
 def test_nameservers_keep_ipv4_only():
@@ -87,7 +87,7 @@ def test_choose_public_ip_rejects_loopback_and_lan():
 
 def test_http_200_on_public_ip_succeeds():
     result = assess_external_probe(
-        host="mcp.k-1.me",
+        host="mcp.askapharmd.me",
         addresses=[_PUBLIC],
         http_status=200,
         error_class=None,
@@ -100,7 +100,7 @@ def test_http_200_on_public_ip_succeeds():
 
 def test_loopback_only_answer_is_not_healthy():
     result = assess_external_probe(
-        host="mcp.k-1.me",
+        host="mcp.askapharmd.me",
         addresses=["127.0.0.1"],
         http_status=200,
         error_class=None,
@@ -112,7 +112,7 @@ def test_loopback_only_answer_is_not_healthy():
 
 def test_tls_eof_is_failure_even_with_public_ip():
     result = assess_external_probe(
-        host="mcp.k-1.me",
+        host="mcp.askapharmd.me",
         addresses=[_PUBLIC],
         http_status=None,
         error_class="tls_eof",
@@ -125,7 +125,7 @@ def test_tls_eof_is_failure_even_with_public_ip():
 
 def test_dns_timeout_does_not_look_healthy():
     result = assess_external_probe(
-        host="mcp.k-1.me",
+        host="mcp.askapharmd.me",
         addresses=[],
         http_status=None,
         error_class="timeout",
@@ -149,9 +149,9 @@ def test_http_status_line():
 
 
 def test_events_use_health_path_not_mount_path():
-    ok = mcp_edge_probe_succeeded(host="mcp.k-1.me", ip=_PUBLIC, http_status=200)
+    ok = mcp_edge_probe_succeeded(host="mcp.askapharmd.me", ip=_PUBLIC, http_status=200)
     bad = mcp_edge_probe_failed(
-        host="mcp.k-1.me",
+        host="mcp.askapharmd.me",
         ip=None,
         error_class="no_public_address",
         detail="hosts file",
@@ -202,7 +202,7 @@ def test_fresh_wait_and_short_burst_are_quiet():
 
 def test_non_200_is_bad_status():
     result = assess_external_probe(
-        host="mcp.k-1.me",
+        host="mcp.askapharmd.me",
         addresses=[_PUBLIC],
         http_status=503,
         error_class=None,

@@ -685,8 +685,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument(
         "--mcp-url",
-        default="https://mcp.k-1.me",
-        help="Base URL for MCP server (default: https://mcp.k-1.me)",
+        default="https://mcp.askapharmd.me",
+        help="Base URL for MCP server (default: https://mcp.askapharmd.me)",
     )
     p.add_argument(
         "--no-server-gates",

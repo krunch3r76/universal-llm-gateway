@@ -289,7 +289,7 @@ def apply_host_service_logging_env(
 _MCP_CONFIG_PATH = GATEWAY_DIR / "mcp.yaml"
 _EVENT_SERVICE_CONFIG_PATH = GATEWAY_DIR / "event-service.yaml"
 
-_MCP_DEFAULT_TLS_CERT_DIR = "/etc/letsencrypt/live/mcp.k-1.me"
+_MCP_DEFAULT_TLS_CERT_DIR = "/etc/letsencrypt/live/mcp.askapharmd.me"
 _MCP_DEFAULT_DATA_DIR = "~/mcp-data"
 
 

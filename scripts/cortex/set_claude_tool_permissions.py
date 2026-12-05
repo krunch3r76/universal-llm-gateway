@@ -36,7 +36,7 @@ from restore_claude_mcp_connector import (  # noqa: E402
     _row_matching,
 )
 
-DEFAULT_MCP_URL = "https://mcp.k-1.me/mcp/life"
+DEFAULT_MCP_URL = "https://mcp.askapharmd.me/mcp/life"
 DEFAULT_CONNECTOR_NAME = "toys"
 
 

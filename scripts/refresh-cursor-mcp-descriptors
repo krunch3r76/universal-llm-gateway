@@ -21,7 +21,15 @@ set -euo pipefail
 
 # Bare /mcp is absent after the dual-endpoint cutover. Trailing slash
 # avoids the 307 from /mcp/code onto /mcp/code/.
-MCP_URL="${MCP_URL:-https://mcp.k-1.me/mcp/code/}"
+_DEFAULT_MCP_CODE_URL="https://mcp.askapharmd.me/mcp/code/"
+if [ -n "${MCP_URL:-}" ]; then
+  :
+elif [ -n "${MCP_SERVER_URL:-}" ]; then
+  MCP_URL="${MCP_SERVER_URL%/}/"
+else
+  MCP_URL="${_DEFAULT_MCP_CODE_URL}"
+fi
+_MCP_HEALTH_URL="$(printf '%s' "${MCP_URL}" | sed -E 's#(https?://[^/]+)/.*#\1/health#')"
 MCP_YAML="${MCP_YAML:-$HOME/.gateway/mcp.yaml}"
 CURSOR_PROJECTS="$HOME/.cursor/projects"
 
@@ -78,7 +86,7 @@ RESPONSE=$(curl -sf -X POST "${MCP_URL}" \
 if [ -z "${RESPONSE}" ]; then
   echo "ERROR: No response from MCP server. Is it running?" >&2
   echo "  Check: docker ps | grep mcp-server" >&2
-  echo "  Check: curl -sk https://mcp.k-1.me/health" >&2
+  echo "  Check: curl -sk ${_MCP_HEALTH_URL}" >&2
   exit 1
 fi
 

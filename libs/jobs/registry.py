@@ -26,14 +26,14 @@ _THREAD = re.compile(r"^[0-9]{1,12}$")
 _TOYS = (
     "refresh-connector",
     "--mcp-url",
-    "https://mcp.k-1.me/mcp/life",
+    "https://mcp.askapharmd.me/mcp/life",
     "--connector-name",
     "toys",
 )
 _ULG_CODE = (
     "refresh-connector",
     "--mcp-url",
-    "https://mcp.k-1.me/mcp/code",
+    "https://mcp.askapharmd.me/mcp/code",
     "--connector-name",
     "ulg-code",
     "--add-only",

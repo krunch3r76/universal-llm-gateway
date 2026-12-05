@@ -394,7 +394,7 @@ def test_ulg_code_primary_ui_titles_match_tool_count() -> None:
     from claude_code_tool_permissions import CODE_BLANKET_GROUPS, resolve_policy
 
     assert len(ULG_CODE_PRIMARY_TOOLS) == len(ULG_CODE_PRIMARY_UI_TITLES) == 13
-    assert resolve_policy("https://mcp.k-1.me/mcp/code", "ulg-code", None) == (
+    assert resolve_policy("https://mcp.askapharmd.me/mcp/code", "ulg-code", None) == (
         "code-blanket"
     )
     assert CODE_BLANKET_GROUPS == ("Read-only tools", "Other tools")

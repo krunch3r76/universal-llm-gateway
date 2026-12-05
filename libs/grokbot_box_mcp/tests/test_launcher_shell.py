@@ -46,7 +46,7 @@ def test_launcher_fails_without_header(tmp_path: Path) -> None:
     launcher = _hermetic_launcher(tmp_path)
     env = {"HOME": str(tmp_path)}
     proc = subprocess.run(
-        ["bash", str(launcher), "https://mcp.k-1.me/mcp/code/"],
+        ["bash", str(launcher), "https://mcp.askapharmd.me/mcp/code/"],
         env=env,
         capture_output=True,
         text=True,
@@ -65,7 +65,7 @@ def test_launcher_fails_without_pinned_mcp_remote(tmp_path: Path) -> None:
     header.write_text("Authorization: Bearer x\n", encoding="utf-8")
     env = {"HOME": str(tmp_path)}
     proc = subprocess.run(
-        ["bash", str(launcher), "https://mcp.k-1.me/mcp/code/"],
+        ["bash", str(launcher), "https://mcp.askapharmd.me/mcp/code/"],
         env=env,
         capture_output=True,
         text=True,
@@ -82,7 +82,7 @@ def test_launcher_rejects_version_override(tmp_path: Path) -> None:
         "GROKBOT_MCP_REMOTE_VERSION": "9.9.9",
     }
     proc = subprocess.run(
-        ["bash", str(_LAUNCHER), "https://mcp.k-1.me/mcp/code/"],
+        ["bash", str(_LAUNCHER), "https://mcp.askapharmd.me/mcp/code/"],
         env=env,
         capture_output=True,
         text=True,
@@ -120,7 +120,7 @@ def test_launcher_happy_path_stub_mcp_remote(tmp_path: Path) -> None:
     launcher = _hermetic_launcher(tmp_path)
     env = {"HOME": str(tmp_path), "PATH": os.environ.get("PATH", "/usr/bin:/bin")}
     proc = subprocess.run(
-        ["bash", str(launcher), "https://mcp.k-1.me/mcp/code/"],
+        ["bash", str(launcher), "https://mcp.askapharmd.me/mcp/code/"],
         env=env,
         capture_output=True,
         text=True,

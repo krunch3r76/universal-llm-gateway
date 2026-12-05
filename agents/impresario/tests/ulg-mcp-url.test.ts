@@ -13,7 +13,7 @@ import {
 describe("ULG MCP HTTP URL (internal endpoint slice)", () => {
   it("AC1 env unset → house MCP default (not Cursor CDP :9338)", () => {
     assert.equal(resolveUlgMcpHttpUrl({}), ULG_MCP_HTTP_DEFAULT);
-    assert.equal(ulgMcpResolvedHost(ULG_MCP_HTTP_DEFAULT), "mcp.k-1.me");
+    assert.equal(ulgMcpResolvedHost(ULG_MCP_HTTP_DEFAULT), "mcp.askapharmd.me");
     assert.match(ULG_MCP_HTTP_DEFAULT, /^https:\/\//);
     assert.doesNotMatch(ULG_MCP_HTTP_DEFAULT, /9338/);
   });

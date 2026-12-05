@@ -31,7 +31,7 @@ _BRAVE_KEY_ENV = "BRAVE_SEARCH_API_KEY"
 _FETCH_TIMEOUT = 15.0
 _SEARCH_TIMEOUT = 10.0
 _DEFAULT_MAX_CHARS = 36_000
-_USER_AGENT = "Mozilla/5.0 (compatible; MCPFetcher/1.0; +https://mcp.k-1.me)"
+_USER_AGENT = "Mozilla/5.0 (compatible; MCPFetcher/1.0; +https://mcp.askapharmd.me)"
 
 
 def is_private_url(url: str) -> bool:

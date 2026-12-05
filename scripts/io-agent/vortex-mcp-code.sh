@@ -11,6 +11,6 @@ fi
 
 export PATH="/usr/local/bin:/usr/bin:/bin:${PATH:-}"
 
-exec npx -y mcp-remote@0.8.6 https://mcp.k-1.me/mcp/code/ \
+exec npx -y mcp-remote@0.8.6 https://mcp.askapharmd.me/mcp/code/ \
   --transport http-only \
   --header-file "${HEADER_FILE}"

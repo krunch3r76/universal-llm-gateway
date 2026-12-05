@@ -74,7 +74,7 @@ def test_observation_records_base_fields_for_unauthenticated_request() -> None:
         method="GET",
         path="/.well-known/oauth-protected-resource",
         headers=[
-            (b"host", b"mcp.k-1.me"),
+            (b"host", b"mcp.askapharmd.me"),
             (b"user-agent", b"connector-probe/1.0"),
             (b"accept", b"application/json"),
         ],
@@ -89,7 +89,7 @@ def test_observation_records_base_fields_for_unauthenticated_request() -> None:
     assert payload["path"] == "/.well-known/oauth-protected-resource"
     assert payload["client_ip"] == "198.51.100.7"
     assert payload["client_port"] == 41234
-    assert payload["host"] == "mcp.k-1.me"
+    assert payload["host"] == "mcp.askapharmd.me"
     assert payload["user_agent"] == "connector-probe/1.0"
     assert payload["accept"] == "application/json"
     assert payload["referer"] == ""

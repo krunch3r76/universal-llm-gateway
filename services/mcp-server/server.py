@@ -68,12 +68,12 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 _AUTH_TOKEN_ENV = "MCP_AUTH_TOKEN"
-_DEFAULT_TLS_CERT = "/etc/letsencrypt/live/mcp.k-1.me/fullchain.pem"
-_DEFAULT_TLS_KEY = "/etc/letsencrypt/live/mcp.k-1.me/privkey.pem"
+_DEFAULT_TLS_CERT = "/etc/letsencrypt/live/mcp.askapharmd.me/fullchain.pem"
+_DEFAULT_TLS_KEY = "/etc/letsencrypt/live/mcp.askapharmd.me/privkey.pem"
 
 
 def _tls_cert_paths() -> tuple[str, str]:
-    """Resolve TLS material from env overrides or the default k-1.me live dir."""
+    """Resolve TLS material from env overrides or the default askapharmd live dir."""
     cert = os.getenv("MCP_TLS_CERTFILE", "").strip()
     key = os.getenv("MCP_TLS_KEYFILE", "").strip()
     if cert and key:
