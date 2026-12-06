@@ -189,6 +189,7 @@ def test_mcp_skills_delivery_enabled_defaults_disabled() -> None:
             "handoff-packet-authoring",
             "dispatch-report-discipline",
             "dispatch-shape",
+            "fs",
             "lane-act-gates",
             "lean-dispatch",
         }
@@ -269,6 +270,7 @@ def test_delivery_publishes_on_mount_matches_repo_catalog() -> None:
             "handoff-packet-authoring",
             "dispatch-report-discipline",
             "dispatch-shape",
+            "fs",
             "lane-act-gates",
             "lean-dispatch",
         }

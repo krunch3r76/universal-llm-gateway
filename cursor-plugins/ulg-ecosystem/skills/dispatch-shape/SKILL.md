@@ -87,3 +87,60 @@ Do not hand-escape large `transcript_md`, `handoff_prompt`, code fences, or quot
 - On Cursor, use `/agent-bus` / `scripts/agent-bus` direct UDS for fetch/reply/wait or quote-heavy bodies.
 
 Applies uniformly to `cortex`, `agent_bus`, `dispatch`, and `rag`.
+
+## team_dispatch op reference (tools/list depth)
+
+Moved out of the MCP `team_dispatch` tools/list description (shape-c trim). Calling
+contract (ops list, required shapes, handleable errors) stays on the tool; this
+section holds per-op narrative.
+
+### claim / registry / ledger
+
+- **claim:** `work_key` + `thread`. Holder is `caller_agent`. Optional `seat_name`,
+  `address`, `work_status`. 409 `WORK_KEY_HELD`. 422 `INVALID_WORK_KEY`,
+  `INVALID_TTL`, `ADDRESS_UNREACHABLE_SHAPE`.
+- **claim_release:** `claim_id` + `outcome`∈{completed,failed,withdrawn}. 404/409/422
+  as on the tool. cursor-sdk stdio bridge may inject `claim_id` /
+  `caller_agent` from env — hub never reads that env.
+- **claim_update:** patch `work_status` / `address_patch` / `note`;
+  `landed|abandoned` releases. Same bridge injection.
+- **occupancy:** `work_key` → occupancy, not progress.
+- **registry:** optional `state` (live|all), `window_hours`, `work_key_prefix`.
+  ≤5120 UTF-8 (`truncated` when trimmed). Read
+  `team_dispatch(op=registry, work_key_prefix=<key>)` before acting on a work_key;
+  `op=generate` auto-records the dispatch row.
+- **ledger:** `work_key` + optional `limit`/`window_hours` under 5120 UTF-8.
+
+### generate / to_thread / steer / handoff
+
+- **Global:** MCP `contract` → Stargate body `job`; `purpose` → body `purpose` on
+  generate only. `messages[]` is not a param; `transcript_id` is provenance-only.
+- **generate:** `contract`∈ admitted GENERATE jobs. On `seat=cursor-sdk`, omit
+  `wake_lane` and do not pass `reasoning_effort`. Code review:
+  `contract=code-review`, `model` from `impresario.critic` (default `cdp/opus-5.5`),
+  `reasoning_effort=high`, omit `purpose`/`role`. Delivery review uses
+  `contract=delivery-review`. `contract=implement`/`wrap`/`sketch`/`conductor` are
+  materializer paths (`source_ref`, no inline prompt). Lane B only for top-level
+  cursor-sdk; Lane A → `CURSOR_LANE_A_REFUSED`. Write-class lane-B code dispatches
+  carry `arch_context:` → `document:ulg-architecture-context`.
+- **to_thread:** `contract`∈ admitted TO_THREAD jobs; `thread` required.
+- **steer:** GIW 404/409/422/503 fail-closed. `inject`→202.
+  `park_for_restart` keeps `execution_id` until resume CLOSEOUT.
+  503 `GIT_WORKER_DRAINING` = refused not queued.
+- **handoff:** `seat`∈{web-anthropic,cursor}. `packet_path` repo-relative (strip
+  leading `universal-llm-gateway/`). `source_ref` grammar on the tool; bare path →
+  `source_ref_unparseable`.
+
+### cursor-sdk 422 / tool surface
+
+Also: `nest_under_sdk_only`, `CURSOR_NEST_DEPTH_EXCEEDED`, `resume_of_sdk_only`,
+`lane_sdk_only`, `CURSOR_LANE_B_WORKTREE_MISSING`, `workspace_sdk_only`, skills
+422s (`skills_cursor_unresolvable` | `skills_mcp_predicated` |
+`cdp_skills_path_sim_rejected`). `force=true` skips Gates 2–4 only.
+`mcp`/`server_tools` None = defaults; False = suppress. `knob_resolution` reports
+reasoning knob outcome on `model=cursor/…` admits.
+
+Related cursor_only depth (fs-read, not MCP-skills-delivered): `dispatch-workflow`,
+`consult-routing`, `work-item-seed-path`, `path-sim`, `claude-ai-cdp-navigation`,
+`operator-proxy-substrate`. Also `agent_skill:cdp-operator-proxy`,
+`agent_skill:directive-authoring-standard`, `agent_skill:consult-posture`.

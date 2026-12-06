@@ -296,6 +296,9 @@ skills:
   fs:
     surface_class: shared_sync
     mcp_surface_required: life
+    # Code-mount only: keeps /mcp/life skills publish set unchanged while
+    # making the fs tool reference readable via MCP skills on /mcp/code.
+    mcp_skills_delivery: [code]
   git-posture:
     surface_class: cursor_only
     mcp_surface_required: none

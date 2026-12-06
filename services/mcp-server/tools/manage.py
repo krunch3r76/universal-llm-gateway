@@ -473,212 +473,35 @@ def register_manage_tools(mcp: FastMCP) -> None:
         caller_dispatch_id: str = "",
         caller_thread_id: str = "",
     ) -> dict[str, Any]:
-        """Service lifecycle — start, stop, restart, sync_restart, rebuild, health, wait_healthy.
+        """Service lifecycle via manage.sock — start/stop/restart/sync_restart/rebuild/health/wait_healthy and restart-intent ops.
 
-        action: lifecycle action (see table below)
-        service: service name (required for most actions)
-        timeout: seconds to wait for wait_healthy (default 120)
-        force: bypass the drain check for stop/restart/sync_restart (default False)
-        force_reason: required when force=true while Gate 1 reports busy or
-                   restart_would_defer (coordinator judgment; never a silent default)
-        park_live: for git_integration_worker stop/restart/sync_restart — after a
-                   20s grace, park resume-eligible live cursor-sdk dispatches
-                   (sdk_agent_id and SDK store dir on disk) instead of waiting
-                   out a heartbeating job. Non-eligible occupants drain-wait.
-                   Default True. Pass false to drain-wait every occupant.
-        wait_for_boundary: for git_integration_worker — defer begin_drain until
-                   GIW active_count==0. While the intent is pending, new top-level
-                   write admits queue (nested children still start). Arm expires
-                   after 900s by default (intent_ttl_s > 0 overrides); expiry
-                   releases the hold. Default False.
-        intent_ttl_s: optional arm TTL seconds. 0/omit = default (600s; 900s when
-                   wait_for_boundary). Positive = caller-set expiry window.
-                   This is arm expiry, separate from the idle ceiling. A stargate
-                   idle-drain ceiling extends a busy deadline and does not
-                   self-preempt. Still busy at the ceiling waits until active-work
-                   is idle. GIW keeps
-                   an alert-only ceiling. drain_begun is the GIW drain epoch
-                   (false for stargate, which has no epoch).
-        caller_dispatch_id: cursor-sdk dispatch id for self-holder busy-skip drain
-                   (defaults to CURSOR_SDK_DISPATCH_ID env when set). When the sole
-                   busy holder matches, sync_restart mints restart_intent_id and defers
-                   until the caller exits. agent_bus also mints restart_intent_id when
-                   other holders are still busy (durable idle-wait); it does not
-                   return state=busy with no intent.
-        caller_thread_id: agent-bus thread for force-gate notices (defaults to
-                   ULG_DISPATCH_THREAD_ID env when set).
-        intent_id: full id, unique ≥8-char prefix, or omit when service= targets
-                   the live row (cancel_restart_intent / restart_intent_status)
+        Required args: `action`; `service` for most actions; `force_reason` when
+        `force=true` under Gate-1 busy/`restart_would_defer`; `intent_id` or
+        `service` for cancel_restart_intent / restart_intent_status.
 
-        Actions:
-          status        (no service needed) — running/stopped for all services
-          health        (service)           — health detail for one service
-          start         (service)           — start a stopped service
-          stop          (service)           — stop a running service
-          restart       (service)           — stop then start. Host processes only;
-                                             for mcp this is aliased to sync_restart
-                                             (plain restart would reuse baked /app
-                                             without loading services/mcp-server edits).
-          sync_restart  (service)           — deploy local code edits. gateway
-                                             uses bind-mounts (restart only); mcp
-                                             runs scripts/sync-and-restart-mcp.sh
-                                             (docker cp sync + restart, no rebuild);
-                                             host procs just restart. After mcp sync,
-                                             GET /health includes source_synced_at
-                                             and deploy_mode (image_only vs source_synced).
-          rebuild       (service)           — full --no-cache rebuild. Forbidden
-                                             for gateway/mcp via this tool — use
-                                             sync_restart. Ops-only via TUI for
-                                             pip/Dockerfile changes (--no-cache).
-          wait_healthy  (service, timeout?) — block until RUNNING or timeout
-          busy_status   (service?)          — per-service busy read model.
-                                             service= : one probe, compact
-                                             {busy, as_of, source, scope, epoch,
-                                             determination, restart_would_defer,
-                                             holder, lane, restart_intent,
-                                             restart_window} — no active_work.
-                                             Use for the dispatch-kernel gate.
-                                             Omit service= for the full fleet
-                                             payload: per service {busy,
-                                             restart_would_defer, active_work,
-                                             active_work_summary, restart_intent,
-                                             restart_window} plus restart_windows
-                                             {open: [...]} and process
-                                             {manage_inflight, activities}.
-                                             active_work_summary is a
-                                             one-line holder description (prefer it
-                                             when diagnosing busy=true — e.g. cursor-sdk
-                                             dispatch id + model + subject).
-                                             For cdp_ask, busy=true means any in-flight
-                                             project-ask (restart drain) — NOT lane-full.
-                                             Admission uses active_work.{free_slots,
-                                             at_soft_limit, at_hard_limit}. Those
-                                             ceilings are advisory stream telemetry
-                                             (cdp_ask.lane_admission); Cowork does
-                                             not cap sessions at that count.
-                                             Friction a:25814 is the live CSE
-                                             count axis, not this ceiling.
-                                             restart_intent is null when
-                                             no live non-terminal intent exists
-                                             (non-null means a restart is pending);
-                                             otherwise {restart_intent_id, status,
-                                             drain_epoch, deadline_ceiling_at,
-                                             deadline_semantics, deadline_at,
-                                             elapsed_s, service, action, reason,
-                                             status_reason, status_changed_at,
-                                             transitions, live}. reason is the
-                                             arm reason. status_reason is the
-                                             latest transition or waiting note.
-                                             transitions is [{status, reason, at}].
-                                             restart_intent_last is the newest
-                                             terminal intent for that service
-                                             within 30 minutes, or null. Its
-                                             status is projected, not the store
-                                             word: completed and force_requested
-                                             → fired; failed,
-                                             activation_unverified, and
-                                             cancelled project as
-                                             fired_unverified when kill
-                                             evidence is present
-                                             (kill_boundary_at and
-                                             drained_restarting or
-                                             verifying_activation in
-                                             transitions[:-1]); otherwise
-                                             failed stays failed,
-                                             activation_unverified stays
-                                             failed, and cancelled stays
-                                             cancelled. timeout → expired.
-                                             A cancelled row whose reason code
-                                             is ttl_expired projects as expired
-                                             (constant
-                                             TERMINAL_STATUS_PROJECTION).
-                                             executed is true for fired and
-                                             fired_unverified, and false
-                                             otherwise.
-                                             Fields: intent_id, status, reason
-                                             (code, optional ':' detail). A
-                                             fired row is
-                                             lifecycle_completed:<drained reason>
-                                             and, when the lifecycle returned
-                                             text, '; <message>' after that.
-                                             armed_at,
-                                             terminal_at, drain_begun.
-                                             Live restart_intent never carries
-                                             a terminal row. deadline_semantics:
-                                             GIW is
-                                             an alert-only ceiling — NOT scheduled
-                                             fire. Stargate idle-drain ceiling — a
-                                             busy deadline extends and does not
-                                             self-preempt. Still busy at this instant
-                                             waits until active-work is idle.
-                                             drain_begun is the GIW drain epoch.
-          restart_intent_status (intent_id | service) — one-call read of a
-                                             restart intent. service= prefers the
-                                             live intent and otherwise the newest
-                                             intent for that service (live false
-                                             when that row is terminal). Same
-                                             projection as busy_status.restart_intent;
-                                             no mutation.
-                                             restart_window is null when no operator
-                                             restart window covers the service;
-                                             otherwise {window_id, scope, service_set,
-                                             state, opened_at, deadline_at,
-                                             retry_after_s, elapsed_s}. Reads the
-                                             drain probes WITHOUT acquiring any
-                                             restart slot — safe to poll live.
-          list_restart_intents (service?) — read-only list of pending intents
-                                             with id, service, status, armed_at,
-                                             expires_at, ttl_remaining_s, expired,
-                                             wait_for_boundary, drain_epoch,
-                                             caller_agent, plus newest terminal per
-                                             service. No mutation.
-          cancel_restart_intent (intent_id | unique ≥8-char prefix | service) —
-                                             idempotent retract: release-then-cancel
-                                             with drain-state recovery when the worker
-                                             already released. Refused after
-                                             drained_restarting. Force remains a
-                                             separate affordance.
-          whoami        (no service needed) — read-only identity for the manage API
-                                             process that answered: {pid,
-                                             code_version, process_start_time}.
-                                             code_version is what this process booted
-                                             with (deploy_identity.code_version eager
-                                             seal). process_start_time is ISO UTC.
-                                             Lets a caller attribute which controller
-                                             answered without ss/procfs on the same host.
-          recycle_giw   (no service/action) — drain-gated GIW recycle; escalates to
-                                             force only after occupant progress idles.
-                                             Hard-scoped to git_integration_worker.
-                                             Prefer the life-surface ``recycle_giw``
-                                             tool; this action exists for code seats.
+        **Actions:** `status` | `health` | `start` | `stop` | `restart` |
+        `sync_restart` | `rebuild` | `wait_healthy` | `busy_status` |
+        `restart_intent_status` | `list_restart_intents` | `cancel_restart_intent` |
+        `whoami` | `recycle_giw`.
+
+        Compact verbs: status (fleet); health/start/stop/restart/sync_restart/
+        wait_healthy(service); rebuild(service) — forbidden for gateway/mcp (use
+        sync_restart); busy_status(service?) — busy/restart_intent/restart_window
+        read model; restart_intent_status / list_restart_intents / cancel_restart_intent;
+        whoami; recycle_giw (GIW only). mcp `restart` aliases `sync_restart`.
 
         Services: gateway, stargate, rag, cloud_proxy, mcp, event_service,
-                  cortex_api, agent_bus, email_bridge, git_integration_worker
+        cortex_api, agent_bus, email_bridge, git_integration_worker.
 
-        Drain gate: stop/restart/sync_restart are deferred when the target has
-        in-flight work (e.g. a running async pipeline on stargate, an integrate
-        on git_integration_worker). A deferral returns
-        {"status":"deferred","state","service","reason","retry_after_s",
-        "active_work","active_work_summary"} where state ∈ {busy, in_progress,
-        probe_error, draining}. Prefer active_work_summary for a one-line holder
-        identity; dig into active_work only when you need structure. Deferred
-        active_work omits the cse_holders row list and carries cse_holder_count
-        instead (the rows are occupancy, not the drain decision). Honor
-        retry_after_s and retry, or pass force=true with force_reason to preempt
-        in-flight work while Gate 1 is busy.
-        Self-holder busy-skip: when caller_dispatch_id matches the sole write-lease
-        holder, or the sole restart-gate CDP execution on mcp, sync_restart returns
-        state=draining with restart_intent_id (fires after that holder exits)
-        instead of state=busy without an intent. Force still refuses cdp_ask_live.
-        agent_bus sync_restart does the same whenever the census is still busy
-        after dropping caller_job_id, so a land can exit with restart_intent_id
-        while other lane-B work drains.
+        **Errors callers must handle:** drain deferral
+        `{status:deferred,state∈{busy,in_progress,probe_error,draining},retry_after_s,
+        active_work_summary}` — honor retry_after_s or force+force_reason;
+        self-holder sync_restart → `state=draining` + `restart_intent_id`;
+        rebuild forbidden for gateway/mcp; mcp sync_restart returns ok immediately
+        then peers may see -32099 `server_restarting` (Retry-After: 30) — use
+        wait_healthy(service="mcp"). Optional knobs: park_live, wait_for_boundary,
+        intent_ttl_s, caller_dispatch_id, caller_thread_id (see Depth).
 
-        Self-restart (mcp): sync_restart/rebuild returns status=ok immediately
-        (manage.sock defers container stop to a background task). The triggering
-        call should not hang or die with transport error. During the ~30s restart
-        window other calls may get -32099 with data.reason="server_restarting"
-        and Retry-After: 30 — retry or use wait_healthy(service="mcp").
         «verb-orientation:manage»
         Depth: `agent_skill:landed-not-live`.
         cursor_only (fs, not on the Customize loader):

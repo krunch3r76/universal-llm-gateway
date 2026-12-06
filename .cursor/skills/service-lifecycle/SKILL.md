@@ -1,4 +1,5 @@
 ---
+name: service-lifecycle
 trigger_match_terms: ["service-lifecycle", "service_lifecycle", "start", "stop", "restart", "gateway", "service", "rebuild", "wait_healthy", "services", "sync_restart", "manage"]
 ---
 
@@ -127,3 +128,34 @@ Bare `*_unreachable` with no window → hard incident (crash / unplanned outage)
 **Work-complete finishing (last).** Default: land → path-explicit commit of session paths →
 `sync_restart` + `wait_healthy`. Recycle-from-dirty-tree is exceptional mid-arc verify,
 not the close path. `work_complete` without quoted commit + recycle payloads is invalid.
+
+## manage tool — busy_status / restart-intent projection (tools/list depth)
+
+Moved out of the MCP `manage` tools/list description (shape-c trim). Not MCP-skills-delivered
+today (cursor_only under `.cursor/skills/`; promote + `mcp_skills_delivery: [code]` is an
+operator decision). Read via the verb-orientation fs path when needed.
+
+**busy_status(service?):** with `service=` → compact probe `{busy, as_of, source, scope,
+epoch, determination, restart_would_defer, holder, lane, restart_intent, restart_window}`
+(no `active_work`). Omit `service=` for fleet payload plus `restart_windows.open` and
+`process.{manage_inflight,activities}`. Prefer `active_work_summary` when diagnosing
+`busy=true`. For `cdp_ask`, `busy=true` means any in-flight project-ask (restart drain),
+not lane-full; admission uses `active_work.{free_slots,at_soft_limit,at_hard_limit}`.
+
+**restart_intent:** null when no live non-terminal intent; else includes
+`restart_intent_id`, status, deadlines, `transitions[{status,reason,at}]`, `drain_begun`.
+`restart_intent_last` is newest terminal within 30m. Terminal projection:
+completed/force_requested → fired; failed/activation_unverified/cancelled →
+fired_unverified when kill evidence present else keep failed/cancelled; timeout →
+expired; cancelled+ttl_expired → expired. `executed` true for fired/fired_unverified.
+GIW deadline is alert-only (not scheduled fire); stargate idle-drain extends and does
+not self-preempt.
+
+**restart_intent_status / list_restart_intents / cancel_restart_intent:** read or
+idempotent retract (refused after `drained_restarting`). **whoami** returns
+`{pid,code_version,process_start_time}`. **recycle_giw** is GIW-scoped drain recycle.
+
+**Optional knobs:** `park_live` (GIW default true — park resume-eligible SDK dispatches
+after 20s grace); `wait_for_boundary` (defer begin_drain until GIW active_count==0);
+`intent_ttl_s` (arm expiry; default 600s / 900s with wait_for_boundary);
+`caller_dispatch_id` / `caller_thread_id` for self-holder busy-skip and force notices.
