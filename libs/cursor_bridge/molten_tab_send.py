@@ -834,8 +834,6 @@ def _send_with_model_body(
         progress.message_id = norm_message_id
 
     step, delivery = _classify_js_step(js_result)
-    if step == "send_not_accepted" and delivery == "unknown":
-        pass
     ok, delivery_fixed, reached = _delivery_table(step)
     if step == "send_not_accepted" and js_result.get("ok") is False:
         reason = js_result.get("reason")
@@ -916,11 +914,32 @@ def _send_with_model_body(
         }
         progress.evidence_read_back = rb_evidence
 
-        no_new_row = False
         if binding_basis == "no_baseline":
-            if probe_step != "routed_turn_read":
-                no_new_row = True
-        elif baseline_gen is None:
+            rb_evidence["reason"] = "no_baseline"
+            return _envelope(
+                step="read_back_unavailable",
+                ok=True,
+                requested=req,
+                observed=_observed(
+                    delivery="sent_confirmed",
+                    message_id=progress.message_id,
+                    generation_id=None,
+                    routed_model=None,
+                    match="unknown",
+                ),
+                end_state=_end_state(
+                    reached=True, elapsed_ms=_elapsed_ms_since(t0)
+                ),
+                evidence={
+                    "send": send_ev,
+                    "catalog": catalog_evidence,
+                    "read_back": rb_evidence,
+                    "error": None,
+                },
+            )
+
+        no_new_row = False
+        if baseline_gen is None:
             if probe_step != "routed_turn_read":
                 no_new_row = True
         elif after_gen is None or after_gen == baseline_gen:

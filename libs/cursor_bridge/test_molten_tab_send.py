@@ -534,6 +534,82 @@ def test_attempts_always_one(tmp_path: Path) -> None:
     assert out["end_state"]["attempts"] == 1
 
 
+def _assert_no_baseline_read_back_unavailable(out: dict[str, Any]) -> None:
+    assert out["step"] == "read_back_unavailable"
+    assert out["ok"] is True
+    assert out["observed"]["delivery"] == "sent_confirmed"
+    assert out["observed"]["routed_model"] is None
+    assert out["observed"]["generation_id"] is None
+    assert out["observed"]["match"] == "unknown"
+    assert out["evidence"]["read_back"]["binding_basis"] == "no_baseline"
+    assert out["evidence"]["read_back"]["reason"] == "no_baseline"
+
+
+def test_no_baseline_unavailable_when_after_probe_reads_row(tmp_path: Path) -> None:
+    import cursor_bridge.molten_tab_send as mod
+
+    log, ev = _turn_sent_via_log(tmp_path)
+    real_probe = mod.probe_routed_turn
+    calls = {"n": 0}
+
+    def _probe(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {
+                "ok": False,
+                "step": "daemon_log_missing",
+                "observed": {},
+                "evidence": {"daemon_log": None, "error": None},
+            }
+        return real_probe(*args, **kwargs)
+
+    with patch.object(mod, "probe_routed_turn", side_effect=_probe):
+        out = send_with_model(
+            _SESSION,
+            _MSG,
+            _MODEL_CATALOG,
+            evaluate_js=ev,
+            catalog=_CATALOG,
+            daemon_log=log,
+        )
+    _assert_no_baseline_read_back_unavailable(out)
+    assert out["evidence"]["read_back"]["probe_step"] == "routed_turn_read"
+
+
+def test_no_baseline_unavailable_when_after_probe_reads_no_row(
+    tmp_path: Path,
+) -> None:
+    import cursor_bridge.molten_tab_send as mod
+
+    log = tmp_path / "daemon.log"
+    log.write_text("", encoding="utf-8")
+    calls = {"n": 0}
+    real_probe = mod.probe_routed_turn
+
+    def _probe(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {
+                "ok": False,
+                "step": "daemon_log_missing",
+                "observed": {},
+                "evidence": {"daemon_log": None, "error": None},
+            }
+        return real_probe(*args, **kwargs)
+
+    with patch.object(mod, "probe_routed_turn", side_effect=_probe):
+        out = send_with_model(
+            _SESSION,
+            _MSG,
+            _MODEL_CATALOG,
+            evaluate_js=_ok_eval(),
+            catalog=_CATALOG,
+            daemon_log=log,
+        )
+    _assert_no_baseline_read_back_unavailable(out)
+    assert out["evidence"]["read_back"]["probe_step"] == "no_routing_line"
+
+
 def test_read_back_ignores_preexisting_latest_row(tmp_path: Path) -> None:
     fixture = tmp_path / "daemon.log"
     _preexisting_latest_log(fixture)
