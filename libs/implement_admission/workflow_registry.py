@@ -422,6 +422,217 @@ def load_auto_judgment_default_model(policy: dict[str, Any]) -> str:
     return model.strip()
 
 
+_ALLOWED_DUTY_KNOB_KEYS = frozenset({"effort", "fast"})
+_ALLOWED_DUTY_CONSTRAINT_KEYS = frozenset(
+    {"approvals", "fresh", "exclude_contributors", "exclude_author_family"}
+)
+
+
+def _policy_value_at_dotted_path(policy: dict[str, Any], dotted: str) -> Any:
+    cur: Any = policy
+    for part in dotted.split("."):
+        if not isinstance(cur, dict) or part not in cur:
+            return None
+        cur = cur[part]
+    return cur
+
+
+def _model_at_resolves_path(policy: dict[str, Any], resolves: str) -> str | None:
+    target = _policy_value_at_dotted_path(policy, resolves)
+    if target is None:
+        return None
+    if isinstance(target, dict):
+        model = target.get("model")
+        if isinstance(model, str) and model.strip():
+            return model.strip()
+    return None
+
+
+def _duty_model_strings(allowed_raw: list[Any]) -> list[str]:
+    models: list[str] = []
+    for entry in allowed_raw:
+        if isinstance(entry, str) and entry.strip():
+            models.append(entry.strip())
+    return models
+
+
+def _model_denied(model: str, denied_raw: list[Any]) -> bool:
+    for entry in denied_raw:
+        if not isinstance(entry, dict):
+            continue
+        exact = entry.get("model")
+        if isinstance(exact, str) and exact.strip() == model:
+            return True
+        prefix = entry.get("prefix")
+        if isinstance(prefix, str) and prefix.strip() and model.startswith(prefix.strip()):
+            return True
+    return False
+
+
+def _collect_duty_leaves(
+    node: Any, prefix: str, out: list[tuple[str, dict[str, Any]]]
+) -> None:
+    if not isinstance(node, dict):
+        return
+    duty_keys = {
+        "resolves",
+        "allowed",
+        "allowed_from",
+        "denied",
+        "knobs",
+        "constraints",
+        "note",
+    }
+    if duty_keys & node.keys():
+        out.append((prefix, node))
+        return
+    for key, child in node.items():
+        if not isinstance(key, str):
+            continue
+        child_path = f"{prefix}.{key}" if prefix else key
+        _collect_duty_leaves(child, child_path, out)
+
+
+def duty_conformance_errors(policy: dict[str, Any]) -> list[str]:
+    """Validate ``duties`` block; never raises."""
+    errors: list[str] = []
+    raw_duties = policy.get("duties")
+    if raw_duties is None:
+        return errors
+    if not isinstance(raw_duties, dict):
+        errors.append("duties must be a mapping when present")
+        return errors
+
+    leaves: list[tuple[str, dict[str, Any]]] = []
+    _collect_duty_leaves(raw_duties, "duties", leaves)
+
+    for duty_path, duty in leaves:
+        if not isinstance(duty, dict):
+            errors.append(f"{duty_path} must be a mapping")
+            continue
+
+        allowed_raw = duty.get("allowed")
+        allowed_from = duty.get("allowed_from")
+        if allowed_from is not None:
+            if not isinstance(allowed_from, str) or not allowed_from.strip():
+                errors.append(f"{duty_path}.allowed_from must be a non-empty dotted path")
+            else:
+                from_path = allowed_from.strip()
+                from_val = _policy_value_at_dotted_path(policy, from_path)
+                if from_val is None:
+                    errors.append(
+                        f"{duty_path}.allowed_from={allowed_from!r} not found in policy"
+                    )
+                elif not isinstance(from_val, list):
+                    errors.append(
+                        f"{duty_path}.allowed_from={allowed_from!r} must resolve to a list"
+                    )
+        if allowed_raw is not None:
+            if not isinstance(allowed_raw, list) or not allowed_raw:
+                errors.append(f"{duty_path}.allowed must be a non-empty list when present")
+        if allowed_from is None and (allowed_raw is None or allowed_raw == []):
+            errors.append(f"{duty_path} must have non-empty allowed or allowed_from")
+
+        denied_raw = duty.get("denied")
+        if denied_raw is None:
+            denied_list: list[Any] = []
+        elif not isinstance(denied_raw, list):
+            errors.append(f"{duty_path}.denied must be a list when present")
+            denied_list = []
+        else:
+            denied_list = denied_raw
+            for i, entry in enumerate(denied_list):
+                if not isinstance(entry, dict):
+                    errors.append(f"{duty_path}.denied[{i}] must be a mapping")
+                    continue
+                reason = entry.get("reason")
+                if not isinstance(reason, str) or not reason.strip():
+                    errors.append(f"{duty_path}.denied[{i}] must include a reason")
+                exact = entry.get("model")
+                prefix = entry.get("prefix")
+                has_model = isinstance(exact, str) and exact.strip()
+                has_prefix = isinstance(prefix, str) and prefix.strip()
+                if not has_model and not has_prefix:
+                    errors.append(
+                        f"{duty_path}.denied[{i}] must include model or prefix"
+                    )
+
+        knobs = duty.get("knobs")
+        if knobs is not None:
+            if not isinstance(knobs, dict):
+                errors.append(f"{duty_path}.knobs must be a mapping when present")
+            else:
+                for key in knobs:
+                    if key not in _ALLOWED_DUTY_KNOB_KEYS:
+                        errors.append(
+                            f"{duty_path}.knobs key {key!r} not in "
+                            f"{sorted(_ALLOWED_DUTY_KNOB_KEYS)!r}"
+                        )
+
+        constraints = duty.get("constraints")
+        if constraints is not None:
+            if not isinstance(constraints, dict):
+                errors.append(f"{duty_path}.constraints must be a mapping when present")
+            else:
+                for key in constraints:
+                    if key not in _ALLOWED_DUTY_CONSTRAINT_KEYS:
+                        errors.append(
+                            f"{duty_path}.constraints key {key!r} not in "
+                            f"{sorted(_ALLOWED_DUTY_CONSTRAINT_KEYS)!r}"
+                        )
+
+        resolves = duty.get("resolves")
+        if resolves is None:
+            continue
+        if not isinstance(resolves, str):
+            errors.append(f"{duty_path}.resolves must be a string or null")
+            continue
+        if resolves.strip().lower() == "null" or not resolves.strip():
+            continue
+
+        res_path = resolves.strip()
+        if _policy_value_at_dotted_path(policy, res_path) is None:
+            errors.append(f"{duty_path}.resolves={res_path!r} not found in policy")
+            continue
+
+        resolved_model = _model_at_resolves_path(policy, res_path)
+        if resolved_model is None:
+            errors.append(
+                f"{duty_path}.resolves={res_path!r} does not yield a model string"
+            )
+            continue
+
+        allowed_models: list[str] = []
+        if isinstance(allowed_raw, list):
+            allowed_models.extend(_duty_model_strings(allowed_raw))
+        if isinstance(allowed_from, str) and allowed_from.strip():
+            from_val = _policy_value_at_dotted_path(policy, allowed_from.strip())
+            if isinstance(from_val, list):
+                for item in from_val:
+                    if isinstance(item, str) and item.strip():
+                        allowed_models.append(item.strip())
+
+        if resolved_model not in allowed_models:
+            errors.append(
+                f"{duty_path}: model {resolved_model!r} from {res_path!r} "
+                f"not in allowed eligibility"
+            )
+        if _model_denied(resolved_model, denied_list):
+            errors.append(
+                f"{duty_path}: model {resolved_model!r} from {res_path!r} "
+                "matches denied"
+            )
+
+    return errors
+
+
+def verify_duty_conformance(*, policy_path: Path | None = None) -> list[str]:
+    """Duty conformance gate — returns error strings (empty when valid)."""
+    path = policy_path or default_policy_path()
+    policy = load_route_policy(path)
+    return duty_conformance_errors(policy)
+
+
 def verify_workflow_registry_conformance(
     *, policy_path: Path | None = None
 ) -> list[str]:

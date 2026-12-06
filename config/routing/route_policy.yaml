@@ -89,6 +89,7 @@ impresario:
       - problem to solution
       - an open fork
       - a stuck leg
+  # Operator ruling: Wonder is never assigned on any workflow.
   allowed_critics:
     - anthropic/claude-sonnet-5-5
     - anthropic/claude-opus-5-5
@@ -100,7 +101,6 @@ impresario:
     - cdp/fable-5.2
     - cdp/fable-5.1
     - cdp/fable-5
-    - cursor/muse-wonder-1.0
     - cursor/composer-2.5
     - cursor/grok-4.5
   cdp_reroute_for_critic: false
@@ -218,6 +218,73 @@ workflows:
     seat: reviewer
     model: anthropic/claude-sonnet-5-5
     contracts: []
+
+# Spoken duty names → who may hold the duty, and where its live default lives.
+# Nested to match this file; spoken with dots, so resolve_duty("reviewer.implementation")
+# reads duties.reviewer.implementation.
+#   resolves: the existing key that already decides the default. Duties add
+#     eligibility; they are not a second source for defaults. null = no key
+#     resolves this duty today.
+#   allowed: eligibility. When resolves is null it is ORDERED: the first entry
+#     present in the live catalog wins; the rest are alternates. When resolves is
+#     set, that key decides the default and order here carries no meaning.
+#     An entry with `surface:` is not a catalog model.
+#   denied: explicit, each with a reason. Absence must never mean ineligible.
+#   knobs: card knob names only (effort, fast). Never a wire id.
+#   constraints: echoed by the resolver and honoured by the caller. Nothing here
+#     evaluates them.
+#   Implementation review is independence between author and reviewer, not a bar on Claude (Kaywan 2026-12-06). exclude_author_family is situational: the resolver echoes it, the caller applies it.
+# Operator ruling 2026-12-06 (decision card "Duties in route_policy, then land").
+duties:
+  work:
+    mechanical:
+      resolves: workflows.mechanical_implement
+      allowed: [cursor/composer-2.5]
+      denied: []
+      knobs: {effort: medium}
+    judgment:
+      resolves: workflows.auto_judgment
+      allowed: [cursor/grok-4.5, cursor/composer-2.5]
+      denied:
+        - {model: cursor/grok-4.7, reason: "Operator ruling: all but prohibited, never a default."}
+        - {model: cursor/muse-wonder-1.0, reason: "Operator ruling: never assigned on any workflow."}
+    investigate:
+      resolves: workflows.investigate
+      allowed: [cursor/grok-4.5]
+      denied: []
+      knobs: {effort: high}
+  reviewer:
+    plan:
+      resolves: null
+      allowed: [cursor/grok-4.5, {surface: grokbot/display-14}]
+      denied:
+        - {model: cursor/grok-4.7, reason: "Operator ruling: not an eligible reviewer."}
+        - {model: cursor/muse-wonder-1.0, reason: "Operator ruling: never assigned on any workflow."}
+      knobs: {effort: high}
+      constraints: {approvals: 1, fresh: true, exclude_contributors: true}
+    implementation:
+      resolves: null
+      allowed: [cursor/grok-4.5, {surface: grokbot/display-14}, cdp/opus-5]
+      denied:
+        - {model: cursor/grok-4.7, reason: "Operator ruling: not an eligible reviewer."}
+        - {model: cursor/muse-wonder-1.0, reason: "Operator ruling: never assigned on any workflow."}
+      knobs: {effort: high}
+      constraints: {approvals: 2, fresh: true, exclude_contributors: true, exclude_author_family: claude}
+  critic:
+    resolves: impresario.critic
+    allowed_from: impresario.allowed_critics
+    denied:
+      - {model: cursor/muse-wonder-1.0, reason: "Operator ruling: never assigned on any workflow."}
+  live_checkout:
+    resolves: null
+    allowed: [cursor/grok-4.5]
+    denied: []
+    knobs: {effort: high}
+  long_context:
+    resolves: null
+    allowed: [cursor/grok-4.7]
+    denied: []
+    note: Capability call, not a routing default.
 
 # Artifact-kind reviewer defaults (todo:review-defaults-by-artifact-kind).
 # Leg B admission imports load_review_default from implement_admission.
