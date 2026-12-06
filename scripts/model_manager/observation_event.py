@@ -646,7 +646,7 @@ async def emit_manage_propagation_settle_looked_empty(
 async def emit_manage_started(payload: dict[str, Any]) -> bool:
     """Emit ``manage.started`` once manage.sock is bound.
 
-    Returns whether the ingest socket accepted the event. Honors
+    Returns True once the event line was written and the connection closed (not an acknowledgement that it was stored). Honors
     ``_live_events_publish_disabled()`` (returns False). Does not raise.
     """
     if _live_events_publish_disabled():
