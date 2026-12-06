@@ -34,7 +34,12 @@ GIW_NATIVE_HELPER_ALLOWLIST: frozenset[str] = frozenset({"explore"})
 _NATIVE_HELPER_HOOK_TIMEOUT_S = 5
 
 NativeHelperEnforcement = Literal["enforced", "unenforced"]
-CloseoutNativeHelperEnforcement = Literal["enforced", "unenforced", "not_invoked"]
+CloseoutNativeHelperEnforcement = Literal[
+    "enforced",
+    "unenforced",
+    "not_invoked",
+    "indeterminate",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,20 +207,43 @@ def _normalize_helper_kind(kind: str | None) -> str:
     return (kind or "").strip().lower() or "unspecified"
 
 
-def _manifest_has_task_entries(manifest: EffectsManifest | None) -> bool:
+def _subagents_surface_section(
+    manifest: EffectsManifest | None,
+) -> Any | None:
     if manifest is None:
-        return False
+        return None
     from services.git_integration_worker.cursor_sdk_subagent_capture import (
         SUBAGENTS_SURFACE,
     )
 
-    section = manifest.surfaces.get(SUBAGENTS_SURFACE)
+    return manifest.surfaces.get(SUBAGENTS_SURFACE)
+
+
+def _is_recognized_task_effect_op(op: str | None) -> bool:
+    from services.git_integration_worker.cursor_sdk_subagent_capture import (
+        SUBAGENT_TASK_EFFECT_OP,
+    )
+
+    return (op or "").strip() == SUBAGENT_TASK_EFFECT_OP
+
+
+def _count_manifest_task_entries(section: Any | None) -> int:
     if section is None:
-        return False
-    for entry in section.entries:
-        if (entry.op or "").strip().lower() == "task":
-            return True
-    return False
+        return 0
+    return sum(
+        1 for entry in section.entries if _is_recognized_task_effect_op(entry.op)
+    )
+
+
+def _subagents_surface_has_unrecognized_op(section: Any) -> bool:
+    return any(
+        not _is_recognized_task_effect_op(entry.op) for entry in section.entries
+    )
+
+
+def _count_task_class_spool_decisions(attempts: list[dict[str, Any]]) -> int:
+    """Each native-helper spool row is one hook decision for a Task-class event."""
+    return len(attempts)
 
 
 def resolve_closeout_native_helper_enforcement(
@@ -228,21 +256,33 @@ def resolve_closeout_native_helper_enforcement(
 
     Returns ``unenforced`` when the resolved policy does not require the hook;
     nothing was expected to stand, so nothing is claimed.
-    Returns ``not_invoked`` when the policy requires the hook, the effects
-    manifest records at least one Task subagent entry, and the hook spool holds
-    no row at all for this dispatch — a Task ran and no hook decision exists.
-    Returns ``enforced`` when the policy requires the hook and either no Task
-    subagent entry appears in the manifest, or at least one spool row exists.
-
-    Known limit: the spool check is existence, not a per-attempt join. A
-    dispatch where some Task attempts were decided and others were not still
-    reports ``enforced``. Narrowing that needs a join key between manifest
-    subagent entries and spool rows, which does not exist today.
+    Returns ``indeterminate`` when the policy requires the hook but the effects
+    manifest or subagents surface is missing, an entry on the subagents surface
+    has an unrecognised op, or the hook spool holds rows while the surface
+    records no Task entry — capture or harvest did not establish what ran.
+    Returns ``not_invoked`` when the policy requires the hook, the manifest
+    records Task entries, and the spool holds fewer Task-class hook decisions than
+    Task entries (partial hook miss, including zero decisions).
+    Returns ``enforced`` when the policy requires the hook, the subagents surface
+    is present with only recognised ops, and either the surface is empty of Task
+    entries or the spool holds at least as many Task-class decisions as Task
+    entries on the surface.
     """
     if policy_enforcement != "enforced":
         return "unenforced"
-    manifest_task = _manifest_has_task_entries(manifest)
-    if manifest_task and not attempts:
+
+    section = _subagents_surface_section(manifest)
+    if manifest is None or section is None:
+        return "indeterminate"
+    if _subagents_surface_has_unrecognized_op(section):
+        return "indeterminate"
+
+    task_entries = _count_manifest_task_entries(section)
+    spool_decisions = _count_task_class_spool_decisions(attempts)
+
+    if spool_decisions > 0 and task_entries == 0:
+        return "indeterminate"
+    if task_entries > 0 and spool_decisions < task_entries:
         return "not_invoked"
     return "enforced"
 
@@ -266,7 +306,7 @@ def harvested_task_kinds(
         section = manifest.surfaces.get(SUBAGENTS_SURFACE)
         if section is not None:
             for entry in section.entries:
-                if (entry.op or "").strip().lower() != "task":
+                if not _is_recognized_task_effect_op(entry.op):
                     continue
                 if isinstance(entry.target, str) and entry.target.strip():
                     kinds.add(_normalize_helper_kind(entry.target))

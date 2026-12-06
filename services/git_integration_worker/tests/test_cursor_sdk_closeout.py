@@ -4484,6 +4484,10 @@ def test_assemble_closeout_native_helper_enforced_no_task_attempt(
         SurfaceSection,
     )
 
+    from services.git_integration_worker.cursor_sdk_subagent_capture import (
+        SUBAGENTS_SURFACE,
+    )
+
     manifest = EffectsManifest(
         dispatch_id="d-no-task",
         thread_id="t-native-helper",
@@ -4493,9 +4497,14 @@ def test_assemble_closeout_native_helper_enforced_no_task_attempt(
                 surface="repo",
                 source="conversation",
                 entries=[EffectEntry(op="write", target="services/written.py", identity="x")],
-            )
+            ),
+            SUBAGENTS_SURFACE: SurfaceSection(
+                surface=SUBAGENTS_SURFACE,
+                source="stream",
+                entries=[],
+            ),
         },
-        coverage={"repo": "complete"},
+        coverage={"repo": "complete", SUBAGENTS_SURFACE: "complete"},
     )
     payload = _assemble_closeout_native_helper_harness(
         tmp_path,
@@ -4527,6 +4536,10 @@ def test_assemble_closeout_native_helper_configured_unenforced_deviation(
         SurfaceSection,
     )
 
+    from services.git_integration_worker.cursor_sdk_subagent_capture import (
+        SUBAGENTS_SURFACE,
+    )
+
     manifest = EffectsManifest(
         dispatch_id="d-cfg-unenforced",
         thread_id="t-native-helper",
@@ -4536,9 +4549,14 @@ def test_assemble_closeout_native_helper_configured_unenforced_deviation(
                 surface="repo",
                 source="conversation",
                 entries=[EffectEntry(op="write", target="services/written.py", identity="x")],
-            )
+            ),
+            SUBAGENTS_SURFACE: SurfaceSection(
+                surface=SUBAGENTS_SURFACE,
+                source="stream",
+                entries=[],
+            ),
         },
-        coverage={"repo": "complete"},
+        coverage={"repo": "complete", SUBAGENTS_SURFACE: "complete"},
     )
     payload = _assemble_closeout_native_helper_harness(
         tmp_path,
@@ -4600,6 +4618,53 @@ def test_assemble_closeout_native_helper_enforced_with_spool_decision(
     )
     assert payload["native_helper_enforcement"] == "enforced"
     assert payload["native_helper_enforcement_configured"] == "enforced"
+
+
+def test_assemble_closeout_native_helper_indeterminate_deviation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from implement_admission.closeout_models import (
+        EffectEntry,
+        EffectsManifest,
+        SurfaceSection,
+    )
+
+    from services.git_integration_worker.cursor_sdk_subagent_capture import (
+        SUBAGENTS_SURFACE,
+    )
+
+    manifest = EffectsManifest(
+        dispatch_id="d-indeterminate",
+        thread_id="t-native-helper",
+        capture_sources=["conversation"],
+        surfaces={
+            "repo": SurfaceSection(
+                surface="repo",
+                source="conversation",
+                entries=[EffectEntry(op="write", target="services/written.py", identity="x")],
+            ),
+            SUBAGENTS_SURFACE: SurfaceSection(
+                surface=SUBAGENTS_SURFACE,
+                source="stream",
+                entries=[],
+            ),
+        },
+        coverage={"repo": "complete", SUBAGENTS_SURFACE: "complete"},
+    )
+    payload = _assemble_closeout_native_helper_harness(
+        tmp_path,
+        monkeypatch,
+        dispatch_id="d-indeterminate",
+        record_json={
+            "run_limits": {"native_helper_enforcement": "enforced"},
+        },
+        manifest=manifest,
+        spool_rows=[{"kind": "explore", "denied": False}],
+    )
+    assert payload["native_helper_enforcement"] == "indeterminate"
+    deviations = payload["deviations"]
+    assert deviations.count("degraded:native_subagent_guard_indeterminate") == 1
 
 
 def test_assemble_closeout_native_helper_not_invoked_deviation(

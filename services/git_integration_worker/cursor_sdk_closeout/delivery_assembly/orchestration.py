@@ -315,6 +315,10 @@ def _assemble_closeout_delivery(
         not_invoked_marker = "degraded:native_subagent_guard_not_invoked"
         if not_invoked_marker not in closeout_deviations:
             closeout_deviations.append(not_invoked_marker)
+    elif native_helper_enforcement == "indeterminate":
+        indeterminate_marker = "degraded:native_subagent_guard_indeterminate"
+        if indeterminate_marker not in closeout_deviations:
+            closeout_deviations.append(indeterminate_marker)
     if (
         native_helper_enforcement_configured is not None
         and native_helper_enforcement_configured != "enforced"

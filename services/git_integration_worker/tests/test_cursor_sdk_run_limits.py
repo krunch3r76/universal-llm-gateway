@@ -156,6 +156,32 @@ def test_finalize_closeout_body_native_helper_breach_kinds_survive_shrink() -> N
     assert minimal["native_helper_breach_kinds"] == breach
 
 
+def test_finalize_closeout_body_deviations_survive_minimal_floor() -> None:
+    from services.git_integration_worker.cursor_sdk_closeout.bus_body_budget import (
+        finalize_closeout_body,
+    )
+
+    marker = "degraded:native_subagent_guard_indeterminate"
+    long_observation = "o" * 7500
+    verification = [
+        {
+            "command": "pytest -q",
+            "exit_code": 0,
+            "stdout": "x" * 500,
+            "stderr": "",
+        }
+        for _ in range(5)
+    ]
+    payload = _oversize_native_helper_closeout_payload(
+        native_helper_enforcement="indeterminate",
+        deviations=[marker, "degraded:other"],
+        propagation=[{"observation": long_observation, "kind": "test"}],
+        verification=verification,
+    )
+    minimal = json.loads(finalize_closeout_body(json.dumps(payload)))
+    assert marker in minimal["deviations"]
+
+
 def test_extract_tool_call_budget_from_packet() -> None:
     assert extract_tool_call_budget_from_packet("tool_call_budget: 12\n") == "12"
     assert extract_tool_call_budget_from_packet("no budget line") is None

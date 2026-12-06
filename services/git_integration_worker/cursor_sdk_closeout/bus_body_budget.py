@@ -223,9 +223,14 @@ def finalize_closeout_body(
         "native_helper_enforcement",
         "native_helper_enforcement_configured",
         "native_helper_breach_kinds",
+        "deviations",
     ):
         if payload.get(key) is not None:
-            minimal[key] = payload[key]
+            value = payload[key]
+            if key == "deviations" and isinstance(value, list):
+                minimal[key] = list(value[:_CLOSEOUT_FILE_HEAD])
+            else:
+                minimal[key] = value
     if payload.get("native_helper_attempts"):
         minimal["native_helper_attempts"] = list(payload["native_helper_attempts"][:3])
     if kept_verification:

@@ -21,6 +21,7 @@ from services.git_integration_worker.cursor_sdk_surface_authority import (
 )
 
 SUBAGENTS_SURFACE = "subagents"
+SUBAGENT_TASK_EFFECT_OP = "Task"
 _SUBAGENT_TOOL_NAMES = frozenset({"task"})
 _DETAIL_CAP = 500
 
@@ -119,7 +120,7 @@ def entry_from_subagent_message(message: Mapping[str, Any]) -> EffectEntry | Non
     call_id = _string_arg(message, "call_id", "callId", "id")
     identity = call_id or subagent_type
     return EffectEntry(
-        op="Task",
+        op=SUBAGENT_TASK_EFFECT_OP,
         target=subagent_type,
         detail=_bounded_subagent_detail(args),
         identity=identity,
@@ -173,7 +174,7 @@ def merge_stream_subagent_calls(
             detail = {**(detail or {}), **report}
         new_entries.append(
             EffectEntry(
-                op="Task",
+                op=SUBAGENT_TASK_EFFECT_OP,
                 target=tc.subagent_type,
                 detail=detail,
                 identity=identity,
@@ -249,6 +250,7 @@ def ensure_subagents_surface(
 
 
 __all__ = [
+    "SUBAGENT_TASK_EFFECT_OP",
     "SUBAGENTS_SURFACE",
     "ensure_subagents_surface",
     "entry_from_subagent_message",
