@@ -25,6 +25,31 @@ if TYPE_CHECKING:
     from fastmcp import FastMCP
     from fastmcp.tools.base import Tool
 
+# SEP-2106: keep wire outputSchema only where shape is truthful (see advertised_output_schema).
+OUTPUT_SCHEMA_ALLOWLIST: frozenset[str] = frozenset({"fleet_liveness", "team_dispatch"})
+
+_MULTI_OP_OUTPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": True,
+    "properties": {
+        "execution_id": {"type": "string"},
+        "thread_id": {"type": "string"},
+        "poll_hint": {"type": "object"},
+        "status": {"type": "string"},
+        "error": {"type": ["string", "object"]},
+    },
+}
+
+_FLEET_LIVENESS_OUTPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "additionalProperties": True,
+    "properties": {
+        "schema_version": {"type": "integer"},
+        "services": {"type": "array"},
+        "error": {"type": "string"},
+    },
+}
+
 _TRIVIAL_DEFAULTS: set[type] = {type(None), bool, int, float, str}
 
 _TRIVIAL_DEFAULT_VALUES: dict[type, set[object]] = {
@@ -178,12 +203,36 @@ def clear_output_schema(mcp_tool: Any) -> None:
         mcp_tool.outputSchema = None
 
 
-def _compact_mcp_tool(mcp_tool: Any) -> Any:
-    """Apply the three wire-schema mutations in order (matches legacy patch)."""
+def write_output_schema(mcp_tool: Any, schema: dict[str, Any]) -> None:
+    """Set the wire output schema on whichever field this SDK generation stores."""
+    fields = _model_fields(mcp_tool)
+    if "output_schema" in fields:
+        mcp_tool.output_schema = schema
+        return
+    mcp_tool.outputSchema = schema
+
+
+def advertised_output_schema(tool_name: str) -> dict[str, Any] | None:
+    """Hand-compact output schemas for allowlisted tools; None clears on the wire."""
+    if tool_name not in OUTPUT_SCHEMA_ALLOWLIST:
+        return None
+    if tool_name == "fleet_liveness":
+        return dict(_FLEET_LIVENESS_OUTPUT_SCHEMA)
+    if tool_name == "team_dispatch":
+        return dict(_MULTI_OP_OUTPUT_SCHEMA)
+    return None
+
+
+def _compact_mcp_tool(mcp_tool: Any, *, tool_name: str) -> Any:
+    """Apply wire-schema mutations in order (matches legacy patch)."""
     schema = read_input_schema(mcp_tool)
     if isinstance(schema, dict):
         write_input_schema(mcp_tool, minify_schema(schema))
-    clear_output_schema(mcp_tool)
+    output_schema = advertised_output_schema(tool_name)
+    if output_schema is None:
+        clear_output_schema(mcp_tool)
+    else:
+        write_output_schema(mcp_tool, output_schema)
     mcp_tool.meta = None
     return mcp_tool
 
@@ -197,7 +246,9 @@ class _CompactToolProxy:
         self._tool = tool
 
     def to_mcp_tool(self, **overrides: Any) -> Any:
-        return _compact_mcp_tool(self._tool.to_mcp_tool(**overrides))
+        return _compact_mcp_tool(
+            self._tool.to_mcp_tool(**overrides), tool_name=self._tool.name
+        )
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._tool, name)

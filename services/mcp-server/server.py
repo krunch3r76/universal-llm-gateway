@@ -299,6 +299,11 @@ def _build_server(
     register_build_identity(mcp)
 
     register_compact_schema_transform(mcp)
+    from structured_output_emit import (
+        register_structured_output_middleware,  # noqa: PLC0415
+    )
+
+    register_structured_output_middleware(mcp)
     register_surface_enum_transform(mcp, surface)
 
     # Capture descriptions BEFORE pruning — _prune_to_primary removes the
