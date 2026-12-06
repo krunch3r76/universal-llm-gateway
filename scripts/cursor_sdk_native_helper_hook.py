@@ -20,14 +20,20 @@ def _repo_root() -> Path:
 
 
 def _load_policy() -> dict[str, Any]:
+    """Load dispatch-home policy. Missing/corrupt ⇒ enforced deny-all (fail closed).
+
+    The hook is only installed when GIW enforcement is active, so absence or
+    corruption at runtime must not degrade to unenforced allow.
+    """
     policy_path = Path.home() / ".cursor" / "native_helper_policy.json"
+    fail_closed: dict[str, Any] = {"allow_kinds": [], "enforcement": "enforced"}
     if not policy_path.is_file():
-        return {"allow_kinds": [], "enforcement": "unenforced"}
+        return fail_closed
     try:
         data = json.loads(policy_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {"allow_kinds": [], "enforcement": "unenforced"}
-    return data if isinstance(data, dict) else {}
+        return fail_closed
+    return data if isinstance(data, dict) else fail_closed
 
 
 def _tool_name(payload: dict[str, Any]) -> str:
@@ -90,19 +96,6 @@ def _subagent_kind(payload: dict[str, Any]) -> str:
     return "unspecified"
 
 
-def _is_team_dispatch_mcp(payload: dict[str, Any]) -> bool:
-    tool_input = payload.get("tool_input")
-    if not isinstance(tool_input, dict):
-        return False
-    tool = str(tool_input.get("tool") or tool_input.get("name") or "").lower()
-    if "team_dispatch" in tool:
-        return True
-    arguments = tool_input.get("arguments")
-    if isinstance(arguments, str) and "team_dispatch" in arguments:
-        return True
-    return False
-
-
 def _spool_task_class_decision(
     payload: dict[str, Any],
     *,
@@ -135,14 +128,8 @@ def _spool_task_class_decision(
 def decide(payload: dict[str, Any]) -> dict[str, Any]:
     if not _is_task_class(payload):
         return {"permission": "allow"}
-    if _is_team_dispatch_mcp(payload):
-        _spool_task_class_decision(
-            payload,
-            kind=_subagent_kind(payload),
-            denied=False,
-            reason="team_dispatch_mcp",
-        )
-        return {"permission": "allow"}
+    # Native Task / subagentStart are never exempted via MCP name substring.
+    # Non-Task MCP team_dispatch already allows on the early non-task return.
     policy = _load_policy()
     kind = _subagent_kind(payload)
     if policy.get("enforcement") != "enforced":

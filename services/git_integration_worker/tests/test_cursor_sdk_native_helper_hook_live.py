@@ -95,6 +95,27 @@ def test_ordinary_tools_and_allowed_explore(enforced_policy: None) -> None:
     assert shell.get("permission") == "allow"
 
 
+def test_missing_policy_fail_closed_denies_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))  # no .cursor/native_helper_policy.json
+    out = decide({"tool_name": "Task", "tool_input": {"subagent_type": "explore"}})
+    assert out["permission"] == "deny"
+
+
+def test_task_with_team_dispatch_in_name_still_denied(
+    deny_all_enforced_policy: Path,
+) -> None:
+    out = decide(
+        {
+            "tool_name": "Task",
+            "tool_input": {
+                "subagent_type": "generalPurpose",
+                "name": "team_dispatch_recon",
+            },
+        }
+    )
+    assert out["permission"] == "deny"
+
+
 def test_decide_denies_pre_tool_use_task_capital_t_empty_allow_list(
     deny_all_enforced_policy: Path,
 ) -> None:
