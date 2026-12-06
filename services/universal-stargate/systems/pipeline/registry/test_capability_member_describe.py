@@ -129,6 +129,40 @@ class _NestedArgsHandler:
     mutates = "read"
 
 
+class _RecursiveArgs(BaseModel):
+    value: int
+    children: list[_RecursiveArgs] = []
+
+
+_RecursiveArgs.model_rebuild()
+
+
+class _RecursiveArgsHandler:
+    step_type = "l1_recursive_args_fixture_v1"
+    args_model = _RecursiveArgs
+    mutates = "read"
+
+
+class _RootOverBaseArgs(RootModel[_NestedInnerArgs]):
+    pass
+
+
+class _RootOverBaseArgsHandler:
+    step_type = "l1_root_over_base_args_fixture_v1"
+    args_model = _RootOverBaseArgs
+    mutates = "read"
+
+
+class _ListRecursiveRootArgs(RootModel[list[_RecursiveArgs]]):
+    pass
+
+
+class _ListRecursiveRootArgsHandler:
+    step_type = "l1_list_recursive_root_args_fixture_v1"
+    args_model = _ListRecursiveRootArgs
+    mutates = "read"
+
+
 @pytest.fixture(autouse=True)
 def _handlers() -> None:
     HandlerRegistry._ensure_initialized()
@@ -416,6 +450,86 @@ def test_nested_args_model_still_loads(tmp_path: Path) -> None:
         assert schema == _NestedArgs.model_json_schema()
     finally:
         _unregister("l1_nested_args_fixture_v1")
+
+
+def test_recursive_args_model_still_loads(tmp_path: Path) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "recursive.yaml",
+        _declared_yaml("recursive-pipe", "l1_recursive_args_fixture_v1"),
+    )
+    try:
+        model_schema = _RecursiveArgs.model_json_schema()
+        assert "$ref" in model_schema
+        _register(_RecursiveArgsHandler)
+        registry = _registry(root)
+        assert "recursive-pipe" in registry.pipelines
+        summary = _member_summary(registry, "recursive-pipe")
+        validate_href = capability_url("demo", "recursive-pipe", "validate")
+        schema = summary["paths"][validate_href]["post"]["requestBody"]["content"][
+            "application/json"
+        ]["schema"]
+        assert schema == model_schema
+    finally:
+        _unregister("l1_recursive_args_fixture_v1")
+
+
+def test_root_model_over_base_model_still_loads(tmp_path: Path) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "root-base.yaml",
+        _declared_yaml("root-base-pipe", "l1_root_over_base_args_fixture_v1"),
+    )
+    try:
+        model_schema = _RootOverBaseArgs.model_json_schema()
+        assert "$ref" in model_schema
+        _register(_RootOverBaseArgsHandler)
+        registry = _registry(root)
+        assert "root-base-pipe" in registry.pipelines
+        summary = _member_summary(registry, "root-base-pipe")
+        validate_href = capability_url("demo", "root-base-pipe", "validate")
+        schema = summary["paths"][validate_href]["post"]["requestBody"]["content"][
+            "application/json"
+        ]["schema"]
+        assert schema == model_schema
+    finally:
+        _unregister("l1_root_over_base_args_fixture_v1")
+
+
+def test_list_root_over_recursive_args_model_is_catalog_skipped_at_load(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "bad.yaml",
+        _declared_yaml(
+            "list-recursive-root-pipe", "l1_list_recursive_root_args_fixture_v1"
+        ),
+    )
+    try:
+        list_recursive_schema = _ListRecursiveRootArgs.model_json_schema()
+        assert list_recursive_schema.get("type") == "array"
+        _register(_ListRecursiveRootArgsHandler)
+        registry = _registry(root)
+        assert "list-recursive-root-pipe" not in registry.pipelines
+        skip = next(
+            row
+            for row in registry.catalog_skips
+            if row["pipeline_id"] == "list-recursive-root-pipe"
+        )
+        assert skip["reason"] == "invalid_handler_declaration"
+        assert skip["detail"] == "args_model_schema_not_object"
+    finally:
+        _unregister("l1_list_recursive_root_args_fixture_v1")
 
 
 def test_two_step_declared_handler_gets_null_declaration_fields(

@@ -29,6 +29,39 @@ def _declared_on_class(handler_class: type) -> list[str]:
     return [name for name in DECLARATION_ATTR_NAMES if name in handler_class.__dict__]
 
 
+_MAX_SCHEMA_REF_FOLLOWS = 32
+
+
+def _top_level_schema_type(schema: dict[str, Any]) -> object:
+    """Top-level JSON Schema type, following a root ``$ref`` into ``$defs``.
+
+    When the root has no ``type`` and no resolvable ``$ref`` (for example a
+    top-level ``oneOf`` / ``anyOf`` union), returns ``None`` so callers fail
+    closed as non-object.
+    """
+    defs = schema.get("$defs")
+    if not isinstance(defs, dict):
+        defs = {}
+    seen: set[str] = set()
+    current: dict[str, Any] = schema
+    for _ in range(_MAX_SCHEMA_REF_FOLLOWS):
+        schema_type = current.get("type")
+        if schema_type is not None:
+            return schema_type
+        ref = current.get("$ref")
+        if not isinstance(ref, str) or not ref.startswith("#/$defs/"):
+            return None
+        if ref in seen:
+            return None
+        seen.add(ref)
+        name = ref.removeprefix("#/$defs/")
+        resolved = defs.get(name)
+        if not isinstance(resolved, dict):
+            return None
+        current = resolved
+    return None
+
+
 def invalid_handler_declaration_reason(handler_class: type) -> str | None:
     """Return a stable reason code when a declared attribute has the wrong shape."""
     for name in _declared_on_class(handler_class):
@@ -40,7 +73,7 @@ def invalid_handler_declaration_reason(handler_class: type) -> str | None:
                 schema = value.model_json_schema()
             except Exception:
                 return "args_model_schema_invalid"
-            if schema.get("type") != "object":
+            if _top_level_schema_type(schema) != "object":
                 return "args_model_schema_not_object"
         elif name == "mutates":
             if value not in ("read", "write"):
