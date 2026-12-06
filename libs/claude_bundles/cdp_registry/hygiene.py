@@ -13,6 +13,7 @@ from typing import Any
 from claude_bundles import cdp_lane, cdp_lane_reaper
 from claude_bundles import cdp_registry_store as _store
 
+from .custody import custody_decision
 from .models import (
     _RECLAIMABLE_STATUSES,
     DEFAULT_ACCOUNT_ID,
@@ -26,6 +27,20 @@ from .registry_module import registry_package
 from .storage_guard import storage_refused
 
 RECLAIM_TRASH_DIR = Path.home() / ".gateway" / ".reclaim-trash"
+
+
+def _hygiene_should_retain(row: dict[str, Any]) -> bool:
+    return custody_decision(row).retain
+
+
+def _protected_registration_ids(
+    active: dict[str, dict[str, Any]],
+) -> frozenset[str]:
+    return frozenset(
+        rid
+        for rid, row in active.items()
+        if isinstance(row, dict) and _hygiene_should_retain(row)
+    )
 
 
 def _profile_path_from_row(row: dict[str, Any]) -> Path | None:
@@ -232,6 +247,7 @@ def _reap_stale_active_rows(
     listen: _ListenFn,
     *,
     now: float | None = None,
+    skip_rids: frozenset[str] | None = None,
 ) -> list[str]:
     """Reclaim active rows without a host: dead Chrome first, then the stale-TTL sweep.
 
@@ -240,8 +256,11 @@ def _reap_stale_active_rows(
     unknown (no ``chrome_pid`` recorded).
     """
     ts = time.time() if now is None else now
+    skip = skip_rids or frozenset()
     reaped: list[str] = []
     for rid, row in active.items():
+        if rid in skip:
+            continue
         if row.get("status") != "active":
             continue
         if _chrome_dead(row, listen):
@@ -382,13 +401,19 @@ def hygiene_reclaim_extended(
         from .execution_state import expire_stale_in_flight
 
         with contextlib.suppress(Exception):
-            expire_stale_in_flight()
+            expire_stale_in_flight(should_retain=_hygiene_should_retain)
     with _store.ports_lock():
         active = _store.load_active()
+        protected = _protected_registration_ids(active)
         if include_stale_active:
-            _reap_stale_active_rows(active, listen)
+            _reap_stale_active_rows(active, listen, skip_rids=protected)
+        orphan_view: dict[str, dict[str, Any]] = (
+            {rid: row for rid, row in active.items() if rid not in protected}
+            if protected
+            else active
+        )
         cdp_lane_reaper.reap_orphaned_alive_rows(
-            active,
+            orphan_view,
             listen,
             kill_row=lambda row: __import__(
                 "claude_bundles.cdp_lane", fromlist=["verified_stop"]
@@ -396,8 +421,14 @@ def hygiene_reclaim_extended(
             is_attached=lambda rid: _orphan_row_attached(rid, active, listen),
             include_ttl_reap=include_stale_active,
         )
+        if protected:
+            for rid, row in orphan_view.items():
+                active[rid] = row
         keep: dict[str, dict[str, Any]] = {}
         for rid, row in active.items():
+            if rid in protected:
+                keep[rid] = row
+                continue
             status = row.get("status")
             if status == "retained":
                 # Intentional retention: never stamp orphaned_retry over it.

@@ -210,6 +210,14 @@ def make_dormant(
                 {"registration_id": registration_id, "reason": "tab_sharers"},
             )
             return None
+        from .custody import custody_decision
+
+        if custody_decision(row).retain:
+            _store.append_log(
+                "dormant_refused",
+                {"registration_id": registration_id, "reason": "custody_protected"},
+            )
+            return None
         port = row.get("port")
         if isinstance(port, int) and listen(port):
             __import__("claude_bundles.cdp_lane", fromlist=["verified_stop"]).verified_stop(row)
@@ -432,6 +440,10 @@ def reclaim_dormant_rows(
             age = ts - float(row.get("dormant_at") or ts)
             over_cap = index >= cap
             if age < ttl and not over_cap:
+                continue
+            from .custody import custody_decision
+
+            if custody_decision(row).retain:
                 continue
             updated = dict(row)
             updated["status"] = "released"

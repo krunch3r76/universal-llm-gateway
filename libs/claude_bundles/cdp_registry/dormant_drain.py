@@ -268,6 +268,16 @@ def drain_live_hosts_to_dormant(
                 continue
         if row.get("status") not in _DRAINABLE_STATUSES:
             continue
+        with _store.ports_lock():
+            from .custody import custody_decision
+
+            authoritative = _store.load_active().get(registration_id)
+            if not isinstance(authoritative, dict):
+                continue
+            if custody_decision(authoritative).retain:
+                result.protected[registration_id] = "custody_protected"
+                continue
+            row = authoritative
         protection = row_drain_protection(
             row,
             registration_id=registration_id,
@@ -300,6 +310,13 @@ def _release_unbound_host(
     registration_id: str, row: dict[str, Any], *, listen: _ListenFn
 ) -> None:
     """Kill and release a host that holds no recoverable CSE session."""
+    _ = listen
+    with _store.ports_lock():
+        from .custody import custody_decision
+
+        authoritative = _store.load_active().get(registration_id)
+        if isinstance(authoritative, dict) and custody_decision(authoritative).retain:
+            return
     registry = registry_package()
     with contextlib.suppress(Exception):
         registry.deregister_lane(registration_id, kill=True, reason="released")
