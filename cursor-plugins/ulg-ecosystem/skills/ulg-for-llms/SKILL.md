@@ -44,6 +44,7 @@ related_skills:
 ```
 
 Humans and models write the **same graph**; there is no separate "AI memory". Chat is cheap RAM; the next instance is you because the pins survived. Identity is a bus address (`web-anthropic`, `cursor`), never a personal name for a model; `claude.ai` only when that UI is the subject.
+Cursor was renamed grok-build; the two names mean the same harness; existing ids, paths and seat names that say cursor (`cursor-sdk`, `cursor/` model prefixes, `.cursor/` trees) remain valid.
 
 Law index (¬ restate): MAP `cortex://notes/system/design/posture-stack-foundation.md` · essay `cortex://notes/system/design/ulg-architectural-vision.md` · `decision:cortex-vision-cognitive-platform`.
 

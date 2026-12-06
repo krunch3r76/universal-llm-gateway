@@ -53,7 +53,8 @@ _GATES_STRIP = """\
 ## GATES — fire BEFORE any tool call
 1. **MCP binding** — server-primary ≠ connector-bound callable set. Call primaries **by name first**; empty server `tool_search` ≠ absent. ¬ route primary names through `dispatch`.
 2. **Consult routing** — on ANY consult / review / handoff / dispatch outside this seat: Use the `consult-routing` skill (canonical slug — seat self-fetches) BEFORE choosing transport (mandatory preflight for handoff packets).
-3. **Bus cite** — ∀ named agent-bus thread or child lane: `{id} {slug}` (`thread_get`). Never a bare number. Continuity/resume prose expands every id before the first use."""
+3. **Bus cite** — ∀ named agent-bus thread or child lane: `{id} {slug}` (`thread_get`). Never a bare number. Continuity/resume prose expands every id before the first use.
+4. **Harness naming** — Cursor was renamed grok-build; the two names mean the same harness; existing ids, paths and seat names that say cursor (`cursor-sdk`, `cursor/` model prefixes, `.cursor/` trees) remain valid."""
 
 _GATES_CAPABILITY_VERIFY_LINE = (
     '3. **Capability verify (web)** — before ANY "this seat cannot run Y" claim: '
