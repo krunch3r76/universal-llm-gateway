@@ -59,27 +59,33 @@ async def announce_manage_started(
     sleep: Callable[[float], Awaitable[None]] | None = None,
     monotonic: Callable[[], float] | None = None,
 ) -> None:
-    """Retry ingest until success or ``_MANAGE_STARTED_RETRY_MAX_S`` elapsed."""
-    _sleep = sleep or asyncio.sleep
-    _monotonic = monotonic or time.monotonic
-    pid = os.getpid()
-    deadline = _monotonic() + _MANAGE_STARTED_RETRY_MAX_S
-    attempts = 0
-    while _monotonic() < deadline:
-        attempts += 1
-        payload = build_manage_started_payload(
-            pid=pid,
-            handover_armed=handover_armed,
-            ingest_attempts=attempts,
+    """Retry ingest until success or ``_MANAGE_STARTED_RETRY_MAX_S`` elapsed.
+
+    Never raises — observability must not take down manage.
+    """
+    try:
+        _sleep = sleep or asyncio.sleep
+        _monotonic = monotonic or time.monotonic
+        pid = os.getpid()
+        deadline = _monotonic() + _MANAGE_STARTED_RETRY_MAX_S
+        attempts = 0
+        while _monotonic() < deadline:
+            attempts += 1
+            payload = build_manage_started_payload(
+                pid=pid,
+                handover_armed=handover_armed,
+                ingest_attempts=attempts,
+            )
+            if await emit_manage_started(payload):
+                return
+            remaining = deadline - _monotonic()
+            if remaining <= 0 or remaining < _MANAGE_STARTED_RETRY_INTERVAL_S:
+                break
+            await _sleep(_MANAGE_STARTED_RETRY_INTERVAL_S)
+        logger.warning(
+            "manage.started not emitted after %d ingest attempt(s) within %.0fs",
+            attempts,
+            _MANAGE_STARTED_RETRY_MAX_S,
         )
-        if await emit_manage_started(payload):
-            return
-        remaining = deadline - _monotonic()
-        if remaining <= 0 or remaining < _MANAGE_STARTED_RETRY_INTERVAL_S:
-            break
-        await _sleep(_MANAGE_STARTED_RETRY_INTERVAL_S)
-    logger.warning(
-        "manage.started not emitted after %d ingest attempt(s) within %.0fs",
-        attempts,
-        _MANAGE_STARTED_RETRY_MAX_S,
-    )
+    except Exception:
+        logger.warning("manage.started announce failed", exc_info=True)

@@ -148,3 +148,14 @@ async def test_announce_manage_started_gives_up_after_bound(
     )
     assert emit_calls == 30
     assert clock[0] == mso._MANAGE_STARTED_RETRY_MAX_S
+
+
+@pytest.mark.asyncio
+async def test_announce_manage_started_swallows_payload_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _boom(**_kw: object) -> dict[str, object]:
+        raise RuntimeError("payload build failed")
+
+    monkeypatch.setattr(mso, "build_manage_started_payload", _boom)
+    await mso.announce_manage_started(handover_armed=False)

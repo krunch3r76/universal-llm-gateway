@@ -233,6 +233,7 @@ class ModelManagerApp(App):
             ),
             exclusive=False,
             name="manage-started-announce",
+            exit_on_error=False,
         )
 
         await self._service_controller.reconcile_pending_restart_intents()
