@@ -791,10 +791,282 @@ async def test_invalid_body_mode_notice_only_emits_delivery_failed(
 
     ok = await deliver_cdp_result_turn(
         result=_ok_result(),
-        thread_id="88004",
+        thread_id="990001",
         to_agent="dispatch",
         request_id="req-b1-invalid-mode",
         body_mode=cast(BodyMode, "not_a_real_mode"),
     )
     assert ok is False
     assert len(published) == 1
+    event = published[0]
+    error = str(event["error"])
+    assert error == "no_post_attempted: body_not_built body_mode='not_a_real_mode'"
+    assert event["detail_preview"] == error
+    assert event["http_status"] is None
+    assert PASTE_LANE_REFUSED_CODE not in error
+
+
+@pytest.mark.asyncio
+async def test_invalid_body_mode_with_refused_notice_keeps_no_post_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing posted, then the house refuses the notice: both facts are reported."""
+    from typing import cast
+
+    from bus_compact_pointer import BodyMode
+
+    from systems.frontier_consult import cdp_onbehalf_delivery as delivery
+
+    calls = _install_post_recording(monkeypatch)
+    published = _capture_delivery_failed(monkeypatch)
+    body422 = _paste_lane_422_preview(paste_lane_thread_id=None)
+
+    async def fake_post(**kwargs: object) -> PostOutcome:
+        assert str(kwargs.get("thread_id")) == "990001"
+        return _outcome_like_post_cdp_turn(status=422, body=body422)
+
+    _patch_route_post(monkeypatch, fake_post)
+    monkeypatch.setattr(delivery.asyncio, "sleep", AsyncMock())
+
+    ok = await deliver_cdp_result_turn(
+        result=_ok_result(),
+        thread_id="990001",
+        to_agent="dispatch",
+        request_id="req-invalid-mode-refused-notice",
+        body_mode=cast(BodyMode, "not_a_real_mode"),
+    )
+    assert ok is False
+    assert calls == [("990001", "delivery_failed")]
+    assert len(published) == 1
+    event = published[0]
+    assert event["http_status"] is None
+    assert str(event["error"]) == (
+        "no_post_attempted: body_not_built body_mode='not_a_real_mode'"
+        f"; house_refusal={PASTE_LANE_REFUSED_CODE} paste_lane=none"
+        "; notice_post_failed http_status=422"
+    )
+
+
+def _capture_delivery_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[dict[str, object]]:
+    """Capture ``cdp.generate.delivery_failed`` publish kwargs."""
+    published: list[dict[str, object]] = []
+
+    def _capture_publish(_cls: object, **kwargs: object) -> None:
+        published.append(dict(kwargs))
+
+    monkeypatch.setattr(
+        "systems.frontier_consult.cdp_events.publish_cdp_kwargs",
+        _capture_publish,
+    )
+    return published
+
+
+def _fail_result(execution_id: str) -> CdpGenerateResult:
+    return CdpGenerateResult(
+        ok=False,
+        body="",
+        execution_id=execution_id,
+        satellite_execution_id=None,
+        prompt_uri="cortex://p.md",
+        picker_model="opus",
+        error="down",
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("result_ok", [True, False])
+@pytest.mark.parametrize("notice_ok", [True, False])
+async def test_house_422_then_paste_503_reports_the_paste_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    result_ok: bool,
+    notice_ok: bool,
+) -> None:
+    """The 503 that ended the attempt leads; the house refusal is context only."""
+    from systems.frontier_consult import cdp_onbehalf_delivery as delivery
+    from systems.frontier_consult.cdp_onbehalf_delivery import SidecarResult
+
+    full = _production_paste_lane_422_response_text()
+    calls = _install_post_recording(monkeypatch)
+    published = _capture_delivery_failed(monkeypatch)
+
+    async def fake_sidecar(**_kwargs: object) -> SidecarResult:
+        return SidecarResult(
+            uri="cortex://notes/sidecar.md",
+            sha256="a" * 64,
+            body_chars=12,
+        )
+
+    async def fake_post(**kwargs: object) -> PostOutcome:
+        tid = str(kwargs.get("thread_id"))
+        subject = str(kwargs.get("subject") or "")
+        if tid == "990001":
+            return _outcome_like_post_cdp_turn(status=422, body=full)
+        assert tid == "990002"
+        if notice_ok and subject.startswith("cdp DELIVERY FAILED"):
+            return PostOutcome(ok=True, http_status=201)
+        return PostOutcome(ok=False, http_status=503, detail_preview="paste down")
+
+    monkeypatch.setattr(delivery, "write_cdp_harvest_sidecar", fake_sidecar)
+    _patch_route_post(monkeypatch, fake_post)
+    monkeypatch.setattr(delivery.asyncio, "sleep", AsyncMock())
+
+    kind = "compact" if result_ok else "result"
+    ok = await deliver_cdp_result_turn(
+        result=_ok_result() if result_ok else _fail_result("exec-house-paste-503"),
+        thread_id="990001",
+        to_agent="dispatch",
+        request_id="req-house-422-paste-503",
+    )
+    assert ok is False
+    assert calls == [
+        ("990001", kind),
+        ("990002", kind),
+        ("990002", "delivery_failed"),
+    ]
+    assert len(published) == 1
+    event = published[0]
+    assert event["http_status"] == 503
+    assert event["detail_preview"] == "paste down"
+    expected = f"paste down; house_refusal={PASTE_LANE_REFUSED_CODE} paste_lane=990002"
+    if not notice_ok:
+        expected += "; notice_post_failed http_status=503"
+    assert str(event["error"]) == expected
+
+
+@pytest.mark.asyncio
+async def test_failed_notice_does_not_replace_the_result_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Result post 500, notice transport error: the event keeps the 500."""
+    from systems.frontier_consult import cdp_onbehalf_delivery as delivery
+
+    published = _capture_delivery_failed(monkeypatch)
+
+    async def fake_post(**kwargs: object) -> PostOutcome:
+        subject = str(kwargs.get("subject") or "")
+        if subject.startswith("cdp DELIVERY FAILED"):
+            return PostOutcome(ok=False, http_status=None, detail_preview="conn reset")
+        return PostOutcome(ok=False, http_status=500, detail_preview="boom")
+
+    _patch_route_post(monkeypatch, fake_post)
+    monkeypatch.setattr(delivery.asyncio, "sleep", AsyncMock())
+
+    ok = await deliver_cdp_result_turn(
+        result=_fail_result("exec-notice-also-fails"),
+        thread_id="990001",
+        to_agent="dispatch",
+        request_id="req-notice-also-fails",
+    )
+    assert ok is False
+    assert len(published) == 1
+    event = published[0]
+    assert event["http_status"] == 500
+    assert event["detail_preview"] == "boom"
+    assert str(event["error"]) == "boom; notice_post_failed http_status=None"
+
+
+@pytest.mark.asyncio
+async def test_delivery_failed_error_bounded_for_oversized_refusal_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 5000-char bus refusal message must not reach the event store whole."""
+    from systems.frontier_consult import cdp_onbehalf_delivery as delivery
+
+    published = _capture_delivery_failed(monkeypatch)
+    body422 = json.dumps(
+        {
+            "detail": {
+                "code": PASTE_LANE_REFUSED_CODE,
+                "paste_lane_thread_id": None,
+                "message": "m" * 5000,
+            }
+        }
+    )
+
+    async def fake_post(**kwargs: object) -> PostOutcome:
+        assert str(kwargs.get("thread_id")) == "990001"
+        return _outcome_like_post_cdp_turn(status=422, body=body422)
+
+    _patch_route_post(monkeypatch, fake_post)
+    monkeypatch.setattr(delivery.asyncio, "sleep", AsyncMock())
+
+    ok = await deliver_cdp_result_turn(
+        result=_fail_result("exec-oversized-refusal"),
+        thread_id="990001",
+        to_agent="dispatch",
+        request_id="req-oversized-refusal",
+    )
+    assert ok is False
+    assert len(published) == 1
+    error = str(published[0]["error"])
+    assert len(error) == delivery._EVENT_ERROR_MAX_CHARS == 300
+    assert error.startswith(f"{PASTE_LANE_REFUSED_CODE}: mmm")
+    assert error.endswith("…")
+
+
+def test_delivery_failed_error_bound_cuts_the_reason_not_the_context() -> None:
+    from systems.frontier_consult.cdp_onbehalf_delivery import (
+        _delivery_failure_error,
+    )
+
+    route = OnbehalfDeliveryRoute(
+        house_thread_id="990001",
+        house_refused=True,
+        paste_lane_id="990002",
+        refusal_code=PASTE_LANE_REFUSED_CODE,
+        refusal_message="m" * 5000,
+    )
+    error = _delivery_failure_error(
+        route,
+        PostOutcome(ok=False, http_status=503, detail_preview="p" * 300),
+        fallback_stall="onbehalf_post_failed",
+        notice=PostOutcome(ok=False, http_status=503, detail_preview="down"),
+    )
+    context = (
+        f"; house_refusal={PASTE_LANE_REFUSED_CODE} paste_lane=990002"
+        "; notice_post_failed http_status=503"
+    )
+    assert len(error) == 300
+    assert error.endswith(context)
+    assert error.startswith("p" * 100)
+    assert "mmm" not in error
+
+
+def test_delivery_failed_error_falls_back_to_stall_without_detail() -> None:
+    from systems.frontier_consult.cdp_onbehalf_delivery import (
+        _delivery_failure_error,
+    )
+
+    error = _delivery_failure_error(
+        OnbehalfDeliveryRoute(house_thread_id="990001"),
+        PostOutcome(ok=False, http_status=500),
+        fallback_stall="onbehalf_post_failed",
+    )
+    assert error == "onbehalf_post_failed"
+
+
+@pytest.mark.asyncio
+async def test_live_bus_guard_fails_loud_through_post_cdp_turn(
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> None:
+    """An un-mocked post fails the test; ``except Exception`` cannot swallow it."""
+    from systems.frontier_consult import cdp_generate_worker as worker
+
+    guard = request.getfixturevalue("_block_live_agent_bus_http")
+    monkeypatch.setenv("AGENT_BUS_TOKEN", "test-token")
+    with pytest.raises(pytest.fail.Exception, match="Live agent-bus HTTP blocked"):
+        await worker.post_cdp_turn(
+            thread_id="990001",
+            to_agent="dispatch",
+            subject="cdp reply",
+            body="body",
+            request_id="req-guard",
+        )
+    assert len(guard.attempts) == 1
+    # Teardown backstop: a recorded attempt fails even if the raise was swallowed.
+    with pytest.raises(pytest.fail.Exception, match="attempted"):
+        guard.verify()
+    guard.attempts.clear()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 # a:43747 F-J: import-time GIW registry relay pin (EVENTS_INGEST_SOCK pattern).
@@ -86,18 +87,51 @@ def _reset_drift_gate_state():
         clear_gate_state_cache()
 
 
+_LIVE_BUS_BLOCKED = (
+    "Live agent-bus HTTP blocked in tests; mock "
+    "cdp_generate_worker.make_async_client or post_cdp_turn"
+)
+
+
+class LiveBusGuard:
+    """Records and refuses un-mocked ``cdp_generate_worker`` HTTP client opens."""
+
+    def __init__(self) -> None:
+        self.attempts: list[str] = []
+
+    def refuse(self, *args: object, **_kwargs: object) -> None:
+        """Stand-in for ``make_async_client``: record the target, fail the test.
+
+        ``pytest.fail`` raises a ``BaseException`` subclass, so the worker's
+        ``except Exception`` handlers cannot turn the block into a quiet
+        transport-error outcome.
+        """
+        self.attempts.append(str(args[0]) if args else "<no url>")
+        pytest.fail(_LIVE_BUS_BLOCKED, pytrace=False)
+
+    def verify(self) -> None:
+        """Fail when an attempt was recorded (covers swallowed call-time failures)."""
+        if self.attempts:
+            pytest.fail(
+                f"{_LIVE_BUS_BLOCKED} (attempted: {self.attempts})", pytrace=False
+            )
+
+
 @pytest.fixture(autouse=True)
-def _block_live_agent_bus_http(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail closed on real agent-bus HTTP; tests must mock ``make_async_client``."""
+def _block_live_agent_bus_http(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[LiveBusGuard]:
+    """Block live agent-bus HTTP unless the test mocks ``make_async_client``.
+
+    An un-mocked call fails the test at the call site, and again at teardown if
+    something swallowed the first failure (for example an unawaited task).
+    """
     from systems.frontier_consult import cdp_generate_worker as cdp_worker
 
-    def _refuse_live_bus(*_args: object, **_kwargs: object) -> None:
-        raise AssertionError(
-            "Live agent-bus HTTP blocked in tests; mock "
-            "cdp_generate_worker.make_async_client or post_cdp_turn"
-        )
-
-    monkeypatch.setattr(cdp_worker, "make_async_client", _refuse_live_bus)
+    guard = LiveBusGuard()
+    monkeypatch.setattr(cdp_worker, "make_async_client", guard.refuse)
+    yield guard
+    guard.verify()
 
 
 @pytest.fixture(autouse=True)

@@ -1168,6 +1168,18 @@ async def test_deliver_terminal_delivery_failed_when_posts_false(
         "systems.frontier_consult.cdp_onbehalf_delivery.logger.critical",
         crit,
     )
+    from systems.frontier_consult import cdp_onbehalf_delivery as delivery
+    from systems.frontier_consult.cdp_onbehalf_delivery import SidecarResult
+
+    async def fake_sidecar(**_kwargs: object) -> SidecarResult:
+        """Keep the compact path off the live cortex sidecar relay."""
+        return SidecarResult(
+            uri="cortex://notes/sidecar.md",
+            sha256="a" * 64,
+            body_chars=12,
+        )
+
+    monkeypatch.setattr(delivery, "write_cdp_harvest_sidecar", fake_sidecar)
     ok = await deliver_cdp_result_turn(
         result=_ok_result(),
         thread_id="5583",

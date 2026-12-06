@@ -17,12 +17,14 @@ from claude_bundles.cdp_model_endpoint import CdpGenerateResult
 from services.git_integration_worker.cursor_sdk_closeout_harvest import _fenced_spans
 from universal_logging import get_logger
 
-from .cdp_onbehalf_route import OnbehalfDeliveryRoute, _retryable_transport_or_5xx
+from .cdp_onbehalf_route import OnbehalfDeliveryRoute
 
 logger = get_logger(__name__)
 
 BUS_MAX_BODY_CHARS = 64_000
 _POST_RETRY_SLEEP_S = 0.5
+_EVENT_ERROR_MAX_CHARS = 300
+NO_POST_ATTEMPTED = "no_post_attempted"
 _DEGRADED_SIDECAR_WARNING = (
     "WARNING: sidecar write failed; reply delivered inline (no sidecar_ref/sha256)"
 )
@@ -343,22 +345,49 @@ def _post_extra_for_body(body: str) -> dict[str, Any]:
     return {}
 
 
-def _delivery_failure_error(
-    route: OnbehalfDeliveryRoute,
-    outcome: Any,
-    *,
-    fallback_stall: str,
-) -> str:
-    code = route.refusal_code or getattr(outcome, "refusal_code", None)
-    msg = route.refusal_message or getattr(outcome, "refusal_message", None)
+def _capped(text: str, max_len: int) -> str:
+    """Cap ``text`` at ``max_len`` chars; an ellipsis marks the cut."""
+    if len(text) <= max_len:
+        return text
+    return text[: max(0, max_len - 1)].rstrip() + "…"
+
+
+def _outcome_reason(outcome: Any) -> str | None:
+    """Reason one failed POST outcome carries: refusal code first, else preview."""
+    code = getattr(outcome, "refusal_code", None)
+    msg = getattr(outcome, "refusal_message", None)
     if code and msg:
         return f"{code}: {msg}"
     if code:
         return str(code)
     preview = getattr(outcome, "detail_preview", None)
-    if preview:
-        return str(preview)
-    return fallback_stall
+    return str(preview) if preview else None
+
+
+def _delivery_failure_error(
+    route: OnbehalfDeliveryRoute,
+    outcome: Any,
+    *,
+    fallback_stall: str,
+    notice: Any = None,
+) -> str:
+    """Bounded ``error`` text for ``cdp.generate.delivery_failed``.
+
+    Leads with the failure that ended the result attempt (``outcome``). A house
+    paste-lane refusal recorded earlier in the same delivery, and a DELIVERY
+    FAILED notice that also failed, are appended as context and never replace
+    it. The whole string stays within ``_EVENT_ERROR_MAX_CHARS``; the context
+    suffix is kept and the leading reason is the part that gets cut.
+    """
+    context = ""
+    if route.house_refused and not getattr(outcome, "paste_lane_refusal", False):
+        code = _capped(str(route.refusal_code), 64)
+        lane = _capped(str(route.paste_lane_id or "none"), 24)
+        context += f"; house_refusal={code} paste_lane={lane}"
+    if notice is not None and not notice.ok:
+        context += f"; notice_post_failed http_status={notice.http_status}"
+    reason = _outcome_reason(outcome) or fallback_stall
+    return _capped(reason, _EVENT_ERROR_MAX_CHARS - len(context)) + context
 
 
 async def _post_degraded_ok_body(
@@ -412,6 +441,7 @@ async def deliver_cdp_result_turn(
     from .cdp_events import CdpGenerateDeliveryFailed, publish_cdp_kwargs
     from .cdp_generate_worker import (
         ONBEHALF_POST_FAILED_STALL,
+        PostOutcome,
         cdp_result_subject,
         format_cdp_result_body,
         format_onbehalf_delivery_failed_body,
@@ -421,9 +451,12 @@ async def deliver_cdp_result_turn(
     last_outcome: Any = None
     subject = cdp_result_subject(result)
 
-    def _emit_delivery_failed(outcome: Any) -> None:
+    def _emit_delivery_failed(outcome: Any, *, notice: Any = None) -> None:
         err = _delivery_failure_error(
-            route, outcome, fallback_stall=ONBEHALF_POST_FAILED_STALL
+            route,
+            outcome,
+            fallback_stall=ONBEHALF_POST_FAILED_STALL,
+            notice=notice,
         )
         publish_cdp_kwargs(
             CdpGenerateDeliveryFailed,
@@ -503,8 +536,18 @@ async def deliver_cdp_result_turn(
                     return True
         if last_outcome is not None and last_outcome.ok:
             return True
+        if last_outcome is None:
+            # No result body was built, so nothing was posted. Say exactly that;
+            # never report a bus refusal the bus did not send.
+            last_outcome = PostOutcome(
+                ok=False,
+                detail_preview=(
+                    f"{NO_POST_ATTEMPTED}: body_not_built "
+                    f"body_mode={_capped(str(body_mode), 40)!r}"
+                ),
+            )
         if route.house_closed() and route.paste_lane_id is None:
-            _emit_delivery_failed(last_outcome or route._blocked_outcome())
+            _emit_delivery_failed(last_outcome)
             return False
         fail_subject = f"cdp DELIVERY FAILED — {result.execution_id[:8]}"
         fail_body = format_onbehalf_delivery_failed_body(result)
@@ -516,7 +559,6 @@ async def deliver_cdp_result_turn(
             request_id=request_id,
             pointer_turn=pointer_turn,
         )
-        primary_failure = last_outcome or route._blocked_outcome()
         if not final.ok:
             logger.critical(
                 "cdp on-behalf DELIVERY FAILED post also failed "
@@ -527,9 +569,7 @@ async def deliver_cdp_result_turn(
                 ONBEHALF_POST_FAILED_STALL,
                 request_id,
             )
-            _emit_delivery_failed(final)
-        else:
-            _emit_delivery_failed(primary_failure)
+        _emit_delivery_failed(last_outcome, notice=final)
         return False
 
     body = format_cdp_result_body(result)
@@ -574,7 +614,6 @@ async def deliver_cdp_result_turn(
         request_id=request_id,
         pointer_turn=pointer_turn,
     )
-    primary_failure = last_outcome or route._blocked_outcome()
     if not final.ok:
         logger.critical(
             "cdp on-behalf DELIVERY FAILED post also failed "
@@ -585,7 +624,5 @@ async def deliver_cdp_result_turn(
             ONBEHALF_POST_FAILED_STALL,
             request_id,
         )
-        _emit_delivery_failed(final)
-    else:
-        _emit_delivery_failed(primary_failure)
+    _emit_delivery_failed(last_outcome, notice=final)
     return False
