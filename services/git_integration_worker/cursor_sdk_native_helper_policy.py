@@ -178,17 +178,6 @@ def append_native_helper_attempt(
     line = json.dumps(dict(record), separators=(",", ":")) + "\n"
     with path.open("a", encoding="utf-8") as handle:
         handle.write(line)
-    if record.get("denied"):
-        from services.git_integration_worker.cursor_sdk_run_limits_events import (
-            emit_native_helper_denied,
-        )
-
-        kind = str(record.get("kind") or "unspecified")
-        emit_native_helper_denied(
-            dispatch_id=dispatch_id,
-            thread_id=_thread_id_for_dispatch(dispatch_id),
-            kind=kind,
-        )
 
 
 def harvest_native_helper_attempts(dispatch_id: str) -> list[dict[str, Any]]:
@@ -282,6 +271,30 @@ def emit_native_helper_breaches_for_harvest(
             kind=kind,
         )
     return breached
+
+
+def emit_native_helper_denials_for_harvest(
+    *,
+    dispatch_id: str,
+    thread_id: str,
+    attempts: list[dict[str, Any]],
+) -> int:
+    """Emit ``frontier.sdk.native.helper.denied`` once per denied spool row."""
+    from services.git_integration_worker.cursor_sdk_run_limits_events import (
+        emit_native_helper_denied,
+    )
+
+    emitted = 0
+    for row in attempts:
+        if not row.get("denied"):
+            continue
+        emit_native_helper_denied(
+            dispatch_id=dispatch_id,
+            thread_id=thread_id,
+            kind=_normalize_helper_kind(str(row.get("kind") or "")),
+        )
+        emitted += 1
+    return emitted
 
 
 def is_task_tool_name(tool_name: str) -> bool:
@@ -383,6 +396,7 @@ __all__ = [
     "append_native_helper_attempt",
     "detect_native_helper_breach_kinds",
     "emit_native_helper_breaches_for_harvest",
+    "emit_native_helper_denials_for_harvest",
     "harvest_native_helper_attempts",
     "harvested_task_kinds",
     "install_native_helper_hook",

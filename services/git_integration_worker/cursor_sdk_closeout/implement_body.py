@@ -134,6 +134,7 @@ def build_implement_closeout_body(
     run_limits: dict[str, Any] | None = None,
     native_helper_enforcement: str | None = None,
     native_helper_attempts: list[dict[str, Any]] | None = None,
+    native_helper_breach_kinds: list[str] | None = None,
 ) -> str:
     """Build a compact, valid ImplementCloseout JSON turn body.
 
@@ -494,6 +495,8 @@ def build_implement_closeout_body(
             payload["native_helper_enforcement"] = native_helper_enforcement
         if native_helper_attempts:
             payload["native_helper_attempts"] = native_helper_attempts
+        if native_helper_breach_kinds:
+            payload["native_helper_breach_kinds"] = native_helper_breach_kinds
         if sdk_mode == "plan":
             if spec_sha256:
                 payload["spec_sha256"] = spec_sha256
