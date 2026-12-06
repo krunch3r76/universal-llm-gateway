@@ -1113,11 +1113,18 @@ async def test_handler_non_default_model_unaffected_by_default_resolution(
     assert captured["req"].thinking is None
 
 
-def test_resolve_default_reasoning_effort_grok43_returns_high() -> None:
-    """Unit test: ``xai/grok-4.7`` resolves to ``high``."""
+@pytest.mark.parametrize(
+    "model",
+    [
+        "xai/grok-4.7",
+        "anthropic/claude-sonnet-4-6",
+    ],
+)
+def test_resolve_default_reasoning_effort_adaptive_defaults_return_high(model: str) -> None:
+    """Unit test: adaptive defaults that resolve to ``high``."""
     from .frontier_dispatch.request import resolve_default_reasoning_effort
 
-    assert resolve_default_reasoning_effort("xai/grok-4.7") == "high"
+    assert resolve_default_reasoning_effort(model) == "high"
 
 
 @pytest.mark.parametrize(
@@ -1125,7 +1132,6 @@ def test_resolve_default_reasoning_effort_grok43_returns_high() -> None:
     [
         "openai/gpt-5.4",
         "openai/gpt-5.5",
-        "anthropic/claude-sonnet-4-6",
         "xai/grok-4-fast-reasoning",
         "google/gemini-2.5-pro",
         None,
