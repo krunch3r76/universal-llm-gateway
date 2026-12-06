@@ -13,6 +13,7 @@ import os
 import time
 
 from chat_harvest.dom_observation_request import ChatObserveRequest
+from claude_bundles.cdp_registry.custody import RegistrationPaused
 from claude_bundles.cdp_registry.dormant import reap_dead_holder_tab_rows
 from deploy_identity.code_version import resolve_code_version
 from deploy_identity.tree_state import peek_tree_state, refresh_tree_state
@@ -291,6 +292,13 @@ def create_app(*, store: ExecutionStore | None = None) -> FastAPI:
         title="CDP Project Ask",
         description="Jupiter satellite for claude.ai CDP sealed asks",
     )
+
+    @app.exception_handler(RegistrationPaused)
+    async def _registration_paused_handler(
+        _request: Request, exc: RegistrationPaused
+    ) -> JSONResponse:
+        return JSONResponse(status_code=409, content=exc.to_dict())
+
     execution_store = store or ExecutionStore()
     occupancy = CdpOccupancyProjection()
     registry_hygiene = RegistryHygieneLoop()
