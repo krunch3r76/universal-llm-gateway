@@ -146,6 +146,7 @@ def finalize_closeout_body(
         "stop_cause",
         "run_limits",
         "native_helper_enforcement",
+        "native_helper_enforcement_configured",
         "native_helper_attempts",
     ):
         if payload.get(key) is not None:
@@ -219,6 +220,7 @@ def finalize_closeout_body(
         "stop_cause",
         "run_limits",
         "native_helper_enforcement",
+        "native_helper_enforcement_configured",
     ):
         if payload.get(key) is not None:
             minimal[key] = payload[key]

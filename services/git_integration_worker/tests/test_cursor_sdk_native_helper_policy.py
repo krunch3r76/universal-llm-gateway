@@ -12,8 +12,75 @@ from services.git_integration_worker.cursor_sdk_native_helper_policy import (
     append_native_helper_attempt,
     harvest_native_helper_attempts,
     native_helper_hook_command,
+    resolve_closeout_native_helper_enforcement,
     resolve_native_helper_policy,
 )
+
+
+def test_resolve_closeout_native_helper_enforcement_values() -> None:
+    from implement_admission.closeout_models import (
+        EffectEntry,
+        EffectsManifest,
+        SurfaceSection,
+    )
+
+    from services.git_integration_worker.cursor_sdk_subagent_capture import (
+        SUBAGENTS_SURFACE,
+    )
+
+    task_manifest = EffectsManifest(
+        dispatch_id="d",
+        thread_id="t",
+        surfaces={
+            SUBAGENTS_SURFACE: SurfaceSection(
+                surface=SUBAGENTS_SURFACE,
+                source="stream",
+                entries=[
+                    EffectEntry(op="Task", target="explore", identity="tc-1"),
+                ],
+            )
+        },
+    )
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="unenforced",
+            attempts=[],
+            manifest=task_manifest,
+        )
+        == "unenforced"
+    )
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[],
+            manifest=None,
+        )
+        == "enforced"
+    )
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[{"kind": "explore", "denied": False}],
+            manifest=None,
+        )
+        == "enforced"
+    )
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[],
+            manifest=task_manifest,
+        )
+        == "not_invoked"
+    )
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[{"kind": "explore", "denied": True}],
+            manifest=task_manifest,
+        )
+        == "enforced"
+    )
 
 
 def test_native_helper_hook_entry_has_no_matcher_key() -> None:

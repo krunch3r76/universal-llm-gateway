@@ -34,6 +34,7 @@ GIW_NATIVE_HELPER_ALLOWLIST: frozenset[str] = frozenset({"explore"})
 _NATIVE_HELPER_HOOK_TIMEOUT_S = 5
 
 NativeHelperEnforcement = Literal["enforced", "unenforced"]
+CloseoutNativeHelperEnforcement = Literal["enforced", "unenforced", "not_invoked"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +200,46 @@ def harvest_native_helper_attempts(dispatch_id: str) -> list[dict[str, Any]]:
 
 def _normalize_helper_kind(kind: str | None) -> str:
     return (kind or "").strip().lower() or "unspecified"
+
+
+def _manifest_has_task_entries(manifest: EffectsManifest | None) -> bool:
+    if manifest is None:
+        return False
+    from services.git_integration_worker.cursor_sdk_subagent_capture import (
+        SUBAGENTS_SURFACE,
+    )
+
+    section = manifest.surfaces.get(SUBAGENTS_SURFACE)
+    if section is None:
+        return False
+    for entry in section.entries:
+        if (entry.op or "").strip().lower() == "task":
+            return True
+    return False
+
+
+def resolve_closeout_native_helper_enforcement(
+    *,
+    policy_enforcement: NativeHelperEnforcement,
+    attempts: list[dict[str, Any]],
+    manifest: EffectsManifest | None = None,
+) -> CloseoutNativeHelperEnforcement:
+    """Report whether the native subagent guard actually stood on this dispatch.
+
+    Returns ``unenforced`` when policy configuration does not require the hook.
+    Returns ``not_invoked`` when policy requires the hook, the effects manifest
+    records at least one Task subagent entry, and the hook spool is empty (no
+    hook decision was recorded for this dispatch).
+    Returns ``enforced`` when policy is ``unenforced``, or when policy is
+    ``enforced`` and either no Task-class attempt occurred, or at least one
+    hook spool row exists (a hook decision was recorded).
+    """
+    if policy_enforcement != "enforced":
+        return "unenforced"
+    manifest_task = _manifest_has_task_entries(manifest)
+    if manifest_task and not attempts:
+        return "not_invoked"
+    return "enforced"
 
 
 def harvested_task_kinds(
@@ -403,6 +444,7 @@ __all__ = [
     "is_task_tool_name",
     "native_helper_hook_command",
     "native_helper_policy_record",
+    "resolve_closeout_native_helper_enforcement",
     "resolve_native_helper_enforcement",
     "resolve_native_helper_policy",
 ]

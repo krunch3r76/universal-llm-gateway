@@ -7,6 +7,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -4271,7 +4272,7 @@ def test_assemble_closeout_native_helper_unenforced_deviation_without_run_limits
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No run_limits ⇒ native_helper_enforcement None; policy still reports unenforced."""
+    """No run_limits ⇒ configured absent; observed unenforced from policy."""
     from implement_admission.closeout_models import (
         EffectEntry,
         EffectsManifest,
@@ -4366,7 +4367,237 @@ def test_assemble_closeout_native_helper_unenforced_deviation_without_run_limits
         deliverables_expected=True,
     )
     payload = json.loads(delivery.body)
+    assert payload["native_helper_enforcement"] == "unenforced"
+    assert "native_helper_enforcement_configured" not in payload
     assert "degraded:native_subagent_guard_unenforced" in payload["deviations"]
+
+
+def _assemble_closeout_native_helper_harness(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    dispatch_id: str,
+    record_json: dict[str, Any],
+    manifest: object,
+    spool_rows: list[dict[str, Any]] | None = None,
+    policy_enforcement: str = "enforced",
+) -> dict[str, Any]:
+    from implement_admission.closeout_models import EffectsManifest
+
+    from services.git_integration_worker.config import WorkerConfig
+    from services.git_integration_worker.cursor_sdk_closeout.delivery_assembly.orchestration import (
+        _assemble_closeout_delivery,
+    )
+
+    _init_git_repo_with_commit(tmp_path)
+    rel = "services/written.py"
+    (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / rel).write_text("x=1\n", encoding="utf-8")
+    baseline = capture_wt_baseline_with_hashes(tmp_path)
+    assert baseline is not None
+
+    mock_conn = MagicMock()
+    ledger_row = {
+        "record_json": json.dumps(record_json),
+        "status": "running",
+        "lease_key": None,
+        "source_repo": str(tmp_path),
+    }
+    mock_conn.execute.return_value.fetchone.return_value = ledger_row
+
+    class _LedgerCtx:
+        def __enter__(self) -> MagicMock:
+            return mock_conn
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_dispatch_ledger.CursorDispatchLedger.instance",
+        lambda: MagicMock(_connect=lambda: _LedgerCtx()),
+    )
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_sdk_native_helper_policy.resolve_native_helper_enforcement",
+        lambda: policy_enforcement,
+    )
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_sdk_mode.sdk_mode_for_dispatch",
+        lambda _dispatch_id: None,
+    )
+    spool_root = tmp_path / "spool"
+    spool_root.mkdir()
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_sdk_native_helper_policy.native_helper_spool_dir",
+        lambda: spool_root,
+    )
+    if spool_rows:
+        from services.git_integration_worker.cursor_sdk_native_helper_policy import (
+            append_native_helper_attempt,
+        )
+
+        for row in spool_rows:
+            append_native_helper_attempt(dispatch_id, row)
+    cfg = WorkerConfig(
+        host="127.0.0.1",
+        port=8091,
+        source_repo=tmp_path,
+        worktree_root=tmp_path / "wt",
+        dispatch_workspace=tmp_path / "ws",
+        green_gate_cmd=["true"],
+    )
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_sdk_closeout.delivery_assembly.change_set_resolution.load_config",
+        lambda: cfg,
+    )
+    assert isinstance(manifest, EffectsManifest)
+    outcome = SdkRunOutcome(
+        body="done",
+        status="finished",
+        duration_ms=50,
+        tool_call_count=1,
+        effects_manifest=manifest,
+    )
+    delivery = _assemble_closeout_delivery(
+        source_repo=tmp_path,
+        dispatch_id=dispatch_id,
+        outcome=outcome,
+        degraded_reason=None,
+        thread_id="t-native-helper",
+        work_item_ref=None,
+        baseline=baseline,
+        packet_text=f"<scope>\nFiles expected:\n- `{rel}`\n</scope>\n",
+        files_expected=[rel],
+        cortex_artifact_paths=[],
+        gate_d_created_rels=(),
+        deliverables_expected=True,
+    )
+    return json.loads(delivery.body)
+
+
+def test_assemble_closeout_native_helper_enforced_no_task_attempt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from implement_admission.closeout_models import (
+        EffectEntry,
+        EffectsManifest,
+        SurfaceSection,
+    )
+
+    manifest = EffectsManifest(
+        dispatch_id="d-no-task",
+        thread_id="t-native-helper",
+        capture_sources=["conversation"],
+        surfaces={
+            "repo": SurfaceSection(
+                surface="repo",
+                source="conversation",
+                entries=[EffectEntry(op="write", target="services/written.py", identity="x")],
+            )
+        },
+        coverage={"repo": "complete"},
+    )
+    payload = _assemble_closeout_native_helper_harness(
+        tmp_path,
+        monkeypatch,
+        dispatch_id="d-no-task",
+        record_json={
+            "run_limits": {
+                "tool_call_budget": 40,
+                "warn_at": 34,
+                "upstream_tool_call_limits": "unknown",
+                "native_helper_enforcement": "enforced",
+            }
+        },
+        manifest=manifest,
+    )
+    assert payload["native_helper_enforcement"] == "enforced"
+    assert payload["native_helper_enforcement_configured"] == "enforced"
+    assert "degraded:native_subagent_guard_not_invoked" not in payload["deviations"]
+    assert "degraded:native_subagent_guard_unenforced" not in payload["deviations"]
+
+
+def test_assemble_closeout_native_helper_enforced_with_spool_decision(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from implement_admission.closeout_models import (
+        EffectEntry,
+        EffectsManifest,
+        SurfaceSection,
+    )
+
+    from services.git_integration_worker.cursor_sdk_subagent_capture import (
+        SUBAGENTS_SURFACE,
+    )
+
+    manifest = EffectsManifest(
+        dispatch_id="d-spool-decided",
+        thread_id="t-native-helper",
+        surfaces={
+            SUBAGENTS_SURFACE: SurfaceSection(
+                surface=SUBAGENTS_SURFACE,
+                source="stream",
+                entries=[
+                    EffectEntry(op="Task", target="explore", identity="tc-1"),
+                ],
+            )
+        },
+    )
+    payload = _assemble_closeout_native_helper_harness(
+        tmp_path,
+        monkeypatch,
+        dispatch_id="d-spool-decided",
+        record_json={
+            "run_limits": {"native_helper_enforcement": "enforced"},
+        },
+        manifest=manifest,
+        spool_rows=[{"kind": "explore", "denied": False}],
+    )
+    assert payload["native_helper_enforcement"] == "enforced"
+    assert payload["native_helper_enforcement_configured"] == "enforced"
+
+
+def test_assemble_closeout_native_helper_not_invoked_deviation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from implement_admission.closeout_models import (
+        EffectEntry,
+        EffectsManifest,
+        SurfaceSection,
+    )
+
+    from services.git_integration_worker.cursor_sdk_subagent_capture import (
+        SUBAGENTS_SURFACE,
+    )
+
+    manifest = EffectsManifest(
+        dispatch_id="d-not-invoked",
+        thread_id="t-native-helper",
+        surfaces={
+            SUBAGENTS_SURFACE: SurfaceSection(
+                surface=SUBAGENTS_SURFACE,
+                source="stream",
+                entries=[
+                    EffectEntry(op="Task", target="explore", identity="tc-1"),
+                ],
+            )
+        },
+    )
+    payload = _assemble_closeout_native_helper_harness(
+        tmp_path,
+        monkeypatch,
+        dispatch_id="d-not-invoked",
+        record_json={
+            "run_limits": {"native_helper_enforcement": "enforced"},
+        },
+        manifest=manifest,
+    )
+    assert payload["native_helper_enforcement"] == "not_invoked"
+    assert payload["native_helper_enforcement_configured"] == "enforced"
+    assert "degraded:native_subagent_guard_not_invoked" in payload["deviations"]
+    assert "degraded:native_subagent_guard_unenforced" not in payload["deviations"]
 
 
 def test_closeout_seal_qualifies_native_helper_attempts_denied_true() -> None:

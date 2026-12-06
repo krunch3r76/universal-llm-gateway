@@ -242,6 +242,7 @@ def _assemble_closeout_delivery(
         emit_native_helper_denials_for_harvest,
         harvest_native_helper_attempts,
         load_native_helper_policy_from_record,
+        resolve_closeout_native_helper_enforcement,
     )
     from services.git_integration_worker.cursor_sdk_run_limits import (
         classify_stop_from_closeout_row,
@@ -280,7 +281,9 @@ def _assemble_closeout_delivery(
     stop_cause = classify_stop_from_closeout_row(harvest_row)
     limits = read_run_limits(record_json)
     run_limits_echo = limits.to_record() if limits is not None else None
-    native_helper_enforcement = limits.native_helper_enforcement if limits else None
+    native_helper_enforcement_configured = (
+        limits.native_helper_enforcement if limits else None
+    )
     native_helper_attempts = harvest_native_helper_attempts(dispatch_id)
     native_helper_policy = load_native_helper_policy_from_record(
         record_json,
@@ -298,17 +301,20 @@ def _assemble_closeout_delivery(
         thread_id=thread_id,
         attempts=native_helper_attempts,
     )
+    native_helper_enforcement = resolve_closeout_native_helper_enforcement(
+        policy_enforcement=native_helper_policy.enforcement,
+        attempts=native_helper_attempts,
+        manifest=manifest,
+    )
     closeout_deviations = list(deviations)
-    if (
-        native_helper_policy.enforcement != "enforced"
-        or (
-            native_helper_enforcement is not None
-            and native_helper_enforcement != "enforced"
-        )
-    ):
+    if native_helper_enforcement == "unenforced":
         unenforced_marker = "degraded:native_subagent_guard_unenforced"
         if unenforced_marker not in closeout_deviations:
             closeout_deviations.append(unenforced_marker)
+    elif native_helper_enforcement == "not_invoked":
+        not_invoked_marker = "degraded:native_subagent_guard_not_invoked"
+        if not_invoked_marker not in closeout_deviations:
+            closeout_deviations.append(not_invoked_marker)
     resolved_sdk_mode = sdk_mode_for_dispatch(dispatch_id)
     body = implement_body.build_implement_closeout_body(
         dispatch_id=dispatch_id,
@@ -362,6 +368,7 @@ def _assemble_closeout_delivery(
         stop_cause=stop_cause,
         run_limits=run_limits_echo,
         native_helper_enforcement=native_helper_enforcement,
+        native_helper_enforcement_configured=native_helper_enforcement_configured,
         native_helper_attempts=native_helper_attempts,
         native_helper_breach_kinds=sorted(native_helper_breach_kinds),
     )
