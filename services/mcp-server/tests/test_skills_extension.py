@@ -85,6 +85,7 @@ _CODE_PUBLISHED = frozenset(
         "handoff-packet-authoring",
         "dispatch-report-discipline",
         "dispatch-shape",
+        "fs",
         "lane-act-gates",
         "lean-dispatch",
     }
@@ -317,6 +318,7 @@ def test_code_only_delivery_skills_absent_from_life_publish_set() -> None:
             "handoff-packet-authoring",
             "dispatch-report-discipline",
             "dispatch-shape",
+            "fs",
             "lane-act-gates",
             "lean-dispatch",
         }
@@ -344,6 +346,7 @@ def test_mount_isolation_life_delivery_skills_on_both_mounts(
             "handoff-packet-authoring",
             "dispatch-report-discipline",
             "dispatch-shape",
+            "fs",
             "lane-act-gates",
             "lean-dispatch",
         )

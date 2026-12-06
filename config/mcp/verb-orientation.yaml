@@ -6,20 +6,14 @@
 
 verbs:
   team_dispatch:
-    cursor_only:
-      - dispatch-workflow
-      - consult-routing
+    # Deep op reference lives in MCP-served skills (Depth), not the tools/list
+    # cursor_only fs-path dump. cursor_only left empty to cut list bytes.
+    cursor_only: []
+    shared_sync:
+      - dispatch-shape
+      - lean-dispatch
       - handoff-packet-authoring
       - conductor
-      - work-item-seed-path
-      - path-sim
-      - claude-ai-cdp-navigation
-      - operator-proxy-substrate
-    shared_sync:
-      - cdp-operator-proxy
-      - directive-authoring-standard
-      - dispatch-shape
-      - consult-posture
   manage:
     cursor_only:
       - service-lifecycle

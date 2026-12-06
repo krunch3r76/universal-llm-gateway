@@ -1,4 +1,5 @@
 ---
+name: fs
 trigger_match_terms: ["call", "write", "ops", "tooling-observability", "list", "search", "markdown", "section", "binary", "fs"]
 description: On any fs(...) call — cortex/workspaces read-write; optional thread= roots workspaces in a lane worktree; md_* on both sandboxes (writes lease-gated).
 ---

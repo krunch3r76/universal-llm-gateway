@@ -411,11 +411,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Parent cursor-sdk dispatch_id to park under for product-path "
-                    "nesting (LIFO park stack, hard max depth 10; 11th nest → 422 "
-                    "CURSOR_NEST_DEPTH_EXCEEDED). cursor-sdk-seat-only: valid only "
-                    "for seat='cursor-sdk' generate/to_thread; other seats → 422 "
-                    "nest_under_sdk_only."
+                    "Parent cursor-sdk dispatch_id for LIFO nesting (max depth 10; "
+                    "11th → 422 CURSOR_NEST_DEPTH_EXCEEDED). seat=cursor-sdk only."
                 ),
             ),
         ] = None,
@@ -423,10 +420,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Terminal parent cursor-sdk dispatch_id for SDK agent-plane "
-                    "resume (same agent continues via resume_agent). Requires "
-                    "reuse_thread=<parent worker thread>. XOR nest_under. "
-                    "cursor-sdk-seat-only; other seats → 422 resume_of_sdk_only."
+                    "Terminal parent dispatch_id for SDK resume; requires "
+                    "reuse_thread. XOR nest_under. seat=cursor-sdk only."
                 ),
             ),
         ] = None,
@@ -434,11 +429,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Live cursor-sdk dispatch id of the seat calling "
-                    "team_dispatch. Forwarded on generate when resume_of is set "
-                    "and on claim_update/claim_release to GIW. The stdio bridge "
-                    "overwrites a model-supplied value from CURSOR_SDK_DISPATCH_ID "
-                    "for those claim ops. Omitted on to_thread."
+                    "Calling seat's live cursor-sdk dispatch id (resume_of / "
+                    "claim_update / claim_release). Bridge may overwrite from env."
                 ),
             ),
         ] = None,
@@ -446,21 +438,9 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             Literal["A", "B"] | None,
             Field(
                 description=(
-                    "Lane B is the only checkout for top-level "
-                    "cursor-sdk generate. Pass 'B'. Lane A is refused at "
-                    "admit (422 CURSOR_LANE_A_REFUSED; the error carries "
-                    "fix_hint). In-repo generates and empty files_expected "
-                    "use a lane-B worktree, including plan-mode read-only "
-                    "admits (sdk_mode on the wire, not an MCP param). Plan mode on lane B is "
-                    "read-only and does not take the write lease. "
-                    "cortex:// paths and paths outside the repo are 422 "
-                    "CURSOR_LANE_B_SCOPE_REFUSED. The lane parameter is "
-                    "required on top-level seat='cursor-sdk' "
-                    "generate/to_thread. Distinct from dispatch_lane. "
-                    "Other seats get 422 lane_sdk_only. Omit only when "
-                    "nest_under or resume_of inherits parent isolation. "
-                    "contract=wrap is exempt. See "
-                    "agent_skill:consult-routing."
+                    "Pass 'B' for top-level cursor-sdk generate/to_thread. "
+                    "Lane A → 422 CURSOR_LANE_A_REFUSED. Omit only when "
+                    "nest_under/resume_of inherits isolation; wrap exempt."
                 ),
             ),
         ] = None,
@@ -468,10 +448,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Allowlisted satellite repo name for per-dispatch git "
-                    "identity (capture, land lease, head_sha). Omit for hub "
-                    "ULG; control-plane stays on hub. cursor-sdk-seat-only; "
-                    "other seats → 422 workspace_sdk_only."
+                    "Allowlisted satellite repo for per-dispatch git identity. "
+                    "Omit for hub ULG. seat=cursor-sdk only."
                 ),
             ),
         ] = None,
@@ -479,12 +457,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "CDP registry tag on model=cdp/… generate. Omitted purpose "
-                    "submits as ask; that tag is not a review. Code review is "
-                    "contract=code-review with purpose omitted. purpose=review "
-                    "→ 422 job_unknown. Set purpose=operator-proxy with "
-                    "contract=freeform or mission for operator-proxy skill-chip "
-                    "inject; ignored on non-CDP models."
+                    "CDP registry tag on model=cdp/… generate. Omitted → ask. "
+                    "purpose=review → 422. Use contract=code-review for reviews."
                 ),
             ),
         ] = None,
@@ -492,9 +466,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             Literal["cowork", "code"] | None,
             Field(
                 description=(
-                    "Claude product compose surface for model=cdp/… generate "
-                    "(cowork default). code opens https://claude.ai/code for "
-                    "project-ask submit; ignored on cursor-sdk and non-CDP."
+                    "Claude compose surface for model=cdp/… (cowork default; "
+                    "code → claude.ai/code). Ignored on cursor-sdk/non-CDP."
                 ),
             ),
         ] = None,
@@ -502,11 +475,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Explicit Cowork Project UUID on model=cdp/… generate; skips "
-                    "the name resolve. Project precedence: project_uuid > "
-                    "project_binding > claude_project_name > default Project. "
-                    "Not a UUID → 422 cdp_project_uuid_invalid. Ignored on "
-                    "claude_surface=code and non-CDP."
+                    "Explicit Cowork Project UUID on model=cdp/… generate. "
+                    "Invalid UUID → 422. Ignored on claude_surface=code/non-CDP."
                 ),
             ),
         ] = None,
@@ -514,12 +484,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Key into config/cdp/projects.yaml cdp_project_bindings on "
-                    "model=cdp/… generate. Stargate resolves it to the Project "
-                    "UUID at admit, so no raw UUID goes in the prompt. Read only "
-                    "when project_uuid is omitted; outranks claude_project_name. "
-                    "Unconfigured key → 422 cdp_project_binding_missing. Ignored "
-                    "on claude_surface=code and non-CDP."
+                    "Key into config/cdp/projects.yaml bindings when project_uuid "
+                    "omitted. Missing key → 422. Ignored on code/non-CDP."
                 ),
             ),
         ] = None,
@@ -527,15 +493,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Cowork Project display name on model=cdp/… generate, "
-                    "resolved before compose. Lowest precedence: read only when "
-                    "project_uuid and project_binding are omitted. A name the "
-                    "org does not have fails the dispatch after admit (failed "
-                    "reply turn), not with a 422. Omit all three fields to keep "
-                    "the default Project. Continuity hops (mission_kind=hop) do "
-                    "not inherit the predecessor's Project: set this or "
-                    "project_binding on each hop. Ignored on claude_surface=code "
-                    "and non-CDP."
+                    "Cowork Project display name (lowest precedence after uuid/"
+                    "binding). Ignored on claude_surface=code/non-CDP."
                 ),
             ),
         ] = None,
@@ -543,9 +502,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Bus private-request parent lane (hop/side parent) on "
-                    "model=cdp/… generate. Binds cdp_ask per-lane seat_cap "
-                    "admission; distinct from SDK nest_under."
+                    "Bus private-request parent lane on model=cdp/… generate. "
+                    "Distinct from SDK nest_under."
                 ),
             ),
         ] = None,
@@ -553,10 +511,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Houseless first-seat mailbox lane (numeric thread id) on "
-                    "model=cdp/… generate with purpose=houseless. Resolved at "
-                    "admit; carried to tab-bind registration. Distinct from "
-                    "dispatch_thread_id (handoff transcript thread)."
+                    "Houseless mailbox lane (numeric) on purpose=houseless CDP "
+                    "generate. Distinct from dispatch_thread_id."
                 ),
             ),
         ] = None,
@@ -564,14 +520,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Numeric role:root thread. On seat=cursor-sdk generate, omit "
-                    "it: the admit path probes the thread synchronously, and "
-                    "wake_lane_unavailable / ReadTimeout is a call-shape error, "
-                    "not model availability. :8 Cursor houses wake via "
-                    "endpoint_wake_dispatcher -> display-chat-wake (BRIDGE_WAKE), "
-                    "not watch-supervise / bus-consult watcher shells. Shape: "
-                    "consult-routing § Cursor-sdk generate shape. Distinct from "
-                    "parent_thread."
+                    "Numeric role:root thread. Omit on seat=cursor-sdk generate "
+                    "(wake_lane_unavailable is a call-shape error)."
                 ),
             ),
         ] = None,
@@ -579,10 +529,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Chrome-host lineage on model=cdp/… generate "
-                    "(root|hop|side|parallel). Set hop for continuity "
-                    "self-handoff so Stargate excludes the caller's own live "
-                    "generate (a:37182). Ignored on non-CDP models."
+                    "CDP lineage root|hop|side|parallel. Set hop for continuity "
+                    "self-handoff. Ignored on non-CDP."
                 ),
             ),
         ] = None,
@@ -590,10 +538,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Hop only (mission_kind=hop): CSE registration of the seat "
-                    "being replaced. Stargate excludes that seat's live "
-                    "generate and still refuses any other live gate on the "
-                    "lane. Ignored unless mission_kind=hop."
+                    "Hop only: CSE registration of the seat being replaced. "
+                    "Ignored unless mission_kind=hop."
                 ),
             ),
         ] = None,
@@ -601,12 +547,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "Stable work identity for cursor-sdk admits (D4 grammar: "
-                    "todo:, plan:, agent-bus:, packet:, friction:, decision:). "
-                    "Required for write-class / Lane B. write-class is the "
-                    "lane/read_only admit, including contract=freeform; it does "
-                    "not select contract=implement. Allowed on every admitted "
-                    "generate job."
+                    "D4 work identity (todo:|plan:|agent-bus:|packet:|friction:|"
+                    "decision:). Required for write-class / Lane B."
                 ),
             ),
         ] = None,
@@ -614,83 +556,61 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             bool,
             Field(
                 description=(
-                    "Waive route_policy.yaml model_bans at dispatch admit. "
-                    "Requires ban_override_reason; emits dispatch.model_ban.override."
+                    "Waive model_bans at admit; requires ban_override_reason."
                 ),
             ),
         ] = False,
         ban_override_reason: Annotated[
             str | None,
             Field(
-                description=(
-                    "Audit reason when ban_override=true (operator-authorized "
-                    "model_bans waiver)."
-                ),
+                description="Audit reason when ban_override=true.",
             ),
         ] = None,
         force: Annotated[
             bool,
             Field(
                 description=(
-                    "Bypass Gates 2–4 (in-flight, branch debt, remint cap) when "
-                    "true; requires force_reason. Never bypasses Gate 1 or "
-                    "write-lease FIFO."
+                    "Bypass Gates 2–4 only; requires force_reason. Never Gate 1 "
+                    "or write-lease FIFO."
                 ),
             ),
         ] = False,
         force_reason: Annotated[
             str | None,
             Field(
-                description=(
-                    "Audit reason when force=true (e.g. fanout:composer-ab). "
-                    "Required with force."
-                ),
+                description="Audit reason when force=true.",
             ),
         ] = None,
         dispatch_id: Annotated[
             str | None,
             Field(
-                description=(
-                    "Target cursor-sdk dispatch_id when op='steer' "
-                    "(park_for_restart, cancel_discard, or inject relay to GIW)."
-                ),
+                description="Target cursor-sdk dispatch_id when op='steer'.",
             ),
         ] = None,
         steer: Annotated[
             Literal["park_for_restart", "cancel_discard", "inject"] | None,
             Field(
-                description=(
-                    "Steer verb when op='steer'. park_for_restart parks one live "
-                    "dispatch for resume; cancel_discard kills without resume; "
-                    "inject deposits a mid-hop directive without cancel."
-                ),
+                description=("Steer verb: park_for_restart | cancel_discard | inject."),
             ),
         ] = None,
         reason: Annotated[
             str | None,
             Field(
-                description=(
-                    "Human-readable steer reason when op='steer' (required for "
-                    "park_for_restart and inject)."
-                ),
+                description="Steer reason (required for park_for_restart/inject).",
             ),
         ] = None,
         directive: Annotated[
             str | None,
             Field(
-                description=(
-                    "Steer directive text when op='steer' and steer='inject' "
-                    "(required for inject)."
-                ),
+                description="Required when steer='inject'.",
             ),
         ] = None,
         ttl_s: Annotated[
             int | None,
             Field(
                 description=(
-                    "When steer='inject', optional spool TTL seconds (default 300). "
-                    "When op='claim', house-claim TTL seconds (default 7200, "
-                    "min 60, max 86400); renewed on each house poll."
+                    "inject spool TTL (default 300) or claim TTL "
+                    "(default 7200, 60..86400)."
                 ),
             ),
         ] = None,
@@ -698,50 +618,41 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "House claim id. Required when op='claim_release'. "
-                    "On op='generate', pass it inside generation_options.claim_id "
-                    "so the successor admit is exempt from its own claim."
+                    "Required for claim_release. On generate, pass via "
+                    "generation_options.claim_id for successor exemption."
                 ),
             ),
         ] = None,
         outcome: Annotated[
             Literal["completed", "failed", "withdrawn"] | None,
             Field(
-                description=(
-                    "Release outcome when op='claim_release': completed, failed, "
-                    "or withdrawn (withdrawn cancels the claim row)."
-                ),
+                description="claim_release outcome: completed|failed|withdrawn.",
             ),
         ] = None,
         limit: Annotated[
             int | None,
             Field(
-                description=(
-                    "When op='ledger', max dispatch rows returned (default 5, clamp 1..10)."
-                ),
+                description="ledger max rows (default 5, clamp 1..10).",
             ),
         ] = None,
         window_hours: Annotated[
             int | None,
             Field(
-                description=(
-                    "When op='ledger' or op='registry', roll-up window in hours "
-                    "(default 24, clamp 1..168)."
-                ),
+                description="ledger/registry window hours (default 24, 1..168).",
             ),
         ] = None,
         seat_name: Annotated[
             str | None,
             Field(
-                description="House seat label stored on op='claim' rows.",
+                description="House seat label on op='claim'.",
             ),
         ] = None,
         address: Annotated[
             dict[str, Any] | None,
             Field(
                 description=(
-                    "Tab address on op='claim' (grok_bot+agent_id, cdp_url+target_id, "
-                    "or tab_url). 422 ADDRESS_UNREACHABLE_SHAPE when invalid."
+                    "Claim tab address (grok_bot+agent_id, cdp_url+target_id, "
+                    "or tab_url). Invalid → 422 ADDRESS_UNREACHABLE_SHAPE."
                 ),
             ),
         ] = None,
@@ -749,33 +660,32 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             str | None,
             Field(
                 description=(
-                    "House work status on op='claim' or op='claim_update'. "
-                    "landed/abandoned on claim_update release the row."
+                    "claim/claim_update status. landed|abandoned releases on update."
                 ),
             ),
         ] = None,
         address_patch: Annotated[
             dict[str, Any] | None,
             Field(
-                description="Partial address merge for op='claim_update'.",
+                description="Partial address merge for claim_update.",
             ),
         ] = None,
         note: Annotated[
             str | None,
             Field(
-                description="Optional status-history note on op='claim_update'.",
+                description="Optional note on claim_update.",
             ),
         ] = None,
         state: Annotated[
             str | None,
             Field(
-                description="Registry filter when op='registry' (live or all; default live).",
+                description="registry filter: live|all (default live).",
             ),
         ] = None,
         work_key_prefix: Annotated[
             str | None,
             Field(
-                description="Optional work_key prefix filter when op='registry'.",
+                description="Optional work_key prefix filter for registry.",
             ),
         ] = None,
     ) -> dict[str, Any]:
@@ -783,47 +693,12 @@ def register_frontier_tools(mcp: FastMCP) -> None:
 
         **Ops:** `generate` | `to_thread` | `handoff` | `steer` | `claim` | `claim_release` | `claim_update` | `occupancy` | `registry` | `ledger`.
 
-        **claim:** `work_key` + `thread`. Holder is `caller_agent`. Optional `seat_name`, `address`, `work_status`. 409 `WORK_KEY_HELD`. 422 `INVALID_WORK_KEY`, `INVALID_TTL`, or `ADDRESS_UNREACHABLE_SHAPE`.
+        **Required shapes:** generate/to_thread — exactly one of `role`|`seat`, `contract` required, `dispatch_thread_id` required (wrap exempt), at most one of `packet_path`|`prompt`|`sidecar_ref`. claim — `work_key`+`thread` (+`caller_agent`). claim_release — `claim_id`+`outcome`∈{completed,failed,withdrawn}. claim_update — `claim_id`+`caller_agent`. steer — `dispatch_id`+`steer`∈{park_for_restart,cancel_discard,inject}+`reason` (`directive` iff inject). handoff — `subject`+(`seat`|`role`)+(`packet_path`|`source_ref`). occupancy/ledger — `work_key`. registry — optional `state`/`window_hours`/`work_key_prefix`.
 
-        **claim_release:** `claim_id` + `outcome`∈{completed,failed,withdrawn}. 404 `CLAIM_NOT_FOUND`. 409 `CLAIM_NOT_HELD`. 422 bad outcome. On cursor-sdk stdio seats the per-dispatch MCP bridge may inject `claim_id` (bridge `CURSOR_SDK_DISPATCH_ID`) and `caller_agent` (ledger row holder) when omitted — the hub never reads that env.
-
-        **claim_update:** `claim_id` + `caller_agent`. Patch `work_status`, `address_patch`, `note`. `work_status=landed|abandoned` releases the claim. Same bridge injection as `claim_release` when args are omitted.
-
-        **occupancy:** `work_key`. 422 `INVALID_WORK_KEY`. Returns occupancy, not progress.
-
-        **registry:** optional `state` (live|all), `window_hours`, `work_key_prefix`. Live claims + acting dispatches; `all` includes completed/failed/cancelled within the window. ≤5120 UTF-8 bytes (`truncated` when trimmed).
-
-        Work registry: read `team_dispatch(op=registry, work_key_prefix=<key>)` before starting work on a work_key; claim with `op=claim` (seat_name, address) and keep it current with `op=claim_update`; `op=generate` auto-records the dispatch row.
-
-        **ledger:** `work_key`; optional `limit` (default 5) and `window_hours` (default 24). Read-only recent dispatches + house roll-up under 5120 UTF-8 bytes.
-
-        **Global (generate/to_thread):** exactly one of `role`|`seat` · `contract` REQUIRED (no derivation) · `dispatch_thread_id` required (exempt `contract=wrap`) · at most one explicit of `packet_path`|`prompt`|`sidecar_ref` (else latest gated bus turn on `dispatch_thread_id`) · `messages[]` ¬a param · `transcript_id` provenance-only (¬forwarded to role). MCP `contract` forwards as Stargate body `job` (generate/to_thread/handoff); `purpose` forwards as body `purpose` on generate only.
-
-        **steer:** `dispatch_id` + `steer`∈{`park_for_restart`,`cancel_discard`,`inject`} + `reason`. `directive` required iff `inject`. `ttl_s` default 300. GIW 404/409/422/503 fail-closed. `inject`→202. `park_for_restart` keeps the inherited `execution_id` until the resume CLOSEOUT. `cancel_discard` ends the link. 503 `GIT_WORKER_DRAINING` = refused, not queued (`details.queued=false`, `reason_code=giw_draining`): resubmit once after `retry_after_s`; a 202/`status=queued` response is the only queued, do not resubmit signal.
-
-        **handoff:** `seat`∈{`web-anthropic`,`cursor`}. Requires `subject` + (`seat`|`role`) + (`packet_path`|`source_ref`). Packet AC with no contract signal → **422 `handoff_contract_ambiguous`**. `packet_path` = repo-relative from checkout root (strip leading `universal-llm-gateway/`). `source_ref`: `todo:`|`plan:`|`plan_phase:`|`plan:{slug}/phase-N`|`agent-bus:`|`packet:`. Bare path → **422 `source_ref_unparseable`**. `pointer_body` is handoff-only.
-
-        **generate:** On `seat=cursor-sdk`, omit `wake_lane` and do not pass `reasoning_effort`. `wake_lane_unavailable` / ReadTimeout and `reasoning_effort_not_supported` are call-shape errors, not model outages. Shape: consult-routing § Cursor-sdk generate shape. `wake_lane` remains a numeric `role:root` thread for other seats; a worker closeout pastes a pointer memo there. `contract`∈{GENERATE_JOBS}. **Code review** is this call: `op=generate`, `model` = `impresario.critic` in `config/routing/route_policy.yaml` (default `cdp/opus-5.5`; `cdp/` preferred over `anthropic/*` — no CDP host ⇒ `cdp_fail_route=anthropic` and `anthropic/claude-sonnet-5-5`), `contract=code-review`, `dispatch_thread_id`, one of `prompt`|`packet_path`|`sidecar_ref`, `reasoning_effort=high`; omit `purpose` and `role` (escalate: `cdp/fable-5.1` (consult only), then `anthropic/*` fallback). After-ship review is the same call with `contract=delivery-review`. `purpose=ask` is only the CDP submit tag when `purpose` is omitted; `purpose=review` and `role=reviewer` → 422 `job_unknown`. `contract=implement` is the materialized work-item path (`source_ref` required; the server owns the packet; inline `prompt` → 422 `inline_prompt_not_supported`). It is not a generic repo-write. An ad-hoc edit uses `contract=freeform` with `prompt` or `packet_path`, `lane=B`, and `work_key`. `wrap`/`sketch`/`conductor` are materializer contracts too (`source_ref`, no inline prompt). `wrap` forbids `packet_path`, `density_triage`, `review_opt_out_reason_code`, `auto_review_child`; `dispatch_thread_id` exempt. `seat=cursor` is handoff-only. Manual web seats → **422 `web_seat_not_generate_target`**. `model=cursor/…` still needs `lane=` or **422 `lane_required`**. Lane B is the only checkout for top-level cursor-sdk generate, including `contract=freeform` and plan-mode read-only admits. Lane A is refused at admit (422 `CURSOR_LANE_A_REFUSED`). CHECKPOINT tip: `seat=cursor-sdk`, `model=cursor/grok-4.7`, `contract=freeform`, `lane=B`, `model_knobs.fast=true`. API roles (regen `scripts/gen-mcp-dispatch-role-docs`): reviewer, synthesizer, artisan, skeptic; auto seat `cursor-sdk`.
-
-        **Code dispatch architecture context:** a dispatch that changes repo code (write-class lane-B admits, any `contract`; fix-up and land legs) carries an `arch_context:` line in its packet or prompt pointing at `document:ulg-architecture-context` (cortex://notes/system/architecture/index.md → `agent_skill:architecture-invariants`, `agent_skill:ulg-architecture`, `rule:engineering-kernel`, vision); the worker `md_list`s each source and `md_read`s its Tag index before the first code step, and cites `[universal:*]`/`[ulg:*]` tags in its closeout. Life and non-code dispatches skip it.
-
-        **to_thread:** `contract`∈{TO_THREAD_JOBS}. `thread` required.
-
-        **cursor-sdk 422:** `nest_under_sdk_only`; `CURSOR_NEST_DEPTH_EXCEEDED` (depth 10, 11th refused, `retryable=false`); `resume_of_sdk_only` (XOR `nest_under`, requires `reuse_thread`); `lane_sdk_only`; `lane_required`; `CURSOR_LANE_A_REFUSED`; `CURSOR_LANE_B_WORKTREE_MISSING`; `workspace_sdk_only`; `reasoning_effort_not_supported`. `work_key` D4: `todo:`|`plan:`|`agent-bus:`|`packet:`|`friction:`|`decision:` (required on write-class / lane B; write-class is the lane admit, not `contract=implement`). Skills: **422** `skills_cursor_unresolvable` | `skills_mcp_predicated` | `cdp_skills_path_sim_rejected`. `force=true` skips Gates 2–4 only, requires `force_reason`, never Gate 1 or the write-lease FIFO.
-
-        **Tool surface:** `mcp` None = per-model default; `False` = inline-only MCP-class. `server_tools` None = all card built-ins; `False` suppress (provider-neutral no-op). xAI: no client MCP. Anthropic: remote connector default when MCP on. `knob_resolution` reports reasoning knob outcome; no default parity claim. On `model=cursor/…` admits it is a map of knob → `{status, requested, forwarded, supported}` for each knob sent or policy-filled; `forwarded=null` means dropped, and a knob absent from the map runs at the model card default.
+        **Errors callers must handle:** 409 WORK_KEY_HELD / CLAIM_NOT_HELD; 404 CLAIM_NOT_FOUND; 422 INVALID_WORK_KEY, ADDRESS_UNREACHABLE_SHAPE, lane_required, CURSOR_LANE_A_REFUSED, nest_under_sdk_only, CURSOR_NEST_DEPTH_EXCEEDED, handoff_contract_ambiguous, source_ref_unparseable, inline_prompt_not_supported, web_seat_not_generate_target, job_unknown, reasoning_effort_not_supported; 503 GIT_WORKER_DRAINING (refused not queued — resubmit after retry_after_s).
 
         «verb-orientation:team_dispatch»
-        Depth: `agent_skill:cdp-operator-proxy` · `agent_skill:directive-authoring-standard` · `agent_skill:dispatch-shape` · `agent_skill:consult-posture`.
-        cursor_only (fs, not on the Customize loader):
-        - `dispatch-workflow` — fs(sandbox="workspaces", op="read", path="universal-llm-gateway/.cursor/skills/dispatch-workflow/SKILL.md")
-        - `consult-routing` — fs(sandbox="workspaces", op="read", path="universal-llm-gateway/cursor-plugins/ulg-ecosystem/skills/consult-routing/SKILL.md")
-        - `handoff-packet-authoring` — fs(sandbox="workspaces", op="read", path="universal-llm-gateway/cursor-plugins/ulg-ecosystem/skills/handoff-packet-authoring/SKILL.md")
-        - `conductor` — fs(sandbox="workspaces", op="read", path="universal-llm-gateway/cursor-plugins/ulg-ecosystem/skills/conductor/SKILL.md")
-        - `work-item-seed-path` — fs(sandbox="workspaces", op="read", path="universal-llm-gateway/cursor-plugins/ulg-ecosystem/skills/work-item-seed-path/SKILL.md")
-        - `path-sim` — fs(sandbox="workspaces", op="read", path="universal-llm-gateway/cursor-plugins/ulg-ecosystem/skills/path-sim/SKILL.md")
-        - `claude-ai-cdp-navigation` — fs(sandbox="workspaces", op="read", path="universal-llm-gateway/cursor-plugins/ulg-ecosystem/skills/claude-ai-cdp-navigation/SKILL.md")
-        - `operator-proxy-substrate` — fs(sandbox="workspaces", op="read", path="universal-llm-gateway/cursor-plugins/ulg-ecosystem/skills/operator-proxy-substrate/SKILL.md")
+        Depth: `agent_skill:dispatch-shape` · `agent_skill:lean-dispatch` · `agent_skill:handoff-packet-authoring` · `agent_skill:conductor`.
         «/verb-orientation:team_dispatch»
         """
         prompt_input_err = validate_inline_prompt_inputs(
