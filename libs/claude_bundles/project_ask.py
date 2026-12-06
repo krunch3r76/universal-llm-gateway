@@ -13,6 +13,7 @@ import ast
 import hashlib
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -44,6 +45,8 @@ from claude_bundles.chat_model_select import (
     select_model,
 )
 from claude_bundles.chat_picker_poll import (
+    PICKER_CLICK_TIMEOUT_MS,
+    PICKER_HOVER_REVEAL_MS,
     PICKER_POLL_INTERVAL_MS,
     PICKER_STEP_DEADLINE_MS,
     PollResult,
@@ -55,7 +58,6 @@ from claude_bundles.chat_picker_poll import (
     locator_count,
     locator_trigger_evidence,
     menu_content_count,
-    menu_content_grew,
     merge_poll_failure,
     open_toggle_step,
     poll_label,
@@ -201,6 +203,12 @@ def _code_surface_check_effort(
     if toolbar is not None:
         return toolbar
     return sealed_ask_default_effort(menu_family)
+
+
+def _code_surface_label_unreadable(label: str | None) -> bool:
+    """True when a /code label is empty or the compose ``unknown`` sentinel."""
+    text = (label or "").strip()
+    return not text or text.lower() == "unknown"
 
 
 def _assert_code_surface_model_before_send(
@@ -933,9 +941,70 @@ _CODE_SURFACE_MODEL_BUTTON_SEL = (
 )
 
 
+# Live /code (2026-12-06): one combined family+effort control, exactly one
+# visible, aria-label like "Model: Fable 5.2 High". The aria-label selector
+# above is the fallback when the test id is absent.
+_CODE_SURFACE_MODEL_TESTID_SEL = '[data-testid="environment-row-model"]:visible'
+
+
+async def _code_surface_model_button_sel(page: Page) -> str:
+    """Selector for the /code model control: the test id, else the aria-label one."""
+    try:
+        if await locator_count(
+            page.locator(_CODE_SURFACE_MODEL_TESTID_SEL), what="model_testid_count"
+        ):
+            return _CODE_SURFACE_MODEL_TESTID_SEL
+    except Exception:
+        pass
+    return _CODE_SURFACE_MODEL_BUTTON_SEL
+
+
+_CODE_SURFACE_EFFORT_ALIASES = {
+    "low": "Low",
+    "medium": "Medium",
+    "med": "Medium",
+    "high": "High",
+    "extra": "Extra",
+    "extra high": "Extra",
+    "extra-high": "Extra",
+    "extra_high": "Extra",
+    "extrahigh": "Extra",
+    "xhigh": "Extra",
+    "max": "Max",
+    "maximum": "Max",
+}
+# The /code Effort submenu rungs, spelled as the page shows them.
+CODE_SURFACE_EFFORT_RUNGS = ("Low", "Medium", "High", "Extra", "Max")
+
+
+def _code_surface_effort_rung(effort: str | None) -> str | None:
+    """Map a requested effort onto one /code rung (``Extra``, not ``Extra high``)."""
+    key = re.sub(r"\s+", " ", (effort or "").strip().lower())
+    return _CODE_SURFACE_EFFORT_ALIASES.get(key)
+
+
+_CODE_SURFACE_LABEL_RE = re.compile(
+    r"^\s*Model:\s*(?P<family>.+?)\s+"
+    r"(?P<effort>Low|Medium|High|Extra(?:[\s-]+High)?|Max)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _parse_code_surface_model_label(label: str | None) -> dict[str, str] | None:
+    """Parse ``Model: {family} {effort}`` from the /code control's aria-label."""
+    m = _CODE_SURFACE_LABEL_RE.match(label or "")
+    if not m:
+        return None
+    raw = m.group("effort")
+    return {
+        "family": m.group("family").strip(),
+        "effort": _code_surface_effort_rung(raw) or raw.strip(),
+    }
+
+
 async def _read_code_surface_model_label(page: Page) -> str:
     """Read the model the /code UI exposes (no chat picker dropdown on this surface)."""
-    btn = page.locator(_CODE_SURFACE_MODEL_BUTTON_SEL)
+    btn = page.locator(await _code_surface_model_button_sel(page))
     if await btn.count():
         label = (
             await btn.first.get_attribute("aria-label") or await btn.first.inner_text()
@@ -998,7 +1067,9 @@ async def _code_surface_failure_evidence(
     chip, chip_err = await safe_field(
         "chip_label", _read_code_surface_model_label(page)
     )
-    trigger = await locator_trigger_evidence(page, _CODE_SURFACE_MODEL_BUTTON_SEL)
+    trigger = await locator_trigger_evidence(
+        page, await _code_surface_model_button_sel(page)
+    )
     evidence = await build_step_failure_evidence(
         page,
         chip_label=chip if isinstance(chip, str) else "",
@@ -1030,18 +1101,102 @@ async def _close_menus_into(page: Page, close_out: dict | None) -> None:
         close_out["menu_close_error"] = close.last_error or "menu_close_failed"
 
 
+# Click the effort rung by its visible text in the submenu (the last
+# ``role=menu``; the model menu is the first). Rows carry no aria-label.
+_CODE_SURFACE_CLICK_EFFORT_JS = """(rung) => {
+  const menus = [...document.querySelectorAll('[role="menu"]')];
+  if (menus.length < 2) return { clicked: false, options: [] };
+  const sub = menus[menus.length - 1];
+  const want = String(rung || '').trim().toLowerCase();
+  const options = [];
+  for (const el of sub.querySelectorAll('[role="menuitemradio"]')) {
+    const raw = (el.innerText || el.textContent || '').trim();
+    const text = (raw.split(/\\n/).map((s) => s.trim()).filter(Boolean)[0] || '');
+    options.push(text);
+    if (text.toLowerCase() === want) {
+      el.click();
+      return { clicked: true, options };
+    }
+  }
+  return { clicked: false, options };
+}"""
+
+
+async def _safe_locator_hover(
+    locator, *, timeout: int = PICKER_CLICK_TIMEOUT_MS
+) -> None:
+    """Hover the first match under a native timeout and an outer guard."""
+    if not await locator_count(locator, what="hover_target_count"):
+        raise RuntimeError("picker_hover_locator_missing")
+    await bounded(
+        locator.first.hover(force=True, timeout=timeout),
+        timeout_ms=timeout + 100,
+        what="hover",
+    )
+
+
+async def _hover_open_submenu(
+    page: Page,
+    *,
+    hover: Callable[[], Awaitable[None]],
+    ready: Callable[[], Awaitable[bool]],
+    deadline_ms: int = PICKER_STEP_DEADLINE_MS,
+    max_hovers: int = 3,
+) -> PollResult:
+    """Hover, then poll ``ready`` for a reveal window; re-hover at most ``max_hovers``.
+
+    Live /code opens the Effort submenu about 400 ms after hover; a click on
+    the row does not open it. ``act_clicks`` counts hovers sent.
+    """
+    t0 = time.monotonic()
+    attempts = 0
+    hovers = 0
+    last_error: str | None = None
+
+    def _elapsed() -> int:
+        return int((time.monotonic() - t0) * 1000)
+
+    while True:
+        try:
+            await hover()
+            hovers += 1
+        except Exception as exc:
+            last_error = str(exc) or type(exc).__name__
+        remaining = max(deadline_ms - _elapsed(), 0)
+        poll = await poll_step(
+            page,
+            ready=ready,
+            act=None,
+            max_acts=0,
+            deadline_ms=min(2 * PICKER_HOVER_REVEAL_MS, remaining),
+            interval_ms=PICKER_POLL_INTERVAL_MS,
+        )
+        attempts += poll.attempts
+        if poll.last_error:
+            last_error = poll.last_error
+        if poll.ok:
+            return PollResult(True, _elapsed(), attempts, hovers, last_error)
+        if _elapsed() >= deadline_ms or hovers >= max_hovers:
+            return PollResult(
+                False, _elapsed(), attempts, hovers, last_error or "submenu_not_open"
+            )
+
+
 async def _code_surface_set_effort_from_menu(
     page: Page, effort: str, *, close_out: dict | None = None
 ) -> tuple[bool, PollResult | None]:
-    """Use the /code model flyout ``Effort`` row (R24 probe: menuitem + submenu).
+    """Set effort through the /code model menu's ``Effort`` row.
 
-    Clicks the effort radio, polls the toolbar label until it shows that
-    effort, then closes the menu. ``False`` with the failing step's poll when
-    the menu, the row, the option or the label never arrives. When
-    *close_out* is given, the final menu close records ``menu_closed`` (and
-    ``menu_close_error``) in it.
+    Opens the model menu, HOVERS ``Effort`` (a click does not open it), polls
+    for a second ``role=menu``, clicks the rung whose visible text matches
+    (Low, Medium, High, Extra, Max), reads the control label back (reported,
+    not gated), then closes with Escape until no menu remains. ``False`` with
+    the failing step's poll when the menu, the row, the submenu or the rung
+    never arrives. When *close_out* is given, the final menu close records
+    ``menu_closed`` (and ``menu_close_error``) in it, and the readback lands
+    in ``effort_readback``.
     """
-    token = (effort or "").strip().title()
+    token = _code_surface_effort_rung(effort)
     if not token:
         return False, None
     opened, open_poll = await _open_code_surface_model_menu(page)
@@ -1065,38 +1220,40 @@ async def _code_surface_set_effort_from_menu(
         await _close_menus_into(page, close_out)
         return False, row_poll
 
-    opt = page.get_by_role("menuitemradio", name=token, exact=False)
-    submenu_present = await menu_content_grew(page)
+    menus = page.locator('[role="menu"]')
 
-    async def _effort_opt_ready() -> bool:
-        return bool(await locator_count(opt, what="effort_option_count"))
+    async def _submenu_ready() -> bool:
+        return await locator_count(menus, what="menu_count") >= 2
 
-    async def _effort_row_state() -> bool | None:
-        return await trigger_open_state(item)
+    async def _hover_effort() -> None:
+        await _safe_locator_hover(item)
 
-    async def _click_effort_row() -> None:
-        await safe_locator_click(item)
-
-    submenu_poll = await open_toggle_step(
-        page,
-        is_ready=_effort_opt_ready,
-        trigger_state=_effort_row_state,
-        content_present=submenu_present,
-        click=_click_effort_row,
+    submenu_poll = await _hover_open_submenu(
+        page, hover=_hover_effort, ready=_submenu_ready
     )
     if not submenu_poll.ok:
         await _close_menus_into(page, close_out)
         return False, submenu_poll
     try:
-        await safe_locator_click(opt)
+        picked = await bounded(
+            page.evaluate(_CODE_SURFACE_CLICK_EFFORT_JS, token),
+            timeout_ms=PICKER_CLICK_TIMEOUT_MS,
+            what="effort_radio_click",
+        )
     except Exception as exc:
+        picked = {"clicked": False, "error": str(exc) or type(exc).__name__}
+    if not (isinstance(picked, dict) and picked.get("clicked") is True):
+        options = picked.get("options") if isinstance(picked, dict) else None
+        error = (picked.get("error") if isinstance(picked, dict) else None) or (
+            f"effort_rung_missing:{token}:options={options!r}"
+        )
         await _close_menus_into(page, close_out)
         return False, PollResult(
             False,
             submenu_poll.elapsed_ms,
             submenu_poll.attempts,
             submenu_poll.act_clicks,
-            str(exc) or type(exc).__name__,
+            error,
         )
     wanted = token.lower()
     settle = await poll_label(
@@ -1105,12 +1262,18 @@ async def _code_surface_set_effort_from_menu(
         accept=lambda label: _effort_token_from_code_toolbar(label) == wanted,
     )
     await _close_menus_into(page, close_out)
-    return settle.ok, settle.poll
+    if close_out is not None:
+        close_out["effort_readback"] = _parse_code_surface_model_label(settle.label)
+    return True, settle.poll
 
 
 async def _open_code_surface_model_menu(page: Page) -> tuple[bool, PollResult]:
-    """Open the /code model menu; ready when a ``role=menu`` is attached."""
-    btn = page.locator(_CODE_SURFACE_MODEL_BUTTON_SEL)
+    """Open the /code model menu; ready when a ``role=menu`` is attached.
+
+    Live /code opens ONE menu (four text-only model radios, an ``Effort`` row,
+    ``More models``, a fast-mode checkbox); no second menu is expected here.
+    """
+    btn = page.locator(await _code_surface_model_button_sel(page))
     try:
         present = bool(await locator_count(btn, what="model_button_count"))
     except Exception as exc:
@@ -1299,9 +1462,14 @@ async def _apply_code_surface_model_picker(
             else:
                 effort_body = await close_menus_on_failure(page, effort_body)
             return await _code_surface_failure_evidence(page, effort_body, effort_poll)
-    # Menus are closed; the verdict is this poll's label, not a second read.
+    # Menus are closed. Read the control's aria-label back and report the
+    # parsed ``Model: {family} {effort}``. An unreadable (empty or ``unknown``)
+    # readback fails closed here, since the pre-send assert defers on it; a
+    # readable mismatch is reported and fails at
+    # ``_assert_code_surface_model_before_send``.
     verdict = await poll_label(page, read=_read_label, accept=_label_ok)
-    if not verdict.ok:
+    readback_label = verdict.label or await _code_surface_chip(page)
+    if not verdict.ok and _code_surface_label_unreadable(readback_label):
         return await _code_surface_failure_evidence(
             page,
             await close_menus_on_failure(
@@ -1311,7 +1479,7 @@ async def _apply_code_surface_model_picker(
                     "step": "code_surface_model_pick_unverified",
                     "requested": verify_req,
                     "before": before,
-                    "after": verdict.label,
+                    "after": readback_label,
                 },
             ),
             verdict.poll,
@@ -1320,8 +1488,10 @@ async def _apply_code_surface_model_picker(
         "ok": True,
         "step": "code_surface_model_picked",
         "requested": verify_req,
-        "current_model": verdict.label,
+        "current_model": readback_label,
         "matched": matched,
+        "readback": _parse_code_surface_model_label(readback_label),
+        "readback_ok": verdict.ok,
     }
 
 
@@ -1528,6 +1698,21 @@ async def project_ask_on_page(
                 delete_after=None,
                 error=f"model select failed: {model_info}",
             )
+        if model_info.get("step") == "code_surface_page_model":
+            try:
+                _assert_code_surface_model_before_send(model, model_info)
+            except RuntimeError as exc:
+                return ProjectAskResult(
+                    ok=False,
+                    body="",
+                    url=page.url,
+                    project_uuid=project_uuid,
+                    project_url=dest,
+                    model=model_info,
+                    body_len=0,
+                    delete_after=None,
+                    error=str(exc),
+                )
         probe = ReplyAnchor(anchor_marker(prompt))
         anchor = probe.after(
             await harvest_assistant(page, min_msg_chars=10, anchor=probe)

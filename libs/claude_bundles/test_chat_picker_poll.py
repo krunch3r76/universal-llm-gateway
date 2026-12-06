@@ -750,7 +750,9 @@ class _PickerDom:
                 return "true" if self.flyout_open else "false"
             return None
 
-        return self._loc(lambda: self.menu_open, click=_open, hover=_open, attrs=_attrs)
+        # Live /code (2026-12-06): the Effort submenu opens on hover only.
+        click = None if self.surface == "code" else _open
+        return self._loc(lambda: self.menu_open, click=click, hover=_open, attrs=_attrs)
 
     def _effort_option(self, matches) -> MagicMock:
         def _hits() -> list[str]:
@@ -770,6 +772,14 @@ class _PickerDom:
         page.keyboard.press = AsyncMock(side_effect=_press)
 
         async def _evaluate(script: str, arg: object | None = None) -> object:
+            if isinstance(arg, str):
+                # /code effort rung click by visible text in the submenu.
+                if not self.flyout_open:
+                    return {"clicked": False, "options": []}
+                hits = [e for e in _EFFORTS if e.lower() == arg.strip().lower()]
+                if hits:
+                    self._pick_effort(hits[0])
+                return {"clicked": bool(hits), "options": list(_EFFORTS)}
             if isinstance(arg, dict):
                 return self._click_radio(arg)
             if isinstance(arg, int):
@@ -904,14 +914,16 @@ async def test_code_surface_effort_waits_for_label_before_closing(
 
 
 @pytest.mark.asyncio
-async def test_code_surface_effort_label_never_updates_fails_with_evidence() -> None:
+async def test_code_surface_effort_label_never_updates_is_reported_not_gated() -> None:
+    """The /code readback is reported, not a gate (2026-12-06 live read)."""
     dom = _PickerDom(
         surface="code", family="Fable 5.2", effort="Medium", effort_delay_ms=None
     )
     result = await _apply_code_surface_model_picker(dom.page, "fable-5.2-high")
-    assert result["step"] == "code_surface_effort_menu_failed"
-    assert result["effort"] == "high"
-    _assert_failure_evidence(result)
+    assert result["ok"] is True
+    assert result["step"] == "code_surface_model_picked"
+    assert result["readback"] == {"family": "Fable 5.2", "effort": "Medium"}
+    assert result["readback_ok"] is False
 
 
 @pytest.mark.asyncio
@@ -1210,13 +1222,14 @@ async def _b1_code_effort_menu_failed(close: AsyncMock) -> dict:
 
 
 async def _b1_code_verdict_unverified(close: AsyncMock) -> dict:
+    # Mechanical pick and effort succeed; the final readback is unreadable.
     return await _run_code(
         _code_patches(
             close,
             rows=["Sonnet 5.5"],
             labels=[
                 _label(True, "Model: Sonnet 5.5 High"),
-                _label(False, "Model: Sonnet 5.5 High"),
+                _label(False, ""),
             ],
             set_effort=AsyncMock(return_value=(True, None)),
         ),
@@ -1294,6 +1307,83 @@ async def test_picker_failure_paths_report_menu_close_result(
         assert "menu_close_error" not in result
     else:
         assert result["menu_close_error"] == _CLOSE_ERROR
+
+
+@pytest.mark.parametrize("readback", ["", "unknown"], ids=["empty", "unknown"])
+@pytest.mark.asyncio
+async def test_code_surface_unreadable_readback_fails_pick_closed(
+    readback: str,
+) -> None:
+    """B4: an unreadable label after a mechanical pick fails closed at the pick."""
+    close = _fake_close(True)
+    result = await _run_code(
+        _code_patches(
+            close,
+            rows=["Sonnet 5.5"],
+            labels=[
+                _label(True, "Model: Sonnet 5.5 High"),
+                _label(False, readback),
+            ],
+            set_effort=AsyncMock(return_value=(True, None)),
+        ),
+        "sonnet-5.5-medium",
+    )
+    assert result["ok"] is False
+    assert result["step"] == "code_surface_model_pick_unverified"
+    assert result["after"] == readback
+
+
+@pytest.mark.asyncio
+async def test_code_surface_stale_readable_label_fails_closed_at_assert() -> None:
+    """B3: a readable stale label passes the pick, then fails the pre-send assert."""
+    from claude_bundles.project_ask import _assert_code_surface_model_before_send
+
+    close = _fake_close(True)
+    pick = await _run_code(
+        _code_patches(
+            close,
+            rows=["Sonnet 5.5"],
+            labels=[
+                _label(True, "Model: Sonnet 5.5 High"),
+                _label(False, "Model: Sonnet 5.5 High"),
+            ],
+            set_effort=AsyncMock(return_value=(True, None)),
+        ),
+        "sonnet-5.5-medium",
+    )
+    assert pick["ok"] is True
+    assert pick["readback_ok"] is False
+    label = pick["current_model"]
+    with pytest.raises(RuntimeError, match="model attestation mismatch"):
+        _assert_code_surface_model_before_send(
+            "sonnet-5.5-medium",
+            {
+                "step": "code_surface_page_model",
+                "model_ran": label,
+                "current_model": label,
+            },
+        )
+
+
+@pytest.mark.asyncio
+async def test_code_surface_matching_readback_passes_pick() -> None:
+    """B4: a readable, matching label still passes the pick."""
+    close = _fake_close(True)
+    result = await _run_code(
+        _code_patches(
+            close,
+            rows=["Sonnet 5.5"],
+            labels=[
+                _label(True, "Model: Sonnet 5.5 Medium"),
+                _label(True, "Model: Sonnet 5.5 Medium"),
+            ],
+            set_effort=AsyncMock(return_value=(True, None)),
+        ),
+        "sonnet-5.5-medium",
+    )
+    assert result["ok"] is True
+    assert result["step"] == "code_surface_model_picked"
+    assert result["readback_ok"] is True
 
 
 @pytest.mark.asyncio
