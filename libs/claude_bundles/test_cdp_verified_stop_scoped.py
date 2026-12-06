@@ -244,6 +244,35 @@ def test_scoped_host_stop_reaches_child_exec_shim(
             proc.wait(timeout=5)
 
 
+def test_verified_stop_legacy_path_env_off_and_null_ticks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from claude_bundles import cdp_registry as reg
+
+    killed: list[int] = []
+    monkeypatch.setattr(reg, "_kill_listener", killed.append)
+
+    row_null_ticks = {
+        "registration_id": "legacy-null-ticks",
+        "port": 9227,
+        "chrome_pid": 4242,
+        "root_starttime_ticks": None,
+    }
+    assert cdp_lane.verified_stop(row_null_ticks) == "legacy"
+    assert killed == [9227]
+
+    killed.clear()
+    monkeypatch.setenv("ULG_CDP_VERIFIED_STOP", "0")
+    row_with_ticks = {
+        "registration_id": "legacy-env-off",
+        "port": 9228,
+        "chrome_pid": 4242,
+        "root_starttime_ticks": 99,
+    }
+    assert cdp_lane.verified_stop(row_with_ticks) == "legacy"
+    assert killed == [9228]
+
+
 def test_verified_stop_never_returns_signals_only() -> None:
     proc = subprocess.Popen(
         ["sleep", "60"],
