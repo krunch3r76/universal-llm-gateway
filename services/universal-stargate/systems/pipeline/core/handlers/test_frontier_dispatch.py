@@ -438,6 +438,49 @@ async def test_handler_anthropic_refusal_raises_not_completed(
     assert "pipeline.frontier.dispatch.completed" not in signals
 
 
+@pytest.mark.asyncio
+async def test_handler_anthropic_refusal_on_synthesis_raises_after_exhausted(
+    handler: FrontierDispatchHandler,
+    monkeypatch: pytest.MonkeyPatch,
+    published_events: list[Any],
+) -> None:
+    """RB3 (synthesis path): exhausted + typed refusal publishes Exhausted, then raises."""
+    notice = (
+        "[Anthropic refusal] The model refused this request "
+        "(block_reason=anthropic_refusal)."
+    )
+
+    async def fake_loop(**_k: Any) -> _FakeLoopResult:
+        return _FakeLoopResult(
+            content=notice,
+            exhausted=True,
+            turns_used=16,
+            provider="anthropic",
+            finish_reason="refusal",
+            block_reason="anthropic_refusal",
+            error=NativeLoopError(
+                code="anthropic_refusal",
+                retryable=False,
+                provider="anthropic",
+                message=notice,
+            ),
+        )
+
+    monkeypatch.setattr(fd_native_mod, "run_native_tool_loop", fake_loop)
+
+    step = _FakeStep()
+    context = _make_context(options={"model": "anthropic/claude-fable-5-2"})
+
+    with pytest.raises(FrontierDispatchRefusedError) as exc_info:
+        await handler.execute(step, context)
+
+    assert exc_info.value.retryable is False
+    assert exc_info.value.to_dict()["code"] == "anthropic_refusal"
+    signals = [e.signal for e in published_events]
+    assert "pipeline.frontier.dispatch.exhausted" in signals
+    assert "pipeline.frontier.dispatch.completed" not in signals
+
+
 def test_tool_event_translation_produces_frontier_signals(
     published_events: list[Any],
 ) -> None:
