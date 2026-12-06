@@ -59,7 +59,9 @@ def test_match_model_request_discovers_sonnet_without_allowlist() -> None:
 def test_prediction_list_is_try_first_not_availability_gate() -> None:
     """Predicted labels cover common SKUs; unknown names still discover via UI."""
     assert match_model_request("sonnet-5", list(PREDICTED_MODEL_LABELS)) == "Sonnet 5"
-    assert match_model_request("sonnet-5.5", list(PREDICTED_MODEL_LABELS)) == "Sonnet 5.5"
+    assert (
+        match_model_request("sonnet-5.5", list(PREDICTED_MODEL_LABELS)) == "Sonnet 5.5"
+    )
     assert match_model_request("opus-5", list(PREDICTED_MODEL_LABELS)) == "Opus 5"
     assert match_model_request("opus-5.5", list(PREDICTED_MODEL_LABELS)) == "Opus 5.5"
     assert "Opus 5.5" in PREDICTED_MODEL_LABELS
@@ -244,11 +246,11 @@ async def test_click_family_radio_picks_name_not_parent() -> None:
     ]
     clicks: list[int] = []
 
-    async def _evaluate(_script: str, arg: int | None = None) -> object:
+    async def _evaluate(_script: str, arg: dict | None = None) -> object:
         if arg is None:
             return rows
-        clicks.append(arg)
-        return True
+        clicks.append(arg["index"])
+        return rows[arg["index"]]["own"] == arg["own"]
 
     page = AsyncMock()
     page.evaluate = AsyncMock(side_effect=_evaluate)
@@ -258,9 +260,7 @@ async def test_click_family_radio_picks_name_not_parent() -> None:
     assert clicks == [2]
 
 
-_SPECIMEN_40857_SONNET = (
-    "Sonnet 5.5Most efficient for simpler tasks\ue03b"
-)
+_SPECIMEN_40857_SONNET = "Sonnet 5.5Most efficient for simpler tasks\ue03b"
 
 
 @pytest.mark.offline
@@ -273,12 +273,12 @@ async def test_discover_and_click_named_radio_when_family_prefer_misses() -> Non
     ]
     clicks: list[int] = []
 
-    async def _evaluate(script: str, arg: int | None = None) -> object:
+    async def _evaluate(script: str, arg: dict | None = None) -> object:
         if arg is None:
             return rows
-        if isinstance(arg, int):
-            clicks.append(arg)
-            return True
+        if isinstance(arg, dict):
+            clicks.append(arg["index"])
+            return rows[arg["index"]]["own"] == arg["own"]
         return True
 
     page = AsyncMock()

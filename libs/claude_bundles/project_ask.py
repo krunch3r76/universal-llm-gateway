@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 from chat_harvest.chrome import strip_chrome
 
 from claude_bundles.chat_model_match import (
+    family_attested,
     index_for_named_radio,
     match_model_request,
     normalize_picker_request,
@@ -41,6 +42,27 @@ from claude_bundles.chat_model_select import (
     parse_model_request,
     picker_attests_request,
     select_model,
+)
+from claude_bundles.chat_picker_poll import (
+    PICKER_POLL_INTERVAL_MS,
+    PICKER_STEP_DEADLINE_MS,
+    PollResult,
+    bounded,
+    build_step_failure_evidence,
+    click_radio_by_identity,
+    close_menus_on_failure,
+    close_menus_step,
+    locator_count,
+    locator_trigger_evidence,
+    menu_content_count,
+    menu_content_grew,
+    merge_poll_failure,
+    open_toggle_step,
+    poll_label,
+    poll_step,
+    safe_field,
+    safe_locator_click,
+    trigger_open_state,
 )
 from claude_bundles.chat_reply_wait import (
     HarvestIncompleteError,
@@ -923,6 +945,15 @@ async def _read_code_surface_model_label(page: Page) -> str:
     return (await current_model_label(page)).strip()
 
 
+async def _code_surface_chip(page: Page) -> str:
+    """Bounded /code chip read for picker steps; an unreadable chip reads as empty."""
+    try:
+        label = await bounded(_read_code_surface_model_label(page), what="chip_label")
+    except Exception:
+        return ""
+    return str(label or "").strip()
+
+
 _CODE_SURFACE_MENU_LIST_RADIOS_JS = """() => {
   const menu = document.querySelector('[role="menu"]');
   if (!menu) return [];
@@ -940,20 +971,12 @@ _CODE_SURFACE_MENU_LIST_RADIOS_JS = """() => {
   }));
 }"""
 
-_CODE_SURFACE_MENU_CLICK_RADIO_JS = """(index) => {
-  const menu = document.querySelector('[role="menu"]');
-  if (!menu) return false;
-  const radios = [...menu.querySelectorAll('[role="menuitemradio"]')];
-  const el = radios[index];
-  if (!el) return false;
-  el.click();
-  return true;
-}"""
-
 
 async def _code_surface_menu_radio_rows(page: Page) -> list[dict[str, str]]:
     """``menuitemradio`` rows scoped to the open /code ``role=menu`` flyout."""
-    raw = await page.evaluate(_CODE_SURFACE_MENU_LIST_RADIOS_JS)
+    raw = await bounded(
+        page.evaluate(_CODE_SURFACE_MENU_LIST_RADIOS_JS), what="code_menu_rows"
+    )
     rows: list[dict[str, str]] = []
     for item in raw or []:
         if not isinstance(item, dict):
@@ -967,36 +990,160 @@ async def _code_surface_menu_radio_rows(page: Page) -> list[dict[str, str]]:
     return rows
 
 
-async def _code_surface_set_effort_from_menu(page: Page, effort: str) -> bool:
-    """Use the /code model flyout ``Effort`` row (R24 probe: menuitem + submenu)."""
+async def _code_surface_failure_evidence(
+    page: Page,
+    body: dict,
+    poll: PollResult | None,
+) -> dict:
+    chip, chip_err = await safe_field(
+        "chip_label", _read_code_surface_model_label(page)
+    )
+    trigger = await locator_trigger_evidence(page, _CODE_SURFACE_MODEL_BUTTON_SEL)
+    evidence = await build_step_failure_evidence(
+        page,
+        chip_label=chip if isinstance(chip, str) else "",
+        chip_label_error=chip_err,
+        trigger_evidence=trigger,
+    )
+    if poll is not None:
+        return merge_poll_failure(body, poll, evidence)
+    merged = dict(body)
+    merged.update(evidence)
+    merged.setdefault("elapsed_ms", 0)
+    merged.setdefault("attempts", 0)
+    step = body.get("step")
+    if step is not None:
+        merged["step"] = step
+    return merged
+
+
+async def _close_menus_into(page: Page, close_out: dict | None) -> None:
+    """Close menus; record ``menu_closed`` / ``menu_close_error`` in *close_out*.
+
+    Same keys and shape as ``close_menus_on_failure``.
+    """
+    close = await close_menus_step(page)
+    if close_out is None:
+        return
+    close_out["menu_closed"] = close.ok
+    if not close.ok:
+        close_out["menu_close_error"] = close.last_error or "menu_close_failed"
+
+
+async def _code_surface_set_effort_from_menu(
+    page: Page, effort: str, *, close_out: dict | None = None
+) -> tuple[bool, PollResult | None]:
+    """Use the /code model flyout ``Effort`` row (R24 probe: menuitem + submenu).
+
+    Clicks the effort radio, polls the toolbar label until it shows that
+    effort, then closes the menu. ``False`` with the failing step's poll when
+    the menu, the row, the option or the label never arrives. When
+    *close_out* is given, the final menu close records ``menu_closed`` (and
+    ``menu_close_error``) in it.
+    """
     token = (effort or "").strip().title()
     if not token:
-        return False
-    if not await _open_code_surface_model_menu(page):
-        return False
+        return False, None
+    opened, open_poll = await _open_code_surface_model_menu(page)
+    if not opened:
+        # A half-mounted menu may remain (B3).
+        await _close_menus_into(page, close_out)
+        return False, open_poll
+
     item = page.get_by_role("menuitem", name="Effort", exact=False)
-    if not await item.count():
-        await page.keyboard.press("Escape")
-        return False
-    await item.first.click()
-    await page.wait_for_timeout(400)
+
+    async def _effort_row_ready() -> bool:
+        return bool(await locator_count(item, what="effort_row_count"))
+
+    row_poll = await poll_step(
+        page,
+        ready=_effort_row_ready,
+        act=None,
+        max_acts=0,
+    )
+    if not row_poll.ok:
+        await _close_menus_into(page, close_out)
+        return False, row_poll
+
     opt = page.get_by_role("menuitemradio", name=token, exact=False)
-    if not await opt.count():
-        await page.keyboard.press("Escape")
-        return False
-    await opt.first.click(force=True)
-    await page.wait_for_timeout(400)
-    await page.keyboard.press("Escape")
-    return True
+    submenu_present = await menu_content_grew(page)
+
+    async def _effort_opt_ready() -> bool:
+        return bool(await locator_count(opt, what="effort_option_count"))
+
+    async def _effort_row_state() -> bool | None:
+        return await trigger_open_state(item)
+
+    async def _click_effort_row() -> None:
+        await safe_locator_click(item)
+
+    submenu_poll = await open_toggle_step(
+        page,
+        is_ready=_effort_opt_ready,
+        trigger_state=_effort_row_state,
+        content_present=submenu_present,
+        click=_click_effort_row,
+    )
+    if not submenu_poll.ok:
+        await _close_menus_into(page, close_out)
+        return False, submenu_poll
+    try:
+        await safe_locator_click(opt)
+    except Exception as exc:
+        await _close_menus_into(page, close_out)
+        return False, PollResult(
+            False,
+            submenu_poll.elapsed_ms,
+            submenu_poll.attempts,
+            submenu_poll.act_clicks,
+            str(exc) or type(exc).__name__,
+        )
+    wanted = token.lower()
+    settle = await poll_label(
+        page,
+        read=lambda: _read_code_surface_model_label(page),
+        accept=lambda label: _effort_token_from_code_toolbar(label) == wanted,
+    )
+    await _close_menus_into(page, close_out)
+    return settle.ok, settle.poll
 
 
-async def _open_code_surface_model_menu(page: Page) -> bool:
+async def _open_code_surface_model_menu(page: Page) -> tuple[bool, PollResult]:
+    """Open the /code model menu; ready when a ``role=menu`` is attached."""
     btn = page.locator(_CODE_SURFACE_MODEL_BUTTON_SEL)
-    if not await btn.count():
-        return False
-    await btn.first.click()
-    await page.wait_for_timeout(600)
-    return await page.locator('[role="menu"]').count() > 0
+    try:
+        present = bool(await locator_count(btn, what="model_button_count"))
+    except Exception as exc:
+        return False, PollResult(False, 0, 0, 0, str(exc) or type(exc).__name__)
+    if not present:
+        return False, PollResult(False, 0, 0, 0, None)
+
+    menu = page.locator('[role="menu"]')
+
+    async def _menu_ready() -> bool:
+        return bool(await locator_count(menu, what="menu_count"))
+
+    async def _content_present() -> bool:
+        return await menu_content_count(page) > 0
+
+    async def _button_state() -> bool | None:
+        return await trigger_open_state(btn)
+
+    async def _click_model() -> None:
+        await safe_locator_click(btn)
+
+    async def _recovery() -> None:
+        await page.keyboard.press("Escape")
+
+    poll = await open_toggle_step(
+        page,
+        is_ready=_menu_ready,
+        trigger_state=_button_state,
+        content_present=_content_present,
+        click=_click_model,
+        recovery_before_reclick=_recovery,
+    )
+    return poll.ok, poll
 
 
 async def _apply_code_surface_model_picker(
@@ -1018,7 +1165,10 @@ async def _apply_code_surface_model_picker(
         )
         return label_satisfies_request(verify_req, label, effort=check)
 
-    before = await _read_code_surface_model_label(page) or ""
+    def _read_label():
+        return _read_code_surface_model_label(page)
+
+    before = await _code_surface_chip(page)
     if before and _label_ok(before):
         return {
             "ok": True,
@@ -1026,14 +1176,38 @@ async def _apply_code_surface_model_picker(
             "requested": verify_req,
             "current_model": before,
         }
-    if not await _open_code_surface_model_menu(page):
-        return {
-            "ok": False,
-            "step": "code_surface_model_button_missing",
-            "requested": verify_req,
-            "before": before,
-        }
-    rows = await _code_surface_menu_radio_rows(page)
+    opened, open_poll = await _open_code_surface_model_menu(page)
+    if not opened:
+        # A half-mounted menu may remain (B3).
+        return await _code_surface_failure_evidence(
+            page,
+            await close_menus_on_failure(
+                page,
+                {
+                    "ok": False,
+                    "step": "code_surface_model_button_missing",
+                    "requested": verify_req,
+                    "before": before,
+                },
+            ),
+            open_poll,
+        )
+
+    rows: list[dict[str, str]] = []
+
+    async def _rows_ready() -> bool:
+        nonlocal rows
+        rows = await _code_surface_menu_radio_rows(page)
+        return bool(rows)
+
+    rows_poll = await poll_step(
+        page,
+        ready=_rows_ready,
+        act=None,
+        max_acts=0,
+        deadline_ms=PICKER_STEP_DEADLINE_MS,
+        interval_ms=PICKER_POLL_INTERVAL_MS,
+    )
     available = [
         radio_own_name(str(row.get("own") or ""))
         for row in rows
@@ -1041,58 +1215,112 @@ async def _apply_code_surface_model_picker(
     ]
     matched = match_model_request(menu_family, available)
     if not matched:
-        await page.keyboard.press("Escape")
-        return {
-            "ok": False,
-            "step": "code_surface_model_not_in_menu",
-            "requested": menu_family,
-            "available_models": available,
-        }
-    radio_index = index_for_named_radio(rows, matched)
-    if radio_index is None:
-        radio_index = prefer_model_name_index(menu_family, rows)
-    if radio_index is None:
-        await page.keyboard.press("Escape")
-        return {
+        fail_poll = rows_poll if not rows_poll.ok else open_poll
+        return await _code_surface_failure_evidence(
+            page,
+            await close_menus_on_failure(
+                page,
+                {
+                    "ok": False,
+                    "step": "code_surface_model_not_in_menu",
+                    "requested": menu_family,
+                    "available_models": available,
+                },
+            ),
+            fail_poll,
+        )
+
+    def _pick_radio(menu_rows: list[dict[str, str]]) -> int | None:
+        index = index_for_named_radio(menu_rows, matched)
+        if index is None:
+            index = prefer_model_name_index(menu_family, menu_rows)
+        return index
+
+    async def _reread_rows() -> list[dict[str, str]]:
+        return await _code_surface_menu_radio_rows(page)
+
+    # Clicked by identity at click time; a re-render re-reads, never a stale index.
+    clicked_row, click_poll = await click_radio_by_identity(
+        page,
+        read_rows=_reread_rows,
+        pick=_pick_radio,
+        scoped=True,
+        initial_rows=rows,
+    )
+    if clicked_row is None:
+        body: dict[str, Any] = {
             "ok": False,
             "step": "code_surface_model_radio_missing",
             "requested": verify_req,
             "matched": matched,
         }
-    clicked = await page.evaluate(_CODE_SURFACE_MENU_CLICK_RADIO_JS, radio_index)
-    if clicked is not True:
-        await page.keyboard.press("Escape")
-        return {
-            "ok": False,
-            "step": "code_surface_model_radio_missing",
-            "requested": verify_req,
-            "matched": matched,
-        }
-    await page.wait_for_timeout(500)
-    await page.keyboard.press("Escape")
-    await page.wait_for_timeout(300)
+        if click_poll.last_error:
+            body["click_error"] = click_poll.last_error
+        body = await close_menus_on_failure(page, body)
+        return await _code_surface_failure_evidence(page, body, rows_poll)
+
+    # End state of the radio click: the toolbar names the family. Effort is
+    # the next step, so it is not part of this poll.
+    picked = await poll_label(
+        page,
+        read=_read_label,
+        accept=lambda label: family_attested(verify_req, label),
+    )
+    if not picked.ok:
+        return await _code_surface_failure_evidence(
+            page,
+            await close_menus_on_failure(
+                page,
+                {
+                    "ok": False,
+                    "step": "code_surface_model_pick_unverified",
+                    "requested": verify_req,
+                    "before": before,
+                    "after": picked.label,
+                },
+            ),
+            picked.poll,
+        )
+    await close_menus_step(page)
     if menu_effort:
-        if not await _code_surface_set_effort_from_menu(page, menu_effort):
-            return {
+        effort_close: dict[str, Any] = {}
+        effort_ok, effort_poll = await _code_surface_set_effort_from_menu(
+            page, menu_effort, close_out=effort_close
+        )
+        if not effort_ok:
+            effort_body: dict[str, Any] = {
                 "ok": False,
                 "step": "code_surface_effort_menu_failed",
                 "requested": verify_req,
                 "effort": menu_effort,
             }
-    after = await _read_code_surface_model_label(page) or ""
-    if not _label_ok(after):
-        return {
-            "ok": False,
-            "step": "code_surface_model_pick_unverified",
-            "requested": verify_req,
-            "before": before,
-            "after": after,
-        }
+            if "menu_closed" in effort_close:
+                effort_body.update(effort_close)
+            else:
+                effort_body = await close_menus_on_failure(page, effort_body)
+            return await _code_surface_failure_evidence(page, effort_body, effort_poll)
+    # Menus are closed; the verdict is this poll's label, not a second read.
+    verdict = await poll_label(page, read=_read_label, accept=_label_ok)
+    if not verdict.ok:
+        return await _code_surface_failure_evidence(
+            page,
+            await close_menus_on_failure(
+                page,
+                {
+                    "ok": False,
+                    "step": "code_surface_model_pick_unverified",
+                    "requested": verify_req,
+                    "before": before,
+                    "after": verdict.label,
+                },
+            ),
+            verdict.poll,
+        )
     return {
         "ok": True,
         "step": "code_surface_model_picked",
         "requested": verify_req,
-        "current_model": after,
+        "current_model": verdict.label,
         "matched": matched,
     }
 
@@ -1178,7 +1406,13 @@ async def _compose_model_selected(
         pick = await _apply_code_surface_model_picker(page, model)
         if not pick.get("ok"):
             return pick
-        model_ran = await _read_code_surface_model_label(page) or "unknown"
+        # The picker's polled verdict label; else one polled, bounded read.
+        model_ran = str(pick.get("current_model") or "").strip()
+        if not model_ran:
+            ran = await poll_label(
+                page, read=lambda: _read_code_surface_model_label(page), accept=bool
+            )
+            model_ran = ran.label or "unknown"
         return {
             "ok": True,
             "step": "code_surface_page_model",

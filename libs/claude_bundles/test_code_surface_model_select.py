@@ -99,7 +99,7 @@ async def test_apply_code_surface_model_picker_clicks_menuitemradio() -> None:
     async def _evaluate(script: str, arg: object | None = None) -> object:
         if arg is None:
             return menu_rows
-        if isinstance(arg, int) and arg == 1:
+        if isinstance(arg, dict) and arg["index"] == 1:
             toolbar["label"] = "Model: Sonnet 5.5 Medium"
             return True
         return False
@@ -107,7 +107,7 @@ async def test_apply_code_surface_model_picker_clicks_menuitemradio() -> None:
     page.evaluate = AsyncMock(side_effect=_evaluate)
     page.get_by_role = MagicMock()
 
-    set_effort = AsyncMock(return_value=True)
+    set_effort = AsyncMock(return_value=(True, None))
     with (
         patch(
             "claude_bundles.project_ask.current_model_label",
@@ -123,7 +123,7 @@ async def test_apply_code_surface_model_picker_clicks_menuitemradio() -> None:
     assert result["ok"] is True
     assert result["step"] == "code_surface_model_picked"
     assert page.evaluate.await_count >= 2
-    set_effort.assert_awaited_once_with(page, "medium")
+    set_effort.assert_awaited_once_with(page, "medium", close_out={})
 
 
 def test_effort_token_from_code_toolbar() -> None:
@@ -191,7 +191,7 @@ async def test_apply_code_surface_picker_fails_when_effort_menu_returns_false() 
     async def _evaluate(script: str, arg: object | None = None) -> object:
         if arg is None:
             return menu_rows
-        if isinstance(arg, int):
+        if isinstance(arg, dict):
             toolbar["label"] = "Model: Opus 5.5 Medium"
             return True
         return False
@@ -206,7 +206,7 @@ async def test_apply_code_surface_picker_fails_when_effort_menu_returns_false() 
         ),
         patch(
             "claude_bundles.project_ask._code_surface_set_effort_from_menu",
-            new=AsyncMock(return_value=False),
+            new=AsyncMock(return_value=(False, None)),
         ),
     ):
         result = await _apply_code_surface_model_picker(page, "opus-5.5-max")
@@ -243,7 +243,7 @@ async def test_apply_code_surface_picker_hyphenated_sonnet_wire() -> None:
     async def _evaluate(script: str, arg: object | None = None) -> object:
         if arg is None:
             return menu_rows
-        if isinstance(arg, int) and arg == 0:
+        if isinstance(arg, dict) and arg["index"] == 0:
             toolbar["label"] = "Model: Sonnet 5.5 Extra High"
             return True
         return False
@@ -258,7 +258,7 @@ async def test_apply_code_surface_picker_hyphenated_sonnet_wire() -> None:
         ),
         patch(
             "claude_bundles.project_ask._code_surface_set_effort_from_menu",
-            new=AsyncMock(return_value=True),
+            new=AsyncMock(return_value=(True, None)),
         ),
     ):
         result = await _apply_code_surface_model_picker(page, "sonnet-5-5")
@@ -377,6 +377,10 @@ async def test_cowork_surface_still_calls_select_model() -> None:
         patch(
             "claude_bundles.project_ask.find_composer",
             new=AsyncMock(return_value=None),
+        ),
+        patch(
+            "claude_bundles.project_ask.picker_attests_request",
+            new=AsyncMock(return_value=False),
         ),
         patch(
             "claude_bundles.project_ask.select_model",

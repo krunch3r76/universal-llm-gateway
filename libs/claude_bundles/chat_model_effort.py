@@ -33,12 +33,30 @@ from claude_bundles.chat_model_match import (
     label_satisfies_request,
     match_effort_qualified_radio,
     parse_model_request,
+    select_no_attest_status,
+)
+from claude_bundles.chat_picker_poll import (
+    PICKER_CLICK_TIMEOUT_MS,
+    PICKER_HOVER_REVEAL_MS,
+    PICKER_POLL_INTERVAL_MS,
+    PICKER_STEP_DEADLINE_MS,
+    PollResult,
+    bounded,
+    close_menus_on_failure,
+    close_menus_step,
+    collect_chat_picker_failure_evidence,
+    locator_count,
+    menu_content_grew,
+    merge_poll_failure,
+    open_toggle_step,
+    poll_step,
+    safe_locator_click,
+    trigger_open_state,
 )
 from claude_bundles.compose_chip_probe import collect_effort_candidates
 
 _EFFORT_ROW = re.compile(r"\bEffort\b", re.I)
-_EFFORT_TRIGGER_RETRIES = 3
-_EFFORT_TRIGGER_POLL_MS = 400
+_EFFORT_TRIGGER_POLL_MS = PICKER_POLL_INTERVAL_MS
 
 
 def _effort_option_pattern(label: str) -> re.Pattern[str]:
@@ -52,29 +70,50 @@ def _effort_option_pattern(label: str) -> re.Pattern[str]:
 
 
 async def _count(locator) -> int:
-    return int(await locator.count()) if locator is not None else 0
+    return await locator_count(locator) if locator is not None else 0
+
+
+async def _find_effort_trigger(page):
+    testid = page.locator('[data-testid="effort-menu-trigger"]')
+    if await _count(testid):
+        return testid, "testid"
+    row = page.locator("[role=menuitem]").filter(has_text=_EFFORT_ROW)
+    if await _count(row):
+        return row, "menuitem"
+    named = page.get_by_role("menuitem", name=_EFFORT_ROW)
+    if await _count(named):
+        return named, "menuitem-name"
+    return None, None
+
+
+async def _effort_trigger_poll(page):
+    """Poll for the Effort trigger. Returns ``(locator, via, poll)``."""
+    found: list = [None, None]
+
+    async def _ready() -> bool:
+        found[0], found[1] = await _find_effort_trigger(page)
+        return found[0] is not None
+
+    poll = await poll_step(
+        page,
+        ready=_ready,
+        act=None,
+        max_acts=0,
+        deadline_ms=PICKER_STEP_DEADLINE_MS,
+        interval_ms=_EFFORT_TRIGGER_POLL_MS,
+    )
+    if poll.ok:
+        return found[0], found[1], poll
+    return None, None, poll
 
 
 async def _effort_trigger(page):
     """Legacy testid, else the Cowork/Chat ``Effort`` menuitem (a:31119).
 
-    Polls briefly (a:31333) — on a freshly re-opened picker the flyout
-    trigger row can mount a beat after the family radios do, the same class
-    of render race ``chat_model_select._open_picker`` already retries for.
+    Polls until deadline — flyout trigger row can mount after family radios.
     """
-    for attempt in range(_EFFORT_TRIGGER_RETRIES):
-        testid = page.locator('[data-testid="effort-menu-trigger"]')
-        if await _count(testid):
-            return testid, "testid"
-        row = page.locator("[role=menuitem]").filter(has_text=_EFFORT_ROW)
-        if await _count(row):
-            return row, "menuitem"
-        named = page.get_by_role("menuitem", name=_EFFORT_ROW)
-        if await _count(named):
-            return named, "menuitem-name"
-        if attempt < _EFFORT_TRIGGER_RETRIES - 1:
-            await page.wait_for_timeout(_EFFORT_TRIGGER_POLL_MS)
-    return None, None
+    trigger, via, _poll = await _effort_trigger_poll(page)
+    return trigger, via
 
 
 async def _effort_radio(page, key: str, testid: str):
@@ -127,63 +166,137 @@ async def _any_effort_radio_visible(page) -> bool:
 
 async def _safe_hover(loc) -> None:
     """Hover the Effort row so a nested flyout can mount (a:31708)."""
-    target = getattr(loc, "first", loc)
-    await target.hover(force=True)
+    await bounded(
+        loc.hover(force=True, timeout=PICKER_CLICK_TIMEOUT_MS),
+        timeout_ms=PICKER_CLICK_TIMEOUT_MS + 100,
+        what="hover",
+    )
 
 
 async def _open_effort_flyout(page, trigger) -> str | None:
-    """Hover, then click only if flyout radios are still absent (a:31708)."""
+    """Hover, poll for the flyout, then click only if it stayed closed (a:31708).
+
+    The hover is an act with its own end-state poll (``PICKER_HOVER_REVEAL_MS``;
+    live reveal is about 140 ms). The click runs under ``open_toggle_step``,
+    so it never lands on a flyout that is open or still mounting.
+    """
     first = trigger.first
-    await _safe_hover(first)
-    if await _any_effort_radio_visible(page):
+    flyout_present = await menu_content_grew(page)
+
+    async def _radios_visible() -> bool:
+        return await _any_effort_radio_visible(page)
+
+    try:
+        await _safe_hover(first)
+    except Exception:
+        pass
+    reveal = await poll_step(
+        page,
+        ready=_radios_visible,
+        act=None,
+        max_acts=0,
+        deadline_ms=PICKER_HOVER_REVEAL_MS,
+        interval_ms=_EFFORT_TRIGGER_POLL_MS,
+    )
+    if reveal.ok:
         return "hover"
-    await first.click(force=True)
-    for attempt in range(_EFFORT_TRIGGER_RETRIES):
-        if await _any_effort_radio_visible(page):
-            return "click"
-        if attempt < _EFFORT_TRIGGER_RETRIES - 1:
-            await _safe_hover(first)
-            await page.wait_for_timeout(_EFFORT_TRIGGER_POLL_MS)
+
+    async def _trigger_state() -> bool | None:
+        return await trigger_open_state(trigger)
+
+    async def _hover_click() -> None:
+        await _safe_hover(first)
+        await safe_locator_click(trigger)
+
+    poll = await open_toggle_step(
+        page,
+        is_ready=_radios_visible,
+        trigger_state=_trigger_state,
+        content_present=flyout_present,
+        click=_hover_click,
+        interval_ms=_EFFORT_TRIGGER_POLL_MS,
+    )
+    if poll.ok:
+        return "click" if poll.act_clicks else "hover"
     return None
 
 
-async def _poll_effort_option(page, key: str, testid: str):
-    """Wait for the flyout radio after the Effort flyout is open."""
-    for attempt in range(_EFFORT_TRIGGER_RETRIES):
-        opt, via = await _effort_option(page, key, testid)
-        if opt is not None:
-            return opt, via
-        if attempt < _EFFORT_TRIGGER_RETRIES - 1:
-            await page.wait_for_timeout(_EFFORT_TRIGGER_POLL_MS)
-    return None, None
+async def _poll_effort_option(page, key: str, testid: str, *, deadline_ms: int):
+    """Wait for the flyout option. Returns ``(locator, via, poll)``."""
+    found: list = [None, None]
+
+    async def _ready() -> bool:
+        found[0], found[1] = await _effort_option(page, key, testid)
+        return found[0] is not None
+
+    poll = await poll_step(
+        page,
+        ready=_ready,
+        act=None,
+        max_acts=0,
+        deadline_ms=deadline_ms,
+        interval_ms=_EFFORT_TRIGGER_POLL_MS,
+    )
+    if poll.ok:
+        return found[0], found[1], poll
+    return None, None, poll
+
+
+async def _effort_failure_body(
+    page, *, step: str, poll: PollResult, extra: dict | None = None
+) -> dict:
+    """Failure body with the failing poll's real stats and DOM evidence."""
+    body: dict = {"ok": False, "step": step}
+    if extra:
+        body.update(extra)
+    evidence = await collect_chat_picker_failure_evidence(page)
+    return merge_poll_failure(body, poll, evidence)
 
 
 async def set_effort(page, level: str) -> dict:
-    """Set Thinking Effort via the open model-picker submenu.
+    """Click a Thinking Effort option in the open model-picker submenu.
 
     Prefers ``effort-menu-trigger`` / ``effort-option-*``. On miss, hovers the
     Effort row (nested flyout) and clicks only if radios are still absent,
     then Low/Medium/High/Extra/Max. Does not click family radios.
+
+    Returns once the option is clicked. The chip is the end state of that
+    click; ``_apply_effort`` polls it before the menu closes. Failure returns
+    leave menus open; the caller closes them (``_apply_effort`` does).
     """
     key = (level or "").strip().lower()
     testid = _effort_testid(key)
     if not testid:
         return {"ok": False, "step": "effort_unknown", "requested": level}
 
-    trigger, trigger_via = await _effort_trigger(page)
+    trigger, trigger_via, trigger_poll = await _effort_trigger_poll(page)
     if trigger is None:
-        return {"ok": False, "step": "effort_trigger_missing"}
+        return await _effort_failure_body(
+            page, step="effort_trigger_missing", poll=trigger_poll
+        )
     flyout_via = await _open_effort_flyout(page, trigger)
-    opt, option_via = await _poll_effort_option(page, key, testid)
+    # A flyout that did not open already spent its deadline on the radios:
+    # one short look for a non-radio option, not a second full wait.
+    opt, option_via, option_poll = await _poll_effort_option(
+        page,
+        key,
+        testid,
+        deadline_ms=PICKER_STEP_DEADLINE_MS if flyout_via else PICKER_HOVER_REVEAL_MS,
+    )
+    option_extra = {"testid": testid, "flyout_via": flyout_via}
     if opt is None:
-        return {
-            "ok": False,
-            "step": "effort_option_missing",
-            "testid": testid,
-            "flyout_via": flyout_via,
-        }
-    await opt.first.click(force=True)
-    await page.wait_for_timeout(800)
+        return await _effort_failure_body(
+            page, step="effort_option_missing", poll=option_poll, extra=option_extra
+        )
+    try:
+        await safe_locator_click(opt)
+    except Exception as exc:
+        return await _effort_failure_body(
+            page,
+            step="effort_option_missing",
+            poll=option_poll,
+            extra={**option_extra, "click_error": str(exc) or type(exc).__name__},
+        )
     return {
         "ok": True,
         "step": "effort_set",
@@ -195,28 +308,46 @@ async def set_effort(page, level: str) -> dict:
     }
 
 
-async def _apply_effort(page, effort: str, *, matched: str | None) -> dict:
-    from claude_bundles.chat_model_select import _open_picker, current_model_label
+async def _apply_effort(
+    page, effort: str, *, matched: str | None, requested: str
+) -> dict:
+    """Reopen the picker, click the effort option, poll the chip, then close.
 
-    await page.keyboard.press("Escape")
-    await page.wait_for_timeout(300)
+    On success the dict carries ``settle`` (``LabelPoll``): whether the chip
+    showed ``requested`` at ``effort`` before the menu was closed.
+    """
+    from claude_bundles.chat_model_select import (
+        _open_picker,
+        _read_chip,
+        _settle_chip,
+    )
+
+    await close_menus_step(page)
     await _open_picker(page)
     effort_result = await set_effort(page, effort)
     if not effort_result.get("ok"):
-        after = await current_model_label(page)
-        return {
+        body = {
             "ok": False,
             "step": "effort_failed",
-            "after": after,
+            "after": await _read_chip(page),
             "effort": effort_result,
             "matched": matched,
             # a:31333 — full DOM census on failure so a recurrence is
             # diagnosable from the failure dump alone, not another live census.
             "candidates": await collect_effort_candidates(page),
         }
-    await page.keyboard.press("Escape")
-    await page.wait_for_timeout(400)
-    return {"ok": True, "effort": effort_result}
+        # The census reads the open menus; then they are closed (B3).
+        return await close_menus_on_failure(page, body)
+    settle = await _settle_chip(
+        page,
+        lambda label: label_satisfies_request(requested, label, effort=effort),
+    )
+    applied = {"ok": True, "effort": effort_result, "settle": settle}
+    if settle.ok:
+        await close_menus_step(page)
+        return applied
+    # Chip never settled: the caller fails, so keep the close result (B1).
+    return await close_menus_on_failure(page, applied)
 
 
 async def _recover_failure_envelope(
@@ -227,8 +358,11 @@ async def _recover_failure_envelope(
     available: list,
     inner_effort: dict | None,
 ) -> dict:
-    """Honest recover-miss dump: keep the real inner step + candidates (a:31534)."""
-    return {
+    """Honest recover-miss dump: keep the real inner step + candidates (a:31534).
+
+    The census reads the open menus; then they are closed (B3).
+    """
+    body = {
         "ok": False,
         "step": "effort_failed",
         "after": await _current_label(page),
@@ -239,12 +373,13 @@ async def _recover_failure_envelope(
         "available_models": available,
         "candidates": await collect_effort_candidates(page),
     }
+    return await close_menus_on_failure(page, body)
 
 
 async def _current_label(page) -> str:
-    from claude_bundles.chat_model_select import current_model_label
+    from claude_bundles.chat_model_select import _read_chip
 
-    return await current_model_label(page)
+    return await _read_chip(page)
 
 
 async def _recover_effort_via_qualified_radio(
@@ -261,16 +396,18 @@ async def _recover_effort_via_qualified_radio(
         _click_radio_named,
         _expand_more_models,
         _open_picker,
-        current_model_label,
+        _settle_chip,
         list_picker_radios,
     )
 
-    await page.keyboard.press("Escape")
-    await page.wait_for_timeout(300)
+    await close_menus_step(page)
     await _open_picker(page)
     if family_nested_in_more_models(family):
         await _expand_more_models(page)
-    available = await list_picker_radios(page)
+    try:
+        available = await list_picker_radios(page)
+    except Exception:
+        available = []
     qualified = match_effort_qualified_radio(family, available, effort=effort)
     if not qualified or await _click_radio_named(page, qualified) is None:
         return await _recover_failure_envelope(
@@ -280,10 +417,12 @@ async def _recover_effort_via_qualified_radio(
             available=available,
             inner_effort=inner_effort,
         )
-    await page.keyboard.press("Escape")
-    await page.wait_for_timeout(400)
-    after = await current_model_label(page)
-    if label_satisfies_request(requested, after, effort=effort):
+    settle = await _settle_chip(
+        page,
+        lambda label: label_satisfies_request(requested, label, effort=effort),
+    )
+    await close_menus_step(page)
+    if settle.ok:
         return {
             "ok": True,
             "step": "recovered_via_qualified_radio",
@@ -292,7 +431,7 @@ async def _recover_effort_via_qualified_radio(
                 "step": "effort_set_via_qualified_radio",
                 "level": effort,
             },
-            "current_model": after,
+            "current_model": settle.label,
             "matched": qualified,
             "available_models": available,
         }
@@ -312,16 +451,22 @@ async def _effort_after_click(
     effort: str | None,
     matched: str | None,
     before: str,
+    after_click: str,
+    path: str = "discover",
+    available: list[str] | None = None,
 ) -> tuple[dict | None, dict | None]:
-    """Skip the effort submenu when the dropdown already attests it (a:30693)."""
-    from claude_bundles.chat_model_select import current_model_label
+    """Apply ``effort`` after the model radio click settled on ``after_click``.
 
+    ``after_click`` is the chip label the selection poll read. When it already
+    attests the effort the submenu is skipped (a:30693). When the effort
+    option was clicked and the chip never showed it, the error is the
+    ``select_no_attest`` status with the poll's stats; ``path`` and
+    ``available`` only fill that status.
+    """
     if not effort:
         return None, None
-    await page.keyboard.press("Escape")
-    await page.wait_for_timeout(300)
-    after_click = await current_model_label(page)
     if label_satisfies_request(requested, after_click, effort=effort):
+        await close_menus_step(page)
         return (
             {
                 "ok": True,
@@ -331,7 +476,7 @@ async def _effort_after_click(
             },
             None,
         )
-    applied = await _apply_effort(page, effort, matched=matched)
+    applied = await _apply_effort(page, effort, matched=matched, requested=requested)
     if not applied.get("ok"):
         effort_step = applied.get("effort", {}).get("step")
         if effort_step in {"effort_trigger_missing", "effort_option_missing"}:
@@ -357,4 +502,20 @@ async def _effort_after_click(
             return None, recover
         applied["before"] = before
         return None, applied
+    settle = applied.get("settle")
+    if settle is not None and not settle.ok:
+        status = select_no_attest_status(
+            requested=requested,
+            before=before,
+            after=settle.label,
+            matched=matched,
+            path=path,
+            available=available,
+            effort=applied.get("effort"),
+        )
+        for key in ("menu_closed", "menu_close_error"):
+            if key in applied:
+                status[key] = applied[key]
+        evidence = await collect_chat_picker_failure_evidence(page)
+        return None, merge_poll_failure(status, settle.poll, evidence)
     return applied.get("effort"), None

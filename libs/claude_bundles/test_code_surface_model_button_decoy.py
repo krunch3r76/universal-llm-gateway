@@ -82,7 +82,7 @@ async def test_read_code_surface_model_label_skips_decoy() -> None:
 async def test_open_code_surface_model_menu_clicks_visible_not_decoy() -> None:
     page, bundle = await _load_fixture()
     try:
-        opened = await _open_code_surface_model_menu(page)
+        opened, _poll = await _open_code_surface_model_menu(page)
         assert opened is True
         decoy = await page.evaluate("() => window.__decoy")
         assert decoy is None
