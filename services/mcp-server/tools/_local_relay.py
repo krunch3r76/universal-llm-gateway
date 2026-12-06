@@ -8,10 +8,12 @@ from __future__ import annotations
 import json as _json
 import logging
 import os
+import re
 import threading
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from queue import Empty, Queue
 from typing import Any
+from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
 from mcp_events import monotonic_now, record
@@ -20,9 +22,16 @@ from transport_utils import (
     DEFAULT_CORTEX_URL,
     DEFAULT_EMAIL_BRIDGE_URL,
     make_sync_client,
+    parse_rag_url,
 )
 
+from tools.pipeline import STARGATE_URL
+
 logger = logging.getLogger(__name__)
+
+_CONTROL_OR_SPACE = re.compile(r"[\x00-\x1f\x7f\s]")
+_FORBIDDEN_PATH_ENCODINGS = re.compile(r"%(2f|5c|2e|25)", re.IGNORECASE)
+_MAX_PATH_DECODE_ROUNDS = 5
 
 _REQUEST_TIMEOUT = 30.0
 # Tip fetch is index-tail (a:37201); when agent-bus wedges, burning the full
@@ -46,7 +55,9 @@ _ROUTE_SUFFIX_TIMEOUTS: list[tuple[str, str, str, float]] = [
     ("agent-bus", "GET", "/wait", 320.0),
 ]
 
-_SERVICES: dict[str, dict[str, str]] = {
+_STARGATE_PATH_PREFIXES = ("/api/v1/capabilities", "/api/v1/executions")
+
+_SERVICES: dict[str, dict[str, Any]] = {
     "journal-bridge": {
         "url": "http://journal-bridge:8200",
         "token_env": "BRIDGE_TOKEN",
@@ -60,6 +71,16 @@ _SERVICES: dict[str, dict[str, str]] = {
     },
     "email-bridge": {
         "url": DEFAULT_EMAIL_BRIDGE_URL,
+    },
+    # Unrestricted Stargate reach (Kaywan 2026-12-06): capabilities, executions,
+    # mutate/admin routes (gateways enable/disable, parameters profile, etc.).
+    "stargate": {
+        "url": STARGATE_URL,
+    },
+    # Test-only registry shape for optional path_prefixes (not a live MCP target).
+    "_path_prefix_fixture": {
+        "url": "http://fixture.invalid",
+        "path_prefixes": _STARGATE_PATH_PREFIXES,
     },
 }
 
@@ -328,6 +349,198 @@ def _request_with_wall_clock(
     return payload
 
 
+def _path_error(message: str, **extra: Any) -> dict[str, Any]:
+    payload: dict[str, Any] = {"error": message, "code": "relay_path_invalid"}
+    payload.update(extra)
+    return payload
+
+
+def _fully_percent_decode(path_part: str) -> tuple[str | None, dict[str, Any] | None]:
+    current = path_part
+    for _ in range(_MAX_PATH_DECODE_ROUNDS):
+        decoded = unquote(current)
+        if decoded == current:
+            return decoded, None
+        current = decoded
+    if unquote(current) != current:
+        return None, _path_error("path percent-encoding exceeds decode depth")
+    return current, None
+
+
+def _normalize_decoded_path(path_part: str) -> str | None:
+    """Normalize a fully decoded path; None when ``..`` escapes root or ``//`` present."""
+    if not path_part.startswith("/"):
+        return None
+    if path_part == "/":
+        return "/"
+    segments = path_part.split("/")
+    stack: list[str] = []
+    for segment in segments[1:]:
+        if segment == "":
+            return None
+        if segment == ".":
+            continue
+        if segment == "..":
+            if not stack:
+                return None
+            stack.pop()
+            continue
+        stack.append(segment)
+    return "/" + "/".join(stack) if stack else "/"
+
+
+def _validate_relay_path(path: str) -> tuple[str | None, dict[str, Any] | None]:
+    """Reject absolute URLs, traversal encodings, and non-canonical paths before I/O."""
+    if not path or not isinstance(path, str):
+        return None, _path_error("path must be a non-empty string")
+    if path.startswith("//"):
+        return None, _path_error("path must not be a scheme-relative URL")
+    slash = path.find("/")
+    if slash != 0 or (len(path) > 1 and path[1] == "/"):
+        return None, _path_error("path must start with a single /")
+    path_part, sep, query = path.partition("?")
+    if _CONTROL_OR_SPACE.search(path_part):
+        return None, _path_error(
+            "path must not contain control characters or whitespace"
+        )
+    if "\\" in path_part:
+        return None, _path_error("path must not contain backslashes")
+    if "://" in path_part:
+        return None, _path_error(
+            "path must be a relative reference, not an absolute URL"
+        )
+    if "@" in path_part:
+        return None, _path_error("path must not contain @")
+    if _FORBIDDEN_PATH_ENCODINGS.search(path_part):
+        return None, _path_error(
+            "path must not contain encoded slash, backslash, dot, or percent"
+        )
+    decoded, decode_err = _fully_percent_decode(path_part)
+    if decode_err is not None:
+        return None, decode_err
+    assert decoded is not None
+    try:
+        decoded.encode("ascii")
+    except UnicodeEncodeError:
+        return None, _path_error("path must be ASCII after decoding")
+    if "\\" in decoded or _CONTROL_OR_SPACE.search(decoded):
+        return None, _path_error("decoded path must not contain backslash or controls")
+    if ";" in decoded or "//" in decoded:
+        return None, _path_error("decoded path must not contain ; or //")
+    if "://" in decoded:
+        return None, _path_error("decoded path must not contain a scheme")
+    normalized = _normalize_decoded_path(decoded)
+    if normalized is None:
+        return None, _path_error("path must not escape above the root with .. segments")
+    if normalized != decoded:
+        return None, _path_error("path must be canonical after full percent-decoding")
+    canonical = f"{decoded}{sep}{query}" if sep else decoded
+    return canonical, None
+
+
+def _service_endpoint_parts(service_url: str) -> tuple[str, str | None, int | None]:
+    """Return (scheme, hostname, port) for the relay transport base URL."""
+    _uds, base_url = parse_rag_url(service_url)
+    parsed = urlparse(
+        base_url if not service_url.startswith("unix://") else "http://localhost"
+    )
+    host = parsed.hostname or "localhost"
+    scheme = parsed.scheme or "http"
+    if parsed.port is not None:
+        port = parsed.port
+    elif scheme == "https":
+        port = 443
+    else:
+        port = 80
+    if not service_url.startswith("unix://"):
+        parsed_svc = urlparse(service_url.rstrip("/"))
+        host = parsed_svc.hostname or host
+        scheme = parsed_svc.scheme or scheme
+        if parsed_svc.port is not None:
+            port = parsed_svc.port
+        elif parsed_svc.scheme == "https":
+            port = 443
+        elif parsed_svc.scheme in {"http", ""}:
+            port = 80 if parsed_svc.port is None else parsed_svc.port
+    return scheme, host, port
+
+
+def _assert_joined_target(
+    service_url: str, request_path: str
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Join base + path and verify the result cannot leave the configured service host."""
+    path_part = request_path.split("?", 1)[0]
+    if not path_part.startswith("/"):
+        return None, _path_error("path must start with /")
+    base_for_join = service_url.rstrip("/") + "/"
+    if service_url.startswith("unix://"):
+        base_for_join = "http://localhost/"
+    joined = urljoin(base_for_join, path_part.lstrip("/"))
+    if "?" in request_path:
+        joined = f"{joined.split('?', 1)[0]}?{request_path.split('?', 1)[1]}"
+    joined_path = urlparse(joined)
+    exp_scheme, exp_host, exp_port = _service_endpoint_parts(service_url)
+    if joined_path.scheme != exp_scheme:
+        return None, _path_error(
+            "joined request URL scheme does not match service base"
+        )
+    if (joined_path.hostname or "") != (exp_host or ""):
+        return None, _path_error("joined request URL host does not match service base")
+    joined_port = joined_path.port
+    if joined_port is None:
+        joined_port = 443 if joined_path.scheme == "https" else 80
+    if joined_port != exp_port:
+        return None, _path_error("joined request URL port does not match service base")
+    return request_path, None
+
+
+def _path_allowed_for_service(
+    service: str, request_path: str, svc_config: dict[str, Any]
+) -> dict[str, Any] | None:
+    prefixes = svc_config.get("path_prefixes")
+    if not prefixes:
+        return None
+    path_part = request_path.split("?", 1)[0]
+    for prefix in prefixes:
+        if path_part == prefix or path_part.startswith(prefix + "/"):
+            return None
+    return {
+        "error": "Path not allowed for this service",
+        "code": "relay_path_not_allowed",
+        "allowed_prefixes": list(prefixes),
+        "service": service,
+    }
+
+
+def _request_headers(
+    service: str,
+    svc_config: dict[str, Any],
+    token: str | None,
+) -> dict[str, str]:
+    """Build outbound headers for a relay target.
+
+    Stargate uses the same surface header as ``tools.pipeline`` (no bearer env).
+    """
+    token_env = svc_config.get("token_env", "")
+    bearer: str | None = None
+    if token_env:
+        bearer = token or os.environ.get(token_env, "")
+    elif token:
+        if service == "stargate":
+            raise ValueError("caller token is not permitted for stargate relay")
+        # Ignore caller token for other tokenless services (e.g. cortex-api).
+    else:
+        bearer = None
+    headers: dict[str, str] = {}
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+    if service == "stargate":
+        from tools.pipeline import _stargate_headers
+
+        headers = {**_stargate_headers(), **headers}
+    return headers
+
+
 def relay(
     service: str,
     method: str,
@@ -356,14 +569,29 @@ def relay(
             "error": (f"Unknown service: {service!r}. Available: {sorted(_SERVICES)}")
         }
 
-    service_url = svc_config["url"]
-    request_timeout = resolve_timeout(service, method, path)
+    if service == "stargate" and isinstance(token, str) and token.strip():
+        return {
+            "error": "Caller token is not permitted for stargate relay",
+            "code": "relay_token_not_allowed",
+            "service": service,
+        }
 
-    token_env = svc_config.get("token_env", "")
-    bearer = token or (os.environ.get(token_env, "") if token_env else "")
-    headers: dict[str, str] = {}
-    if bearer:
-        headers["Authorization"] = f"Bearer {bearer}"
+    canonical_path, path_err = _validate_relay_path(path)
+    if path_err is not None:
+        return path_err
+    assert canonical_path is not None
+
+    prefix_err = _path_allowed_for_service(service, canonical_path, svc_config)
+    if prefix_err is not None:
+        return prefix_err
+
+    service_url = svc_config["url"]
+    request_path, target_err = _assert_joined_target(service_url, canonical_path)
+    if target_err is not None:
+        return target_err
+    assert request_path is not None
+
+    request_timeout = resolve_timeout(service, method, request_path)
 
     def _record_failed(
         *,
@@ -375,7 +603,7 @@ def relay(
         payload: dict[str, Any] = {
             "service": service,
             "method": method,
-            "path": path,
+            "path": request_path,
             "error": error,
             "duration_s": round(duration, 3),
             "timeout_s": request_timeout,
@@ -389,21 +617,38 @@ def relay(
         "mcp.local.api.called",
         service=service,
         method=method,
-        path=path,
+        path=request_path,
         timeout_s=request_timeout,
     )
 
     try:
         try:
+            headers = _request_headers(service, svc_config, token)
+        except Exception as exc:
+            duration = monotonic_now() - t0
+            _record_failed(
+                error="relay_headers_failed",
+                duration=duration,
+                detail=str(exc),
+            )
+            return {
+                "error": "Failed to build relay request headers",
+                "code": "relay_headers_failed",
+                "service": service,
+                "detail": str(exc),
+            }
+        try:
             response = _request_with_wall_clock(
                 service_url=service_url,
                 request_timeout=request_timeout,
                 method=method,
-                path=path,
+                path=request_path,
                 json_body=body,
                 headers=headers,
                 wall_clock_s=request_timeout,
-                enforce_orphan_cap=_route_requires_orphan_cap(service, method, path),
+                enforce_orphan_cap=_route_requires_orphan_cap(
+                    service, method, request_path
+                ),
             )
         except RelayCapacityError as exc:
             duration = monotonic_now() - t0
@@ -475,7 +720,7 @@ def relay(
             "mcp.local.api.completed",
             service=service,
             method=method,
-            path=path,
+            path=request_path,
             status=response.status_code,
             duration_s=round(duration, 3),
             timeout_s=request_timeout,
