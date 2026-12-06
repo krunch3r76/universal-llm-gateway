@@ -26,6 +26,8 @@ from universal_logging import get_logger
 from systems.pipeline.registry.capability_source import build_tree
 from systems.pipeline.registry.handler_declarations import (
     member_validate_href,
+    resolve_member_declaration,
+    resolve_step_handler_class,
     validate_payload_mode,
     validate_tree_mode,
 )
@@ -93,10 +95,20 @@ def _canonical_redirect(request: Request, url: str) -> RedirectResponse:
     return RedirectResponse(url=url, status_code=308)
 
 
-def _accepted_with_links(response: JSONResponse, canonical_url: str) -> JSONResponse:
+def _accepted_with_links(
+    response: JSONResponse,
+    canonical_url: str,
+    *,
+    purpose: str | None = None,
+    idempotency_key: str | None = None,
+) -> JSONResponse:
     """202 body links. monitor.href is copied from Location so the two match."""
     location = response.headers["location"]
     payload = json.loads(bytes(response.body))
+    if purpose is not None:
+        payload["purpose"] = purpose
+    if idempotency_key is not None:
+        payload["idempotency_key"] = idempotency_key
     payload["links"] = {
         "monitor": {"href": location},
         "capability": {"href": canonical_url},
@@ -104,6 +116,77 @@ def _accepted_with_links(response: JSONResponse, canonical_url: str) -> JSONResp
     accepted = JSONResponse(status_code=response.status_code, content=payload)
     accepted.headers["Location"] = location
     return accepted
+
+
+_CALL_PURPOSES: frozenset[str] = frozenset({"live", "dry_run", "eval"})
+_CALL_PURPOSE_DEFAULT = "live"
+
+
+def _invalid_purpose_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": "invalid_purpose",
+            "allowed": ["live", "dry_run", "eval"],
+        },
+    )
+
+
+def _invalid_idempotency_key_response() -> JSONResponse:
+    return JSONResponse(status_code=422, content={"error": "invalid_idempotency_key"})
+
+
+def _purpose_not_supported_response(purpose: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": "purpose_not_supported",
+            "purpose": purpose,
+            "supported": ["live"],
+        },
+    )
+
+
+def _parse_call_body_fields(
+    raw: dict[str, Any],
+) -> tuple[str, str | None, JSONResponse | None]:
+    """Validate C1 ``purpose`` and ``idempotency_key``; return error or parsed values."""
+    purpose = _CALL_PURPOSE_DEFAULT
+    if "purpose" in raw:
+        raw_purpose = raw["purpose"]
+        if not isinstance(raw_purpose, str) or raw_purpose not in _CALL_PURPOSES:
+            return purpose, None, _invalid_purpose_response()
+        purpose = raw_purpose
+
+    idempotency_key: str | None = None
+    if "idempotency_key" in raw:
+        raw_key = raw["idempotency_key"]
+        if not isinstance(raw_key, str) or not (1 <= len(raw_key) <= 256):
+            return purpose, None, _invalid_idempotency_key_response()
+        idempotency_key = raw_key
+
+    return purpose, idempotency_key, None
+
+
+def _dispatch_body_without_call_fields(raw: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in raw.items() if k not in ("purpose", "idempotency_key")}
+
+
+def _member_allows_non_live_purpose(proxy: StargateProxy, member_id: str) -> bool:
+    """True when the member is declared read-class (``mutates == \"read\"``)."""
+    spec = proxy.pipeline_registry.pipelines.get(member_id)
+    if spec is None:
+        return False
+    try:
+        sha, _args_model = resolve_member_declaration(spec)
+    except Exception:
+        return False
+    if sha is None:
+        return False
+    handler_class = resolve_step_handler_class(spec)
+    if handler_class is None:
+        return False
+    return handler_class.__dict__.get("mutates") == "read"
 
 
 def _member_payload(tree, registry) -> dict[str, Any]:
@@ -613,8 +696,15 @@ async def _local_post(
         return _error_response(
             400, "invalid_json", f"Request body is not valid JSON: {exc}"
         )
+    if not isinstance(raw, dict):
+        return _error_response(
+            422, "validation_error", "Request body must be a JSON object."
+        )
+    purpose, idempotency_key, call_error = _parse_call_body_fields(raw)
+    if call_error is not None:
+        return call_error
     try:
-        dispatch = DispatchRequest.model_validate(raw)
+        dispatch = DispatchRequest.model_validate(_dispatch_body_without_call_fields(raw))
     except ValidationError as exc:
         return _error_response(
             422, "validation_error", f"Invalid dispatch request: {exc.errors()}"
@@ -641,10 +731,19 @@ async def _local_post(
         if row is not None:
             return _skipped(row)
         return _not_found(tree, member_id)
+    if purpose != _CALL_PURPOSE_DEFAULT and not _member_allows_non_live_purpose(
+        proxy, member_id
+    ):
+        return _purpose_not_supported_response(purpose)
     response = await admit_dispatch(request, proxy, dispatch)
     if response.status_code == 202:
         if response.headers.get("location"):
-            return _accepted_with_links(response, member.canonical_url)
+            return _accepted_with_links(
+                response,
+                member.canonical_url,
+                purpose=purpose,
+                idempotency_key=idempotency_key,
+            )
         return response
     return _canonical_headers(response, member.canonical_url)
 
