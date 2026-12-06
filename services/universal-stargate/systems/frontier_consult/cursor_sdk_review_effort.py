@@ -1,8 +1,12 @@
-"""Map review-class cursor-sdk effort onto card ``model_knobs`` (not ``reasoning_effort``)."""
+"""Map review-class cursor-sdk effort onto card ``model_knobs``."""
 
 from __future__ import annotations
 
-from cursor_capabilities import canonical_cursor_bare_id, suggest_effort_knobs, supported_knobs
+from cursor_capabilities import (
+    canonical_cursor_bare_id,
+    suggest_effort_knobs,
+    supported_knobs,
+)
 
 REVIEW_EFFORT_JOBS = frozenset({"check-review", "code-review", "delivery-review"})
 _REVIEW_DEFAULT_HIGH_EFFORT_BARE = frozenset({"grok-4.5", "claude-fable-5-2"})
@@ -15,7 +19,7 @@ def apply_review_path_effort_knobs(
     model_knobs: dict[str, str] | None,
     reasoning_effort: str | None,
 ) -> tuple[dict[str, str] | None, str | None]:
-    """Fold review effort into ``model_knobs.effort`` and clear top-level ``reasoning_effort``.
+    """Fold review effort into ``model_knobs.effort``; clear ``reasoning_effort``.
 
     Only mutates on review-class jobs. For pair-admitted judgment models
     (``grok-4.5``, ``claude-fable-5-2``), defaults effort to ``high`` when no

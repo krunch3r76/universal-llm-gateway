@@ -409,9 +409,7 @@ CURSOR_MODEL_CAPABILITIES: Final[dict[str, ModelCapability]] = {
     "gpt-6.2-astra": ModelCapability(
         knobs={
             "context": KnobSpec(accepted=("272k", "1m"), default="1m"),
-            "reasoning": KnobSpec(
-                accepted=("low", "medium", "high", "xhigh", "max")
-            ),
+            "reasoning": KnobSpec(accepted=("low", "medium", "high", "xhigh", "max")),
             "fast": KnobSpec(accepted=("false", "true")),
         },
         default_variant={"context": "1m", "reasoning": "high", "fast": "false"},
@@ -421,9 +419,7 @@ CURSOR_MODEL_CAPABILITIES: Final[dict[str, ModelCapability]] = {
     "gpt-6.2-sol": ModelCapability(
         knobs={
             "context": KnobSpec(accepted=("272k", "1m"), default="1m"),
-            "reasoning": KnobSpec(
-                accepted=("low", "medium", "high", "xhigh", "max")
-            ),
+            "reasoning": KnobSpec(accepted=("low", "medium", "high", "xhigh", "max")),
             "fast": KnobSpec(accepted=("false", "true")),
         },
         default_variant={"context": "1m", "reasoning": "high", "fast": "false"},

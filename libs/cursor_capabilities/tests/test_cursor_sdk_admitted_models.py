@@ -116,7 +116,10 @@ def test_explicit_pin_admits_grok_4_5_cursor_models_pool() -> None:
 
 
 def test_pair_admitted_fable_52_omit_and_explicit_pin() -> None:
-    assert is_cursor_sdk_model_admitted("cursor/claude-fable-5-2", explicit_pin=True) is True
+    assert (
+        is_cursor_sdk_model_admitted("cursor/claude-fable-5-2", explicit_pin=True)
+        is True
+    )
     assert is_cursor_sdk_model_admitted("cursor/claude-fable-5-2") is True
     assert is_cursor_sdk_model_admitted("cursor/fable-5-2", explicit_pin=True) is True
     assert is_cursor_sdk_model_admitted("cursor/fable-5-2") is True
