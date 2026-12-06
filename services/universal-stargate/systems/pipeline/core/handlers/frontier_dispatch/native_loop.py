@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from agent_seat.native_loop import NativeLoopResult, run_native_tool_loop
+from anthropic_credit.policy import CREDIT_REFUSAL_429_CODES
 from llm_adapters._mcp_entry import RemoteMcpEnvMissingError
 
 from ...events.dispatch import (
@@ -259,8 +260,12 @@ async def run_dispatch_loop(
         )
         # Typed refusal on the synthesis/exhausted path: Exhausted is published
         # first (observability), then fail before the empty-content check so the
-        # notice is never returned as a successful LoopOutcome.
-        if loop_error is not None:
+        # notice is never returned as a successful LoopOutcome. Credit-cap codes
+        # complete with partial content — do not raise them here.
+        if (
+            loop_error is not None
+            and loop_error.code not in CREDIT_REFUSAL_429_CODES
+        ):
             _raise_refused()
         if not (result.content or "").strip():
             raise FrontierDispatchExhaustedError(
@@ -277,7 +282,11 @@ async def run_dispatch_loop(
     else:
         # Typed refusal on the in-loop path: fail before Completed so the step
         # is not reported as a successful completion with the notice as content.
-        if loop_error is not None:
+        # Credit-cap codes complete; every other typed error still raises.
+        if (
+            loop_error is not None
+            and loop_error.code not in CREDIT_REFUSAL_429_CODES
+        ):
             _raise_refused()
         completed_kwargs: dict[str, Any] = {
             "agent": agent,

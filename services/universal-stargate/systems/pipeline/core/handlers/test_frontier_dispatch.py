@@ -19,6 +19,7 @@ import pytest
 from model_capabilities import server_side_tools
 
 from agent_seat.native_loop import NativeLoopError
+from anthropic_credit.policy import CREDIT_REFUSAL_429_CODES
 from systems.pipeline.core.execution.errors import (
     FrontierDispatchExhaustedError,
     FrontierDispatchRefusedError,
@@ -478,6 +479,101 @@ async def test_handler_anthropic_refusal_on_synthesis_raises_after_exhausted(
     assert exc_info.value.to_dict()["code"] == "anthropic_refusal"
     signals = [e.signal for e in published_events]
     assert "pipeline.frontier.dispatch.exhausted" in signals
+    assert "pipeline.frontier.dispatch.completed" not in signals
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("credit_code", sorted(CREDIT_REFUSAL_429_CODES))
+async def test_handler_credit_cap_completes_with_typed_error(
+    credit_code: str,
+    handler: FrontierDispatchHandler,
+    monkeypatch: pytest.MonkeyPatch,
+    published_events: list[Any],
+) -> None:
+    """RB2: credit-cap typed errors complete; do not raise FrontierDispatchRefusedError."""
+    prior = "partial tool-turn text"
+    notice = f"[Anthropic credit notice] code={credit_code}"
+    content = f"{prior}\n\n{notice}"
+    retryable = credit_code == "anthropic_mcp_serialized"
+
+    async def fake_loop(**_k: Any) -> _FakeLoopResult:
+        return _FakeLoopResult(
+            content=content,
+            tool_calls=[
+                SimpleNamespace(
+                    turn=1,
+                    name="search",
+                    arguments={"q": "x"},
+                    result="ok",
+                    ok=True,
+                    elapsed_ms=1.0,
+                )
+            ],
+            provider="anthropic",
+            finish_reason="credit_cap",
+            block_reason=credit_code,
+            error=NativeLoopError(
+                code=credit_code,
+                retryable=retryable,
+                provider="anthropic",
+                message=notice,
+            ),
+        )
+
+    monkeypatch.setattr(fd_native_mod, "run_native_tool_loop", fake_loop)
+
+    step = _FakeStep()
+    context = _make_context(options={"model": "anthropic/claude-fable-5-2"})
+
+    out = await handler.execute(step, context)
+
+    assert out.json["content"] == content
+    completed = [
+        e
+        for e in published_events
+        if e.signal == "pipeline.frontier.dispatch.completed"
+    ]
+    assert len(completed) == 1
+    assert completed[0].payload["finish_reason"] == "credit_cap"
+    assert completed[0].payload["block_reason"] == credit_code
+    assert "pipeline.frontier.dispatch.exhausted" not in [
+        e.signal for e in published_events
+    ]
+
+
+@pytest.mark.asyncio
+async def test_handler_unknown_typed_error_still_raises(
+    handler: FrontierDispatchHandler,
+    monkeypatch: pytest.MonkeyPatch,
+    published_events: list[Any],
+) -> None:
+    """RB2: unknown typed codes must still raise — narrowing must fail closed."""
+    notice = "[Anthropic future] some_future_code"
+
+    async def fake_loop(**_k: Any) -> _FakeLoopResult:
+        return _FakeLoopResult(
+            content=notice,
+            provider="anthropic",
+            finish_reason="refusal",
+            block_reason="some_future_code",
+            error=NativeLoopError(
+                code="some_future_code",
+                retryable=False,
+                provider="anthropic",
+                message=notice,
+            ),
+        )
+
+    monkeypatch.setattr(fd_native_mod, "run_native_tool_loop", fake_loop)
+
+    step = _FakeStep()
+    context = _make_context(options={"model": "anthropic/claude-fable-5-2"})
+
+    with pytest.raises(FrontierDispatchRefusedError) as exc_info:
+        await handler.execute(step, context)
+
+    assert exc_info.value.to_dict()["code"] == "some_future_code"
+    signals = [e.signal for e in published_events]
     assert "pipeline.frontier.dispatch.completed" not in signals
 
 
