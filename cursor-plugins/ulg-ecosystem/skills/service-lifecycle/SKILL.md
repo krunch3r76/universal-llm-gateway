@@ -131,9 +131,8 @@ not the close path. `work_complete` without quoted commit + recycle payloads is 
 
 ## manage tool — busy_status / restart-intent projection (tools/list depth)
 
-Moved out of the MCP `manage` tools/list description (shape-c trim). Not MCP-skills-delivered
-today (cursor_only under `.cursor/skills/`; promote + `mcp_skills_delivery: [code]` is an
-operator decision). Read via the verb-orientation fs path when needed.
+Moved out of the MCP `manage` tools/list description (shape-c trim). Served on `/mcp/code` via
+MCP skills (`mcp_skills_delivery: [code]`); tools/list points `agent_skill:service-lifecycle`.
 
 **busy_status(service?):** with `service=` → compact probe `{busy, as_of, source, scope,
 epoch, determination, restart_would_defer, holder, lane, restart_intent, restart_window}`

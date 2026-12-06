@@ -503,9 +503,8 @@ def register_manage_tools(mcp: FastMCP) -> None:
         intent_ttl_s, caller_dispatch_id, caller_thread_id (see Depth).
 
         «verb-orientation:manage»
-        Depth: `agent_skill:landed-not-live`.
+        Depth: `agent_skill:landed-not-live` · `agent_skill:service-lifecycle`.
         cursor_only (fs, not on the Customize loader):
-        - `service-lifecycle` — fs(sandbox="workspaces", op="read", path="universal-llm-gateway/.cursor/skills/service-lifecycle/SKILL.md")
         - `ulg-architecture` — fs(sandbox="workspaces", op="read", path="universal-llm-gateway/.cursor/skills/ulg-architecture/SKILL.md")
         - `pre-deploy-gate-discipline` — fs(sandbox="workspaces", op="read", path="universal-llm-gateway/.cursor/skills/pre-deploy-gate-discipline/SKILL.md")
         - `mcp-surface-change` — fs(sandbox="workspaces", op="read", path="universal-llm-gateway/.cursor/skills/mcp-surface-change/SKILL.md")

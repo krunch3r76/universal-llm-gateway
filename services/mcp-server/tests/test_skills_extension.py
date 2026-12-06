@@ -88,6 +88,7 @@ _CODE_PUBLISHED = frozenset(
         "fs",
         "lane-act-gates",
         "lean-dispatch",
+        "service-lifecycle",
     }
 )
 
@@ -321,6 +322,7 @@ def test_code_only_delivery_skills_absent_from_life_publish_set() -> None:
             "fs",
             "lane-act-gates",
             "lean-dispatch",
+            "service-lifecycle",
         }
     )
     assert code_only <= code
@@ -349,6 +351,7 @@ def test_mount_isolation_life_delivery_skills_on_both_mounts(
             "fs",
             "lane-act-gates",
             "lean-dispatch",
+            "service-lifecycle",
         )
     }
     code_uris = {row["uri"] for row in code_list["skills"]}

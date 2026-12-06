@@ -76,5 +76,6 @@ lean-dispatch
 life-operator-do-chain
 life-to-code-request-lane
 required-skills-pickup
+service-lifecycle
 session-close-audit
 session-close-kernel

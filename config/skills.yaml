@@ -563,8 +563,10 @@ skills:
     surface_class: cursor_only
     mcp_surface_required: none
   service-lifecycle:
-    surface_class: cursor_only
-    mcp_surface_required: code
+    surface_class: shared_sync
+    mcp_surface_required: life
+    # Code-mount only: MCP skills depth for manage restart-intent projection on /mcp/code.
+    mcp_skills_delivery: [code]
   session-close-audit:
     surface_class: shared_sync
     mcp_surface_required: life
