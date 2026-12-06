@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,7 +26,40 @@ from systems.proxy.routers.api import capabilities as capability_routes
 pytestmark = pytest.mark.offline
 
 _FIXTURE_STEP = "l1_describe_fixture_v1"
-_REMOVED_N1_SUMMARY_KEY = "args" + "_" + "schema"
+_REMOVED_N1_SUMMARY_KEY = "args_schema"
+
+_FIXTURE_ARGS_SCHEMA_LITERAL: dict[str, Any] = {
+    "properties": {
+        "limit": {
+            "default": 3,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer",
+        }
+    },
+    "title": "_FixtureArgs",
+    "type": "object",
+}
+
+
+def _literal_paths_for_member(member_id: str) -> dict[str, Any]:
+    validate_href = capability_url("demo", member_id, "validate")
+    return {
+        validate_href: {
+            "post": {
+                "operationId": f"{member_id}_validate",
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": _FIXTURE_ARGS_SCHEMA_LITERAL,
+                        }
+                    },
+                },
+                "responses": {"200": {"description": "validation answer"}},
+            }
+        }
+    }
 
 
 def _summary_must_not_expose_removed_n1_key(summary: dict[str, Any]) -> None:
@@ -214,6 +249,7 @@ def test_declared_fixture_handler_serves_schema_mutates_and_stable_hash(
             post["requestBody"]["content"]["application/json"]["schema"]
             == expected_schema
         )
+        assert summary["paths"] == _literal_paths_for_member("declared-pipe")
         assert expected_schema["properties"]["limit"]["default"] == 3
         _summary_must_not_expose_removed_n1_key(summary)
         assert summary["end_states"] is None
@@ -348,6 +384,77 @@ def test_no_member_summary_contains_removed_n1_wire_key(tmp_path: Path) -> None:
         _unregister(_FIXTURE_STEP)
 
 
+def test_declaration_sha256_uses_args_model_schema_payload_key(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "declared.yaml",
+        _declared_yaml("declared-pipe", _FIXTURE_STEP),
+    )
+    try:
+        _register(_DescribeFixtureHandler)
+        summary = _member_summary(_registry(root), "declared-pipe")
+        payload = {
+            "args_model_schema": _FIXTURE_ARGS_SCHEMA_LITERAL,
+            "mutates": "read",
+            "end_states": None,
+            "next": None,
+            "depends_on_surfaces": None,
+        }
+        expected_sha = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        assert summary["declaration_sha256"] == expected_sha
+        wrong_key_payload = {
+            "args_schema": _FIXTURE_ARGS_SCHEMA_LITERAL,
+            "mutates": "read",
+            "end_states": None,
+            "next": None,
+            "depends_on_surfaces": None,
+        }
+        wrong_key_sha = hashlib.sha256(
+            json.dumps(wrong_key_payload, sort_keys=True, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        ).hexdigest()
+        assert summary["declaration_sha256"] != wrong_key_sha
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
+def test_paths_null_when_member_validate_href_fails_tree_still_complete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "declared.yaml",
+        _declared_yaml("declared-pipe", _FIXTURE_STEP),
+    )
+    try:
+        _register(_DescribeFixtureHandler)
+        registry = _registry(root)
+        import systems.pipeline.registry.handler_declarations as decl_mod
+
+        def _href_boom(_category: str, _member_id: str) -> str:
+            raise RuntimeError("member_validate_href failed")
+
+        monkeypatch.setattr(decl_mod, "member_validate_href", _href_boom)
+        tree = build_tree(SimpleNamespace(pipeline_registry=registry))
+        assert set(tree.members) == {"demo-pipe", "declared-pipe"}
+        summary = dict(tree.members["declared-pipe"].summary)
+        assert summary["paths"] is None
+        assert summary["mutates"] == "read"
+        expected_sha = declaration_sha256(_DescribeFixtureHandler)
+        assert summary["declaration_sha256"] == expected_sha
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
 def test_declaration_sha256_identical_under_different_link_bases(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -441,6 +548,7 @@ def test_member_get_preserves_legacy_key_values(tmp_path: Path) -> None:
             "content"
         ]["application/json"]["schema"]
         assert schema == _FixtureArgs.model_json_schema()
+        assert declared_body["paths"] == _literal_paths_for_member("declared-pipe")
         _summary_must_not_expose_removed_n1_key(declared_body)
         assert declared_body["end_states"] is None
         assert declared_body["next"] is None

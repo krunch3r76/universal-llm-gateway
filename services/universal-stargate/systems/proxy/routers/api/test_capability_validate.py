@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
@@ -31,6 +33,39 @@ _FIXTURE_STEP_UNSERIAL_CTX = "v1_validate_unserial_ctx_fixture_v1"
 _FIXTURE_STEP_EXC_CTX = "v1_validate_exc_ctx_fixture_v1"
 _FIXTURE_STEP_REQUIRED_STR = "v1_validate_required_str_fixture_v1"
 _BAD_MUTATES_STEP = "v1_validate_bad_mutates_fixture_v1"
+
+_VALIDATE_ARGS_SCHEMA_LITERAL: dict[str, Any] = {
+    "properties": {
+        "limit": {
+            "default": 3,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer",
+        }
+    },
+    "title": "_ValidateArgs",
+    "type": "object",
+}
+
+
+def _literal_paths_for_declared_pipe() -> dict[str, Any]:
+    validate_href = capability_url("demo", "declared-pipe", "validate")
+    return {
+        validate_href: {
+            "post": {
+                "operationId": "declared-pipe_validate",
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": _VALIDATE_ARGS_SCHEMA_LITERAL,
+                        }
+                    },
+                },
+                "responses": {"200": {"description": "validation answer"}},
+            }
+        }
+    }
 
 
 class _ValidateArgs(BaseModel):
@@ -677,7 +712,21 @@ def test_member_get_links_validate_legacy_keys_unchanged(tmp_path: Path) -> None
         schema = body["paths"][validate_href]["post"]["requestBody"]["content"][
             "application/json"
         ]["schema"]
+        expected_schema = _ValidateArgs.model_json_schema()
+        assert schema == expected_schema
+        assert body["paths"] == _literal_paths_for_declared_pipe()
         assert "limit" in schema["properties"]
-        assert "args" + "_" + "schema" not in body
+        assert "args_schema" not in body
+        payload = {
+            "args_model_schema": _VALIDATE_ARGS_SCHEMA_LITERAL,
+            "mutates": "read",
+            "end_states": None,
+            "next": None,
+            "depends_on_surfaces": None,
+        }
+        expected_sha = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        assert body["declaration_sha256"] == expected_sha
     finally:
         _unregister(_FIXTURE_STEP)
