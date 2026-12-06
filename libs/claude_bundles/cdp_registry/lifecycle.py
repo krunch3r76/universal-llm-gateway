@@ -7,7 +7,7 @@ import dataclasses
 import os
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -815,18 +815,75 @@ def register_lane(
     )
 
 
+def exact_child_alive(row: Mapping[str, Any]) -> bool:
+    """True when the row names an exact child that is running now.
+
+    The child is ``chrome_pid`` (an int above 1) with the row's stored start
+    ticks (a non-null int), and ``exact_child_state`` must report it ``alive``.
+    Only ``/proc/<pid>/stat`` is read: no signal is sent and no port is probed.
+    ``unknown`` is not alive.
+    """
+    state = _custody_write.exact_child_state(
+        row.get("chrome_pid"), row.get("root_starttime_ticks")
+    )
+    return state == "alive"
+
+
+def _owner_may_recover(row: Mapping[str, Any], owner_binding_id: str | None) -> bool:
+    """True when an owned row may be handed back to the caller of ``reattach``.
+
+    Three things must hold: the caller presents the binding recorded on the
+    row, the row is ``active``, and its exact child is alive. Holder equality
+    is not authority, and no other status is recovered.
+    """
+    custody = row.get("custody")
+    recorded = custody.get("owner_binding_id") if isinstance(custody, Mapping) else None
+    if not isinstance(recorded, str) or not recorded or owner_binding_id != recorded:
+        return False
+    return row.get("status") == "active" and exact_child_alive(row)
+
+
 def reattach(
-    registration_id: str, *, holder: str, job: CustodyJob | None
+    registration_id: str,
+    *,
+    holder: str,
+    job: CustodyJob | None,
+    owner_binding_id: str | None = None,
 ) -> Registration:
-    """Reattach the same holder while claiming its driver lock under ports.lock.
+    """Reattach a row by ID while claiming its driver lock under ports.lock.
 
     ``holder_pid`` moves to the reattaching process: after a cdp_ask recycle the
     row otherwise keeps the dead predecessor pid, and any reader keying on
     holder liveness would judge a driven row abandoned (a:36948 / 36963).
 
-    *job* is required and has no default. It is used only when the row is
-    dormant and this call relaunches it: the relaunched child is owned by
-    *job*, or uncustodied when *job* is ``None``. An active row is unchanged.
+    The custody decision is taken inside the lock, right after the row is
+    loaded and before any holder check, lock claim or write:
+
+    - A row the decision retains pauses, with the decision's reason. The one
+      exception is an owned row that is ``active``, has a live exact child,
+      and whose recorded binding equals *owner_binding_id*: that row is
+      handed back without a holder check, and its ``holder`` is not rewritten.
+      An owned row in any other status, a dormant one included, pauses and is
+      never relaunched.
+    - A row whose exit was verified is refused with ``RegistryError``.
+    - A row without custody keeps the holder contract: an ``active`` row needs
+      the same *holder*, a dormant row needs the same *holder* and is
+      relaunched, and any other status is refused. *owner_binding_id* is
+      ignored for these rows.
+
+    A pause writes nothing, journals nothing, claims no driver lock and emits
+    no event.
+
+    *job* is required and has no default. It is used only when a row without
+    custody is dormant and this call relaunches it: the relaunched child is
+    owned by *job*, or uncustodied when *job* is ``None``.
+
+    Raises:
+        RegistryError: unknown ID, verified exit, holder mismatch, or a row
+            without custody that is neither ``active`` nor dormant.
+        RegistrationPaused: the custody decision retains the row and the
+            recovery conditions above are not all met.
+        RegistryBusyError: another driver holds the row's lock.
     """
     if not holder or not str(holder).strip():
         raise RegistryError("holder is required")
@@ -836,6 +893,18 @@ def reattach(
         row = active.get(registration_id)
         if row is None:
             raise RegistryError(f"unknown registration_id: {registration_id!r}")
+        decision = custody_decision(row)
+        owner_recovery = False
+        if decision.retain:
+            if decision.reason != "custody_owned" or not _owner_may_recover(
+                row, owner_binding_id
+            ):
+                raise RegistrationPaused(
+                    registration_id=registration_id, reason=decision.reason
+                )
+            owner_recovery = True
+        elif decision.reason == "verified_exit":
+            raise RegistryError(f"registration exited: {registration_id!r}")
         status = row.get("status")
         if status == STATUS_DORMANT:
             if row.get("holder") != holder:
@@ -849,7 +918,7 @@ def reattach(
                 f"registration {registration_id!r} is {row.get('status')!r}, not active"
             )
         else:
-            if row.get("holder") != holder:
+            if not owner_recovery and row.get("holder") != holder:
                 raise RegistryError(
                     f"holder mismatch for {registration_id!r}: "
                     f"expected {row.get('holder')!r}, got {holder!r}"

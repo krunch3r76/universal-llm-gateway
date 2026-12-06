@@ -36,6 +36,14 @@ from cdp_ask.chat_session_harvest import execute_probe as execute_chat_session_p
 from cdp_ask.chat_session_models import ChatHarvestRequest, ChatPasteRequest
 from cdp_ask.chat_session_observe import execute_observe
 from cdp_ask.chat_session_paste import execute_paste as execute_chat_session_paste
+from cdp_ask.cse_session_custody import (
+    CustodyListResponse,
+    CustodyNotFound,
+    CustodyRow,
+    custody_list,
+    custody_not_found,
+    custody_row,
+)
 from cdp_ask.cse_session_harvest import execute_harvest
 from cdp_ask.cse_session_models import (
     DetachRequest,
@@ -71,6 +79,7 @@ from cdp_ask.models import (
 )
 from cdp_ask.occupancy_projection import CdpOccupancyProjection
 from cdp_ask.page_liveness import LadderCallbacks
+from cdp_ask.reattach_house import ReattachHouseRequest, resolve_reattach_house
 from cdp_ask.registry_hygiene_loop import RegistryHygieneLoop
 from cdp_ask.runner import (
     peek_harvest_root_health,
@@ -802,50 +811,34 @@ def create_app(*, store: ExecutionStore | None = None) -> FastAPI:
         status_code, payload = await asyncio.to_thread(grok_window_routing_http_response)
         return JSONResponse(status_code=status_code, content=payload)
 
-    @app.post("/v1/project-ask/reattach-house")
-    async def reattach_house(request: Request) -> JSONResponse:
-        """Wake or mint the driving operator seat before a pre-paste retry."""
-        body = await request.json()
-        purpose_raw = body.get("purpose") if isinstance(body, dict) else None
-        purpose = (str(purpose_raw or "ask").strip()) or "ask"
+    @app.get("/v1/cse-session/custody", response_model=CustodyListResponse)
+    def cse_session_custody_list() -> CustodyListResponse:
+        """List every registry row with its custody decision (read-only)."""
+        return custody_list()
 
-        def _run() -> tuple[int, dict[str, object]]:
-            from claude_bundles import cdp_registry
-            from claude_bundles import cdp_registry_store as store
-            from claude_bundles.cdp_registry.models import STATUS_DORMANT
-
-            submit_holder = "cdp-model-endpoint"
-            for row in store.load_active().values():
-                if str(row.get("purpose") or "") != purpose:
-                    continue
-                if row.get("status") != STATUS_DORMANT:
-                    continue
-                row_holder = str(row.get("holder") or "").strip() or submit_holder
-                reg_id = str(row.get("registration_id") or "")
-                # No execution owns this wake: the seat stays uncustodied (S-3).
-                seat = cdp_registry.reattach(reg_id, holder=row_holder, job=None)
-                return 200, {
-                    "ok": True,
-                    "registration_id": seat.registration_id,
-                    "cdp_url": seat.cdp_url,
-                    "reattached": True,
-                }
-            # No execution owns this mint: the seat stays uncustodied (S-3).
-            minted = cdp_registry.register_lane(
-                holder=submit_holder,
-                purpose=purpose,
-                job=None,
+    @app.get(
+        "/v1/cse-session/custody/{registration_id}",
+        response_model=CustodyRow,
+        responses={404: {"model": CustodyNotFound}},
+    )
+    def cse_session_custody_get(registration_id: str) -> CustodyRow | JSONResponse:
+        """Show one registry row with its custody decision (read-only)."""
+        row = custody_row(registration_id)
+        if row is None:
+            return JSONResponse(
+                status_code=404, content=custody_not_found(registration_id)
             )
-            return 200, {
-                "ok": True,
-                "registration_id": minted.registration_id,
-                "cdp_url": minted.cdp_url,
-                "reattached": False,
-            }
+        return row
 
+    @app.post("/v1/project-ask/reattach-house")
+    async def reattach_house(req: ReattachHouseRequest) -> JSONResponse:
+        """Recover the named seat, or wake or mint one, before a pre-paste retry."""
         try:
-            status, body = await asyncio.to_thread(_run)
-            return JSONResponse(status_code=status, content=body)
+            body = await asyncio.to_thread(resolve_reattach_house, req)
+            return JSONResponse(status_code=200, content=body)
+        except RegistrationPaused:
+            # Rendered by the app's handler as the top-level 409 pause body.
+            raise
         except Exception as exc:
             from claude_bundles.cdp_registry.models import RegistryError
 

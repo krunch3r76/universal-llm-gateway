@@ -179,6 +179,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--registration-id", default="")
     parser.add_argument(
+        "--owner-binding-id",
+        default=os.environ.get("CDP_OWNER_BINDING_ID", ""),
+        help=(
+            "With --registration-id: the owner_binding_id= printed when the "
+            "registration was launched (default: env CDP_OWNER_BINDING_ID)."
+        ),
+    )
+    parser.add_argument(
         "--holder",
         default="",
         help="Registry holder (default: purge-<pid>).",
@@ -204,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.registration_id,
                 holder=holder,
                 job=cdp_registry.CustodyJob.registry_cli(),
+                owner_binding_id=args.owner_binding_id.strip() or None,
             )
             cdp_url = reg.cdp_url
             reg_id = reg.registration_id
