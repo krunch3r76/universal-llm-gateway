@@ -43,7 +43,14 @@ class PipelineRegistrySource:
                 "category": spec.category,
                 "url": member_url,
             }
-            summary.update(declaration_summary_fields(spec, member_url))
+            summary.update(
+                declaration_summary_fields(
+                    spec,
+                    member_url,
+                    category=spec.category,
+                    member_id=pipeline_id,
+                )
+            )
             summary["links"] = {
                 "validate": {"href": member_validate_href(spec.category, pipeline_id)}
             }

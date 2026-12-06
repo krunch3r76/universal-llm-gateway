@@ -673,6 +673,11 @@ def test_member_get_links_validate_legacy_keys_unchanged(tmp_path: Path) -> None
             "demo", "declared-pipe", "validate"
         )
         assert body["mutates"] == "read"
-        assert "limit" in body["args_schema"]["properties"]
+        validate_href = capability_url("demo", "declared-pipe", "validate")
+        schema = body["paths"][validate_href]["post"]["requestBody"]["content"][
+            "application/json"
+        ]["schema"]
+        assert "limit" in schema["properties"]
+        assert "args" + "_" + "schema" not in body
     finally:
         _unregister(_FIXTURE_STEP)

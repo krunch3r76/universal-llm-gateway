@@ -70,16 +70,43 @@ def _tuple_field(handler_class: type, name: str) -> list[str] | None:
     return list(value)
 
 
-def _args_schema(handler_class: type) -> dict[str, Any] | None:
+def _args_model_schema(handler_class: type) -> dict[str, Any] | None:
     if "args_model" not in handler_class.__dict__:
         return None
     model_cls = handler_class.__dict__["args_model"]
     return model_cls.model_json_schema()
 
 
+def _member_paths(
+    category: str, member_id: str, handler_class: type
+) -> dict[str, Any] | None:
+    if "args_model" not in handler_class.__dict__:
+        return None
+    model_cls = handler_class.__dict__["args_model"]
+    if not isinstance(model_cls, type) or not issubclass(model_cls, BaseModel):
+        return None
+    validate_href = member_validate_href(category, member_id)
+    return {
+        validate_href: {
+            "post": {
+                "operationId": f"{member_id}_validate",
+                "requestBody": {
+                    "required": True,
+                    "content": {
+                        "application/json": {
+                            "schema": model_cls.model_json_schema(),
+                        }
+                    },
+                },
+                "responses": {"200": {"description": "validation answer"}},
+            }
+        }
+    }
+
+
 def _declaration_payload(handler_class: type) -> dict[str, Any]:
     return {
-        "args_schema": _args_schema(handler_class),
+        "args_model_schema": _args_model_schema(handler_class),
         "mutates": handler_class.__dict__.get("mutates"),
         "end_states": _tuple_field(handler_class, "end_states"),
         "next": _tuple_field(handler_class, "next"),
@@ -102,7 +129,7 @@ def declaration_sha256(handler_class: type) -> str:
 
 def null_declaration_fields(authority: str) -> dict[str, object]:
     return {
-        "args_schema": None,
+        "paths": None,
         "mutates": None,
         "end_states": None,
         "next": None,
@@ -249,7 +276,11 @@ def validate_payload_mode(
 
 
 def declaration_summary_fields(
-    pipeline: PipelineSpec, authority: str
+    pipeline: PipelineSpec,
+    authority: str,
+    *,
+    category: str,
+    member_id: str,
 ) -> dict[str, object]:
     """Build L1 describe fields for one capability member summary."""
     try:
@@ -261,8 +292,17 @@ def declaration_summary_fields(
             return null_declaration_fields(authority)
 
         payload = _declaration_payload(handler_class)
+        try:
+            paths = _member_paths(category, member_id, handler_class)
+        except Exception:
+            logger.warning(
+                "Failed to build paths for pipeline %s; using paths=null",
+                getattr(pipeline, "id", member_id),
+                exc_info=True,
+            )
+            paths = None
         return {
-            "args_schema": payload["args_schema"],
+            "paths": paths,
             "mutates": payload["mutates"],
             "end_states": payload["end_states"],
             "next": payload["next"],

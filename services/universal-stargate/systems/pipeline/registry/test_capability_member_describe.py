@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import capability_tree.capability_urls as capability_urls
 import pytest
 from capability_tree.capability_urls import capability_url
 from fastapi import FastAPI
@@ -23,6 +24,11 @@ from systems.proxy.routers.api import capabilities as capability_routes
 pytestmark = pytest.mark.offline
 
 _FIXTURE_STEP = "l1_describe_fixture_v1"
+_REMOVED_N1_SUMMARY_KEY = "args" + "_" + "schema"
+
+
+def _summary_must_not_expose_removed_n1_key(summary: dict[str, Any]) -> None:
+    assert _REMOVED_N1_SUMMARY_KEY not in summary
 
 
 class _FixtureArgs(BaseModel):
@@ -32,6 +38,11 @@ class _FixtureArgs(BaseModel):
 class _DescribeFixtureHandler:
     step_type = _FIXTURE_STEP
     args_model = _FixtureArgs
+    mutates = "read"
+
+
+class _MutatesOnlyHandler:
+    step_type = "l1_mutates_only_fixture_v1"
     mutates = "read"
 
 
@@ -164,7 +175,8 @@ def test_undeclared_member_summary_keeps_legacy_keys_and_null_declarations(
     assert summary["timeout_seconds"] == 60
     assert summary["category"] == "demo"
     assert summary["url"] == canonical
-    assert summary["args_schema"] is None
+    assert summary["paths"] is None
+    _summary_must_not_expose_removed_n1_key(summary)
     assert summary["mutates"] is None
     assert summary["end_states"] is None
     assert summary["next"] is None
@@ -192,8 +204,18 @@ def test_declared_fixture_handler_serves_schema_mutates_and_stable_hash(
         registry = _registry(root)
         summary = _member_summary(registry, "declared-pipe")
         assert summary["mutates"] == "read"
-        assert isinstance(summary["args_schema"], dict)
-        assert summary["args_schema"]["properties"]["limit"]["default"] == 3
+        validate_href = capability_url("demo", "declared-pipe", "validate")
+        assert summary["paths"] is not None
+        assert set(summary["paths"]) == {validate_href}
+        post = summary["paths"][validate_href]["post"]
+        assert post["operationId"] == "declared-pipe_validate"
+        expected_schema = _FixtureArgs.model_json_schema()
+        assert (
+            post["requestBody"]["content"]["application/json"]["schema"]
+            == expected_schema
+        )
+        assert expected_schema["properties"]["limit"]["default"] == 3
+        _summary_must_not_expose_removed_n1_key(summary)
         assert summary["end_states"] is None
         assert summary["next"] is None
         assert summary["depends_on_surfaces"] is None
@@ -284,7 +306,81 @@ def test_two_step_declared_handler_gets_null_declaration_fields(
         summary = _member_summary(_registry(root), "two-step-pipe")
         assert summary["declaration_sha256"] is None
         assert summary["mutates"] is None
-        assert summary["args_schema"] is None
+        assert summary["paths"] is None
+        _summary_must_not_expose_removed_n1_key(summary)
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
+def test_declared_without_args_model_has_paths_none(tmp_path: Path) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "mutates-only.yaml",
+        _declared_yaml("mutates-only-pipe", "l1_mutates_only_fixture_v1"),
+    )
+    try:
+        _register(_MutatesOnlyHandler)
+        summary = _member_summary(_registry(root), "mutates-only-pipe")
+        assert summary["mutates"] == "read"
+        assert summary["paths"] is None
+        assert summary["declaration_sha256"] is not None
+        _summary_must_not_expose_removed_n1_key(summary)
+    finally:
+        _unregister("l1_mutates_only_fixture_v1")
+
+
+def test_no_member_summary_contains_removed_n1_wire_key(tmp_path: Path) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "declared.yaml",
+        _declared_yaml("declared-pipe", _FIXTURE_STEP),
+    )
+    try:
+        _register(_DescribeFixtureHandler)
+        tree = build_tree(SimpleNamespace(pipeline_registry=_registry(root)))
+        for member in tree.members.values():
+            _summary_must_not_expose_removed_n1_key(dict(member.summary))
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
+def test_declaration_sha256_identical_under_different_link_bases(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "declared.yaml",
+        _declared_yaml("declared-pipe", _FIXTURE_STEP),
+    )
+    try:
+        _register(_DescribeFixtureHandler)
+        registry = _registry(root)
+        monkeypatch.setattr(
+            capability_urls,
+            "CAPABILITIES_API_PREFIX",
+            "/api/v1/capabilities",
+        )
+        first = _member_summary(registry, "declared-pipe")
+        first_paths_key = next(iter(first["paths"]))
+        first_hash = first["declaration_sha256"]
+
+        monkeypatch.setattr(
+            capability_urls,
+            "CAPABILITIES_API_PREFIX",
+            "/alt-root/capabilities",
+        )
+        second = _member_summary(registry, "declared-pipe")
+        second_paths_key = next(iter(second["paths"]))
+        assert second["declaration_sha256"] == first_hash
+        assert second_paths_key != first_paths_key
+        assert second_paths_key.startswith("/alt-root/capabilities")
     finally:
         _unregister(_FIXTURE_STEP)
 
@@ -323,7 +419,8 @@ def test_member_get_preserves_legacy_key_values(tmp_path: Path) -> None:
         assert body["timeout_seconds"] == 60
         assert body["category"] == "demo"
         assert body["url"] == undeclared_url
-        assert body["args_schema"] is None
+        assert body["paths"] is None
+        _summary_must_not_expose_removed_n1_key(body)
         assert body["mutates"] is None
         assert body["end_states"] is None
         assert body["next"] is None
@@ -338,18 +435,13 @@ def test_member_get_preserves_legacy_key_values(tmp_path: Path) -> None:
         assert declared.status_code == 200, declared.text
         declared_body = declared.json()
         assert declared_body["mutates"] == "read"
-        assert declared_body["args_schema"] == {
-            "properties": {
-                "limit": {
-                    "default": 3,
-                    "minimum": 1,
-                    "title": "Limit",
-                    "type": "integer",
-                }
-            },
-            "title": "_FixtureArgs",
-            "type": "object",
-        }
+        validate_href = capability_url("demo", "declared-pipe", "validate")
+        assert set(declared_body["paths"]) == {validate_href}
+        schema = declared_body["paths"][validate_href]["post"]["requestBody"][
+            "content"
+        ]["application/json"]["schema"]
+        assert schema == _FixtureArgs.model_json_schema()
+        _summary_must_not_expose_removed_n1_key(declared_body)
         assert declared_body["end_states"] is None
         assert declared_body["next"] is None
         assert declared_body["depends_on_surfaces"] is None
