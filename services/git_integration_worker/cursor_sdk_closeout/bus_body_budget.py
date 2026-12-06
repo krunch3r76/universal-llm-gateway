@@ -148,6 +148,7 @@ def finalize_closeout_body(
         "native_helper_enforcement",
         "native_helper_enforcement_configured",
         "native_helper_attempts",
+        "native_helper_breach_kinds",
     ):
         if payload.get(key) is not None:
             reduced[key] = payload[key]
@@ -221,6 +222,7 @@ def finalize_closeout_body(
         "run_limits",
         "native_helper_enforcement",
         "native_helper_enforcement_configured",
+        "native_helper_breach_kinds",
     ):
         if payload.get(key) is not None:
             minimal[key] = payload[key]

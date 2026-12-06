@@ -7,9 +7,6 @@ import json
 import pytest
 
 from services.git_integration_worker.cursor_sdk_packet import resolve_prompt_preamble
-from services.git_integration_worker.cursor_sdk_work_registry_admit import (
-    WORK_REGISTRY_RULE,
-)
 from services.git_integration_worker.cursor_sdk_run_limits import (
     RunLimitsRefusal,
     classify_stop_cause,
@@ -18,6 +15,9 @@ from services.git_integration_worker.cursor_sdk_run_limits import (
     format_run_limits_preamble_line,
     resolve_run_limits,
     undeclared_run_limits,
+)
+from services.git_integration_worker.cursor_sdk_work_registry_admit import (
+    WORK_REGISTRY_RULE,
 )
 
 
@@ -90,12 +90,9 @@ def test_budget_bounds_refuse_no_clamp() -> None:
     assert admitted.tool_call_budget == 80
 
 
-def test_stop_cause_taxonomy_survives_shrink() -> None:
-    from services.git_integration_worker.cursor_sdk_closeout.bus_body_budget import (
-        finalize_closeout_body,
-    )
-
-    payload = {
+def _oversize_native_helper_closeout_payload(**extra: object) -> dict[str, object]:
+    """Oversize closeout JSON exercising native-helper shrink keep-keys (reduction rung)."""
+    payload: dict[str, object] = {
         "schema_version": 1,
         "status": "partial",
         "work_outcome": "unverified",
@@ -104,13 +101,59 @@ def test_stop_cause_taxonomy_survives_shrink() -> None:
         "stop_cause": "executor_ended",
         "run_limits": {"tool_call_budget": None, "warn_at": None},
         "native_helper_enforcement": "enforced",
+        "native_helper_enforcement_configured": "enforced",
         "native_helper_attempts": [{"kind": "generalPurpose", "denied": True}],
+        "native_helper_breach_kinds": ["generalpurpose"],
     }
+    payload.update(extra)
+    return payload
+
+
+def test_stop_cause_taxonomy_survives_shrink() -> None:
+    from services.git_integration_worker.cursor_sdk_closeout.bus_body_budget import (
+        finalize_closeout_body,
+    )
+
+    payload = _oversize_native_helper_closeout_payload()
     body = finalize_closeout_body(json.dumps(payload))
     parsed = json.loads(body)
     assert parsed["stop_cause"] == "executor_ended"
     assert parsed["run_limits"]["tool_call_budget"] is None
     assert parsed["native_helper_enforcement"] == "enforced"
+
+
+def test_finalize_closeout_body_native_helper_breach_kinds_survive_shrink() -> None:
+    """``native_helper_breach_kinds`` must survive reduction and minimal-floor shrink paths."""
+    from services.git_integration_worker.cursor_sdk_closeout.bus_body_budget import (
+        finalize_closeout_body,
+    )
+
+    breach = ["generalpurpose", "explore"]
+    reduction_payload = _oversize_native_helper_closeout_payload(
+        native_helper_breach_kinds=breach,
+    )
+    reduced = json.loads(finalize_closeout_body(json.dumps(reduction_payload)))
+    assert reduced.get("source_ref") == "todo:test"
+    assert reduced["native_helper_breach_kinds"] == breach
+
+    long_observation = "o" * 7500
+    verification = [
+        {
+            "command": "pytest services/git_integration_worker/tests/test_cursor_sdk_run_limits.py -q",
+            "exit_code": 0,
+            "stdout": "x" * 500,
+            "stderr": "",
+        }
+        for _ in range(5)
+    ]
+    minimal_trigger = {
+        **reduction_payload,
+        "propagation": [{"observation": long_observation, "kind": "test"}],
+        "verification": verification,
+    }
+    minimal = json.loads(finalize_closeout_body(json.dumps(minimal_trigger)))
+    assert "source_ref" not in minimal
+    assert minimal["native_helper_breach_kinds"] == breach
 
 
 def test_extract_tool_call_budget_from_packet() -> None:
