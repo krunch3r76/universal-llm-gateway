@@ -282,8 +282,7 @@ def test_location_prefix_rewrite(tmp_path, monkeypatch: pytest.MonkeyPatch) -> N
     )
     assert created.status_code == 202
     assert (
-        created.headers["location"]
-        == "/api/v1/capabilities/jobs/article-fetch/runs/1"
+        created.headers["location"] == "/api/v1/capabilities/jobs/article-fetch/runs/1"
     )
     assert "/api/v1/capabilities/jobs/article-fetch/runs/1" in created.headers["link"]
     assert created.json()["href"] == "/api/v1/capabilities/jobs/article-fetch/runs/1"
@@ -516,3 +515,25 @@ def test_relay_events_reach_proxy_bus_for_one_run(
     assert payloads[1]["category"] == "jobs"
     assert payloads[1]["member"] == "bus-reply-watch/runs/r1"
     assert payloads[1]["method"] == "GET"
+
+
+def test_satellite_category_openapi_json_relays(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JOBS_TOKEN", "secret-token")
+    upstream_doc = {
+        "openapi": "3.1.0",
+        "info": {"title": "jobs", "version": "0.1.0"},
+        "paths": {"/api/v1/jobs": {"get": {"operationId": "jobs_list"}}},
+    }
+
+    def responder(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/jobs/openapi.json":
+            return httpx.Response(200, json=upstream_doc)
+        return httpx.Response(404, content=b"not found")
+
+    client, _bus = _app(tmp_path, _JOBS, monkeypatch, responder)
+    relayed = client.get("/api/v1/capabilities/jobs/openapi.json")
+    assert relayed.status_code == 200, relayed.text
+    body = relayed.json()
+    assert "/api/v1/capabilities/jobs" in body["paths"]

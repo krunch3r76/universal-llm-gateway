@@ -23,6 +23,8 @@ from .handler_declarations import invalid_handler_declaration_reason
 
 logger = get_logger(__name__)
 
+_RESERVED_CAPABILITY_MEMBER_SEGMENTS: frozenset[str] = frozenset({"openapi.json"})
+
 
 class PipelineConfigError(Exception):
     """Raised when pipeline configuration validation fails.
@@ -192,6 +194,26 @@ class PipelineValidator:
             }
         )
 
+    def _record_invalid_pipeline_id(self, pipeline: PipelineSpec, detail: str) -> None:
+        existing = next(
+            (
+                row
+                for row in self._registry._catalog_skips
+                if row.get("pipeline_id") == pipeline.id
+                and row.get("reason") == "invalid_pipeline_id"
+            ),
+            None,
+        )
+        if existing is not None:
+            return
+        self._registry._catalog_skips.append(
+            {
+                "pipeline_id": pipeline.id,
+                "reason": "invalid_pipeline_id",
+                "detail": detail,
+            }
+        )
+
     def _record_invalid_handler_declaration(
         self, pipeline: PipelineSpec, detail: str
     ) -> None:
@@ -217,6 +239,13 @@ class PipelineValidator:
     def _validate_pipeline(self, pipeline: PipelineSpec) -> list[str]:
         """Validate a single pipeline configuration."""
         errors = []
+        if pipeline.id in _RESERVED_CAPABILITY_MEMBER_SEGMENTS:
+            self._record_invalid_pipeline_id(
+                pipeline, "reserved_capability_member_segment"
+            )
+            errors.append(
+                f"Pipeline '{pipeline.id}': reserved capability member segment"
+            )
         if pipeline.category not in self._registry._category_vocabulary:
             self._record_unknown_category(pipeline)
             errors.append(
@@ -309,7 +338,9 @@ class PipelineValidator:
                             search_path=pipeline.source_search_path,
                         )
                     except KeyError:
-                        self._record_unknown_model_ref(pipeline, step.id, step.model_ref)
+                        self._record_unknown_model_ref(
+                            pipeline, step.id, step.model_ref
+                        )
                         errors.append(
                             f"Step '{step.id}': Unknown model_ref '{step.model_ref}'"
                         )
@@ -321,7 +352,9 @@ class PipelineValidator:
                             search_path=pipeline.source_search_path,
                         )
                     except KeyError:
-                        self._record_unknown_model_ref(pipeline, step.id, step.model_ref)
+                        self._record_unknown_model_ref(
+                            pipeline, step.id, step.model_ref
+                        )
                         errors.append(
                             f"Step '{step.id}': Unknown model_ref '{step.model_ref}'"
                         )
