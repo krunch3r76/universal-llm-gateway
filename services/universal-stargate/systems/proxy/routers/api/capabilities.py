@@ -163,6 +163,10 @@ def _parse_call_body_fields(
         raw_key = raw["idempotency_key"]
         if not isinstance(raw_key, str) or not (1 <= len(raw_key) <= 256):
             return purpose, None, _invalid_idempotency_key_response()
+        try:
+            raw_key.encode("utf-8")
+        except UnicodeEncodeError:
+            return purpose, None, _invalid_idempotency_key_response()
         idempotency_key = raw_key
 
     return purpose, idempotency_key, None

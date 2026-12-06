@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -192,6 +193,67 @@ def test_call_idempotency_key_invalid_is_422(
     assert client.app.state.admitted["n"] == 0  # type: ignore[attr-defined]
 
 
+def test_call_idempotency_key_lone_surrogate_is_422(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    client = _client(_registry(root), monkeypatch)
+    url = capability_url("demo", "demo-pipe")
+    response = client.post(
+        url,
+        content=b'{"model":"demo-pipe","messages":[],"idempotency_key":"\\ud800"}',
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"] == "invalid_idempotency_key"
+    assert client.app.state.admitted["n"] == 0  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "bad_purpose",
+    [1, None, [], {}, True],
+)
+def test_call_purpose_odd_types_422_admit_not_called(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_purpose: object,
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    client = _client(_registry(root), monkeypatch)
+    url = capability_url("demo", "demo-pipe")
+    response = client.post(
+        url,
+        json=_dispatch_body("demo-pipe", purpose=bad_purpose),
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"] == "invalid_purpose"
+    assert client.app.state.admitted["n"] == 0  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "bad_key",
+    [1, None, [], {}, True],
+)
+def test_call_idempotency_key_odd_types_422_admit_not_called(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_key: object,
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    client = _client(_registry(root), monkeypatch)
+    url = capability_url("demo", "demo-pipe")
+    response = client.post(
+        url,
+        json=_dispatch_body("demo-pipe", idempotency_key=bad_key),
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"] == "invalid_idempotency_key"
+    assert client.app.state.admitted["n"] == 0  # type: ignore[attr-defined]
+
+
 def test_call_purpose_live_echoed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -262,6 +324,30 @@ def test_call_dry_run_mutates_write_422(
         response = client.post(
             url,
             json=_dispatch_body("write-pipe", purpose="dry_run"),
+        )
+        assert response.status_code == 422, response.text
+        assert response.json()["error"] == "purpose_not_supported"
+        assert client.app.state.admitted["n"] == 0  # type: ignore[attr-defined]
+    finally:
+        _unregister(_WRITE_STEP)
+
+
+def test_call_eval_mutates_write_422(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "write.yaml",
+        _declared_yaml("write-pipe", _WRITE_STEP),
+    )
+    try:
+        HandlerRegistry.register_class(_WriteCallHandler)
+        client = _client(_registry(root), monkeypatch)
+        url = capability_url("demo", "write-pipe")
+        response = client.post(
+            url,
+            json=_dispatch_body("write-pipe", purpose="eval"),
         )
         assert response.status_code == 422, response.text
         assert response.json()["error"] == "purpose_not_supported"
@@ -350,6 +436,7 @@ def test_satellite_call_path_still_relays(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seen: list[str] = []
+    forwarded_raw: list[bytes] = []
 
     def responder(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.path)
@@ -363,6 +450,29 @@ def test_satellite_call_path_still_relays(
         )
 
     client, _bus = _app(tmp_path, _GOOD, monkeypatch, responder)
+
+    class _RelayUpstream:
+        def build_request(self, **kwargs: object) -> httpx.Request:
+            content = kwargs.get("content")
+            if isinstance(content, bytes):
+                forwarded_raw.append(content)
+            method = str(kwargs["method"])
+            url = str(kwargs["url"])
+            headers = kwargs.get("headers") or {}
+            hdrs = headers if isinstance(headers, dict) else {}
+            return httpx.Request(method, f"http://localhost{url}", headers=hdrs)
+
+        async def send(self, request: httpx.Request) -> httpx.Response:
+            return responder(request)
+
+        async def aclose(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        capability_routes,
+        "make_async_client",
+        lambda *args, **kwargs: _RelayUpstream(),
+    )
     path = "/api/v1/capabilities/observability/demo-pipe"
     relayed = client.post(
         path,
@@ -375,3 +485,6 @@ def test_satellite_call_path_still_relays(
     )
     assert relayed.status_code == 202, relayed.text
     assert seen[-1].endswith("/demo-pipe")
+    relayed_body = json.loads(forwarded_raw[-1])
+    assert relayed_body["purpose"] == "dry_run"
+    assert relayed_body["idempotency_key"] == "relay-key"
