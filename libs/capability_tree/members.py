@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
+from .capability_urls import capability_url
+
 
 @dataclass(frozen=True)
 class CapabilityMember:
@@ -17,7 +19,7 @@ class CapabilityMember:
 
     @property
     def canonical_url(self) -> str:
-        return f"/api/v1/capabilities/{self.category}/{self.id}"
+        return capability_url(self.category, self.id)
 
 
 class CapabilitySource(Protocol):

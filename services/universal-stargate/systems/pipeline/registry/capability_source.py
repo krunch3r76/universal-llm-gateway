@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from capability_tree.capability_urls import capability_url
 from capability_tree.members import CapabilityMember
 from capability_tree.tree import CapabilityTree
 
@@ -37,7 +38,7 @@ class PipelineRegistrySource:
                 "version": spec.version,
                 "timeout_seconds": spec.options.timeout_seconds,
                 "category": spec.category,
-                "url": f"/api/v1/capabilities/{spec.category}/{pipeline_id}",
+                "url": capability_url(spec.category, pipeline_id),
             }
             out.append(
                 CapabilityMember(
