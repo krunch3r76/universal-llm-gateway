@@ -42,6 +42,7 @@ from claude_bundles.chat_picker_poll import (
     PICKER_STEP_DEADLINE_MS,
     PollResult,
     bounded,
+    close_menus_on_failure,
     close_menus_step,
     collect_chat_picker_failure_evidence,
     locator_count,
@@ -324,7 +325,7 @@ async def _apply_effort(
     await _open_picker(page)
     effort_result = await set_effort(page, effort)
     if not effort_result.get("ok"):
-        return {
+        body = {
             "ok": False,
             "step": "effort_failed",
             "after": await _read_chip(page),
@@ -334,6 +335,8 @@ async def _apply_effort(
             # diagnosable from the failure dump alone, not another live census.
             "candidates": await collect_effort_candidates(page),
         }
+        # The census reads the open menus; then they are closed (B3).
+        return await close_menus_on_failure(page, body)
     settle = await _settle_chip(
         page,
         lambda label: label_satisfies_request(requested, label, effort=effort),
@@ -350,8 +353,11 @@ async def _recover_failure_envelope(
     available: list,
     inner_effort: dict | None,
 ) -> dict:
-    """Honest recover-miss dump: keep the real inner step + candidates (a:31534)."""
-    return {
+    """Honest recover-miss dump: keep the real inner step + candidates (a:31534).
+
+    The census reads the open menus; then they are closed (B3).
+    """
+    body = {
         "ok": False,
         "step": "effort_failed",
         "after": await _current_label(page),
@@ -362,6 +368,7 @@ async def _recover_failure_envelope(
         "available_models": available,
         "candidates": await collect_effort_candidates(page),
     }
+    return await close_menus_on_failure(page, body)
 
 
 async def _current_label(page) -> str:

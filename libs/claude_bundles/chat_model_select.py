@@ -41,11 +41,12 @@ from claude_bundles.chat_model_match import (
     select_no_attest_status,
 )
 from claude_bundles.chat_picker_poll import (
-    PICKER_CLICK_TIMEOUT_MS,
     PICKER_STEP_DEADLINE_MS,
     LabelPoll,
     PollResult,
     bounded,
+    click_radio_by_identity,
+    close_menus_on_failure,
     close_menus_step,
     collect_chat_picker_failure_evidence,
     locator_count,
@@ -259,14 +260,6 @@ _LIST_RADIOS_JS = """() => {
   }));
 }"""
 
-_CLICK_INDEX_JS = """(index) => {
-  const radios = [...document.querySelectorAll('[role=menuitemradio]')];
-  const el = radios[index];
-  if (!el) return false;
-  el.click();
-  return true;
-}"""
-
 
 async def _radio_rows(page) -> list[dict[str, str]]:
     """Radio rows of the open picker; empty when the read fails or overruns."""
@@ -287,17 +280,15 @@ async def _radio_rows(page) -> list[dict[str, str]]:
     return rows
 
 
-async def _click_radio_index(page, index: int) -> bool:
-    """Click radio ``index``. The caller polls the chip for the end state."""
-    try:
-        clicked = await bounded(
-            page.evaluate(_CLICK_INDEX_JS, index),
-            timeout_ms=PICKER_CLICK_TIMEOUT_MS,
-            what="radio_click",
-        )
-    except Exception:
-        return False
-    return clicked is True
+async def _click_radio(page, pick) -> dict[str, str] | None:
+    """Click the radio ``pick(rows)`` names, verified by label at click time.
+
+    The caller polls the chip for the end state.
+    """
+    row, _poll = await click_radio_by_identity(
+        page, read_rows=lambda: _radio_rows(page), pick=pick
+    )
+    return row
 
 
 async def _click_family_radio(page, family: str) -> str | None:
@@ -306,11 +297,10 @@ async def _click_family_radio(page, family: str) -> str | None:
     ``locator.first`` on a family substring matches the parent group first.
     That click changes effort on the selected model and leaves the chip.
     """
-    rows = await _radio_rows(page)
-    index = prefer_model_name_index(family, rows)
-    if index is None or not await _click_radio_index(page, index):
+    row = await _click_radio(page, lambda rows: prefer_model_name_index(family, rows))
+    if row is None:
         return None
-    return rows[index]["own"] or family
+    return row["own"] or family
 
 
 async def _click_radio_named(page, label: str) -> str | None:
@@ -322,9 +312,8 @@ async def _click_radio_named(page, label: str) -> str | None:
     text = (label or "").strip()
     if not text:
         return None
-    rows = await _radio_rows(page)
-    index = index_for_named_radio(rows, text)
-    if index is None or not await _click_radio_index(page, index):
+    row = await _click_radio(page, lambda rows: index_for_named_radio(rows, text))
+    if row is None:
         return None
     return text
 
@@ -334,6 +323,8 @@ async def _attach_picker_failure(
     body: dict,
     poll: PollResult | None,
 ) -> dict:
+    # Every chat picker failure closes its menus first (B3).
+    body = await close_menus_on_failure(page, body)
     evidence = await collect_chat_picker_failure_evidence(page)
     if poll is not None:
         return merge_poll_failure(body, poll, evidence)
@@ -389,10 +380,11 @@ async def _discover_and_click(
         )
     clicked = await _click_family_radio(page, family)
     if clicked is None and matched:
-        rows = await _radio_rows(page)
-        index = index_for_named_radio(rows, matched)
-        if index is not None and await _click_radio_index(page, index):
-            clicked = str(rows[index].get("own") or matched).strip() or matched
+        row = await _click_radio(
+            page, lambda rows: index_for_named_radio(rows, matched)
+        )
+        if row is not None:
+            clicked = str(row.get("own") or matched).strip() or matched
     if clicked is None:
         return (
             matched,
@@ -598,14 +590,32 @@ async def select_fable_5_1(page) -> dict:
     return await select_model(page, "fable-5.1")
 
 
-async def picker_attests_request(page, model: str) -> bool:
-    """True when the live picker label satisfies ``model`` (post-select verify)."""
+async def picker_attest_poll(
+    page, model: str, *, deadline_ms: int = PICKER_STEP_DEADLINE_MS
+) -> LabelPoll:
+    """Poll the chip until it satisfies ``model``; bounded reads, one deadline.
+
+    A hanging or empty chip ends at ``deadline_ms`` with ``ok=False``;
+    ``poll.last_error`` carries the coded reason (``picker_timeout:...``).
+    """
     wire = normalize_picker_request(model)
     family, effort = parse_model_request(wire)
     if effort is None:
         effort = sealed_ask_default_effort(family)
-    label = await current_model_label(page)
-    return label_satisfies_request(wire, label, effort=effort)
+    return await poll_label(
+        page,
+        read=lambda: current_model_label(page),
+        accept=lambda label: label_satisfies_request(wire, label, effort=effort),
+        deadline_ms=deadline_ms,
+    )
+
+
+async def picker_attests_request(page, model: str) -> bool:
+    """True when the live picker label satisfies ``model`` (post-select verify).
+
+    Polled and bounded: an unreadable chip is not attested within the deadline.
+    """
+    return (await picker_attest_poll(page, model)).ok
 
 
 async def select_haiku_45(page) -> dict:
@@ -622,8 +632,11 @@ async def select_model(page, model: str) -> dict:
     wire = normalize_picker_request(model)
     key = wire.strip().lower()
     if is_leave_request(key):
-        label = await current_model_label(page)
-        return {"ok": True, "step": "leave", "current_model": label}
+        read = await _settle_chip(page, bool)
+        out = {"ok": True, "step": "leave", "current_model": read.label}
+        if not read.ok:
+            out["chip_unread"] = read.poll.last_error or "chip_label_empty"
+        return out
     family, effort = parse_model_request(wire)
     if effort is None:
         effort = sealed_ask_default_effort(family)

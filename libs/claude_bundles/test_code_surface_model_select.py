@@ -99,7 +99,7 @@ async def test_apply_code_surface_model_picker_clicks_menuitemradio() -> None:
     async def _evaluate(script: str, arg: object | None = None) -> object:
         if arg is None:
             return menu_rows
-        if isinstance(arg, int) and arg == 1:
+        if isinstance(arg, dict) and arg["index"] == 1:
             toolbar["label"] = "Model: Sonnet 5.5 Medium"
             return True
         return False
@@ -191,7 +191,7 @@ async def test_apply_code_surface_picker_fails_when_effort_menu_returns_false() 
     async def _evaluate(script: str, arg: object | None = None) -> object:
         if arg is None:
             return menu_rows
-        if isinstance(arg, int):
+        if isinstance(arg, dict):
             toolbar["label"] = "Model: Opus 5.5 Medium"
             return True
         return False
@@ -243,7 +243,7 @@ async def test_apply_code_surface_picker_hyphenated_sonnet_wire() -> None:
     async def _evaluate(script: str, arg: object | None = None) -> object:
         if arg is None:
             return menu_rows
-        if isinstance(arg, int) and arg == 0:
+        if isinstance(arg, dict) and arg["index"] == 0:
             toolbar["label"] = "Model: Sonnet 5.5 Extra High"
             return True
         return False

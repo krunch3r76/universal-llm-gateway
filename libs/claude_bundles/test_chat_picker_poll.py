@@ -676,6 +676,16 @@ class _PickerDom:
         self._schedule(self.models[index], self.effort, self.model_delay_ms)
         return True
 
+    def _click_radio(self, target: dict) -> bool:
+        """Click script: the radio at ``index`` only if it still has the label."""
+        index = target["index"]
+        if not self.menu_open or not 0 <= index < len(self.models):
+            return False
+        name = self.models[index]
+        if target["own"] != name or target["full"] != name:
+            return False
+        return self._pick_model(index)
+
     def _pick_effort(self, effort: str) -> None:
         self._schedule(self.family, effort, self.effort_delay_ms)
 
@@ -760,7 +770,10 @@ class _PickerDom:
         page.keyboard.press = AsyncMock(side_effect=_press)
 
         async def _evaluate(script: str, arg: object | None = None) -> object:
+            if isinstance(arg, dict):
+                return self._click_radio(arg)
             if isinstance(arg, int):
+                # Legacy click-by-index script (no label check).
                 return self._pick_model(arg)
             if "menu_count" in script:
                 return {
@@ -910,3 +923,171 @@ async def test_code_surface_model_label_never_updates_is_pick_unverified() -> No
     assert result["step"] == "code_surface_model_pick_unverified"
     assert result["after"] == "Model: Sonnet 5.5 High"
     _assert_failure_evidence(result)
+
+
+# -- B1: re-render between the radio read and the click ----------------------
+
+
+@pytest.mark.asyncio
+async def test_rerender_between_read_and_click_never_clicks_wrong_model() -> None:
+    """B1: the rows reverse after they are read; only Sonnet may be clicked."""
+    dom = _PickerDom(surface="new", family="Opus 5.5", effort="High")
+    inner = dom.page.evaluate.side_effect
+    flipped = {"done": False}
+    picked: list[str] = []
+
+    async def _evaluate(script: str, arg: object | None = None) -> object:
+        out = await inner(script, arg)
+        if (
+            arg is None
+            and "ownLabel" in script
+            and dom.menu_open
+            and not flipped["done"]
+        ):
+            dom.models = list(reversed(dom.models))
+            flipped["done"] = True
+        return out
+
+    pick_model = dom._pick_model
+
+    def _pick(index: int) -> bool:
+        if dom.menu_open and 0 <= index < len(dom.models):
+            picked.append(dom.models[index])
+        return pick_model(index)
+
+    dom._pick_model = _pick
+    dom.page.evaluate = AsyncMock(side_effect=_evaluate)
+    result = await select_from_ui(dom.page, "sonnet-5.5", effort=None)
+    assert flipped["done"] is True
+    assert picked, "no radio was clicked"
+    assert all(name == "Sonnet 5.5" for name in picked), picked
+    if result["ok"]:
+        assert result["current_model"] == "Model: Sonnet 5.5 High"
+
+
+# -- B2: a hanging chip read cannot hang the attest ---------------------------
+
+
+@pytest.mark.asyncio
+async def test_picker_attests_request_hanging_chip_returns_within_deadline() -> None:
+    """B2: a hanging chip read is not attested, within the step deadline."""
+    from claude_bundles.chat_model_select import picker_attests_request
+
+    page = _page()
+    chip = MagicMock()
+    chip.count = AsyncMock(return_value=1)
+
+    async def _hang(_name: str) -> str:
+        await asyncio.sleep(30)
+        return "Opus 5.5 High"
+
+    chip.first = MagicMock()
+    chip.first.get_attribute = AsyncMock(side_effect=_hang)
+    chip.first.inner_text = AsyncMock(side_effect=_hang)
+    page.locator = MagicMock(return_value=chip)
+    start = time.monotonic()
+    try:
+        attested = await asyncio.wait_for(
+            picker_attests_request(page, "opus-5.5"), timeout=8
+        )
+    except TimeoutError:
+        pytest.fail("picker_attests_request hung past 8 s")
+    elapsed_ms = (time.monotonic() - start) * 1000
+    assert attested is False
+    assert elapsed_ms < PICKER_STEP_DEADLINE_MS + 1500
+
+    from claude_bundles.chat_model_select import picker_attest_poll
+
+    poll = await picker_attest_poll(page, "opus-5.5", deadline_ms=500)
+    assert poll.ok is False
+    assert str(poll.poll.last_error).startswith("picker_timeout:")
+
+
+# -- B3: every chat/code picker failure path ends with menus closed -----------
+
+
+async def _fail_model_not_in_ui(dom: _PickerDom) -> object:
+    return await select_from_ui(dom.page, "opus-4", effort=None)
+
+
+async def _fail_apply_effort(dom: _PickerDom) -> object:
+    with (
+        patch.object(
+            cme,
+            "set_effort",
+            AsyncMock(return_value={"ok": False, "step": "effort_option_missing"}),
+        ),
+        patch.object(cme, "collect_effort_candidates", AsyncMock(return_value=[])),
+    ):
+        return await cme._apply_effort(
+            dom.page, "high", matched="Opus 5.5", requested="opus-5.5"
+        )
+
+
+async def _fail_recover_envelope(dom: _PickerDom) -> object:
+    with patch.object(cme, "collect_effort_candidates", AsyncMock(return_value=[])):
+        return await cme._recover_effort_via_qualified_radio(
+            dom.page,
+            family="opus-5.5",
+            effort="max",
+            requested="opus-5.5-max",
+            before="Model: Opus 5.5 High",
+            matched=None,
+        )
+
+
+def _half_open_menu(dom: _PickerDom) -> AsyncMock:
+    async def _open(_page: object) -> tuple[bool, PollResult]:
+        dom.menu_open = True
+        return False, PollResult(False, 0, 1, 1, None)
+
+    return AsyncMock(side_effect=_open)
+
+
+async def _fail_code_open(dom: _PickerDom) -> object:
+    with patch(
+        "claude_bundles.project_ask._open_code_surface_model_menu",
+        new=_half_open_menu(dom),
+    ):
+        return await _apply_code_surface_model_picker(dom.page, "sonnet-5.5")
+
+
+async def _fail_code_effort_open(dom: _PickerDom) -> object:
+    from claude_bundles.project_ask import _code_surface_set_effort_from_menu
+
+    with patch(
+        "claude_bundles.project_ask._open_code_surface_model_menu",
+        new=_half_open_menu(dom),
+    ):
+        return await _code_surface_set_effort_from_menu(dom.page, "high")
+
+
+@pytest.mark.parametrize(
+    ("surface", "fail"),
+    [
+        ("new", _fail_model_not_in_ui),
+        ("new", _fail_apply_effort),
+        ("new", _fail_recover_envelope),
+        ("code", _fail_code_open),
+        ("code", _fail_code_effort_open),
+    ],
+    ids=[
+        "model_not_in_ui",
+        "apply_effort_failed",
+        "recover_envelope",
+        "code_open_failed",
+        "code_effort_open_failed",
+    ],
+)
+@pytest.mark.asyncio
+async def test_picker_failure_paths_end_with_menus_closed(surface, fail) -> None:
+    """B3: a failure return leaves no menu open and says it closed it."""
+    dom = _PickerDom(surface=surface, family="Opus 5.5", effort="High")
+    result = await fail(dom)
+    if isinstance(result, dict):
+        assert result["ok"] is False
+        assert result["menu_closed"] is True
+    else:
+        assert result[0] is False
+    assert dom.menu_open is False
+    assert dom.flyout_open is False

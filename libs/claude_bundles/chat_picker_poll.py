@@ -390,6 +390,115 @@ async def close_menus_step(
         )
 
 
+# Click one ``menuitemradio`` by identity. ``target.index`` is where the row
+# was read; the click lands only when that element still carries the row's
+# own and full label, so a re-render between read and click cannot move the
+# click onto another model. ``scoped`` limits the search to the first
+# ``role=menu`` (the /code flyout). Returns true only after a verified click.
+CLICK_RADIO_IDENTITY_JS = """(target) => {
+  const root = target.scoped ? document.querySelector('[role="menu"]') : document;
+  if (!root) return false;
+  function ownLabel(el) {
+    const aria = (el.getAttribute('aria-label') || '').trim();
+    if (aria) return aria;
+    const clone = el.cloneNode(true);
+    clone.querySelectorAll('[role="menuitemradio"]').forEach((n) => n.remove());
+    const raw = (clone.innerText || clone.textContent || '').trim();
+    return raw.split(/\\n/).map((s) => s.trim()).filter(Boolean)[0] || '';
+  }
+  const radios = [...root.querySelectorAll('[role="menuitemradio"]')];
+  const el = radios[target.index];
+  if (!el) return false;
+  const full = ((el.getAttribute('aria-label') || el.textContent || '')).trim();
+  if (ownLabel(el) !== target.own || full !== target.full) return false;
+  el.click();
+  return true;
+}"""
+
+RowsFn = Callable[[], Awaitable[list[dict[str, str]]]]
+PickFn = Callable[[list[dict[str, str]]], int | None]
+
+
+async def click_radio_by_identity(
+    page,
+    *,
+    read_rows: RowsFn,
+    pick: PickFn,
+    scoped: bool = False,
+    initial_rows: list[dict[str, str]] | None = None,
+    deadline_ms: int = PICKER_STEP_DEADLINE_MS,
+    interval_ms: int = PICKER_POLL_INTERVAL_MS,
+) -> tuple[dict[str, str] | None, PollResult]:
+    """Click the radio ``pick(rows)`` names, verified by its label at click time.
+
+    The click script re-reads the element at the chosen index and clicks only
+    when it still carries the picked row's own and full label. A mismatch (the
+    menu re-rendered) is unknown: the rows are read again and the target is
+    picked again, until ``deadline_ms``. Never clicks by a stale index.
+
+    Returns ``(row, poll)``: the clicked row, or ``None`` when the first read
+    names no target, the identity never held (``radio_identity_mismatch``),
+    or the click itself did not answer (not retried: it may have landed).
+    """
+    start = time.monotonic()
+    attempts = 0
+    mismatched = False
+    last_error: str | None = None
+    rows = initial_rows
+
+    def _result(ok: bool, clicks: int) -> PollResult:
+        return PollResult(ok, _elapsed_ms(start), attempts, clicks, last_error)
+
+    while True:
+        attempts += 1
+        if rows is None:
+            try:
+                rows = list(await read_rows() or [])
+            except Exception as exc:
+                last_error = _error_text(exc)
+                rows = []
+        index = pick(rows) if rows else None
+        if index is not None and 0 <= index < len(rows):
+            row = rows[index]
+            target = {
+                "index": index,
+                "own": str(row.get("own") or ""),
+                "full": str(row.get("full") or ""),
+                "scoped": scoped,
+            }
+            try:
+                clicked = await bounded(
+                    page.evaluate(CLICK_RADIO_IDENTITY_JS, target),
+                    timeout_ms=PICKER_CLICK_TIMEOUT_MS,
+                    what="radio_click",
+                )
+            except Exception as exc:
+                last_error = _error_text(exc)
+                return None, _result(False, 0)
+            if clicked is True:
+                return dict(row), _result(True, 1)
+            mismatched = True
+            last_error = "radio_identity_mismatch"
+        elif not mismatched:
+            return None, _result(False, 0)
+        if _elapsed_ms(start) >= deadline_ms:
+            return None, _result(False, 0)
+        rows = None
+        await page.wait_for_timeout(
+            min(interval_ms, max(deadline_ms - _elapsed_ms(start), 0))
+        )
+
+
+async def close_menus_on_failure(page, body: dict) -> dict:
+    """Close picker menus before a failure return; ``menu_closed`` says if they did."""
+    close = await close_menus_step(page)
+    out = dict(body)
+    out["menu_closed"] = close.ok
+    if not close.ok and close.last_error:
+        out["menu_close_error"] = close.last_error
+    return out
+
+
 async def poll_label(
     page,
     *,

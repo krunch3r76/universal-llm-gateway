@@ -44,12 +44,13 @@ from claude_bundles.chat_model_select import (
     select_model,
 )
 from claude_bundles.chat_picker_poll import (
-    PICKER_CLICK_TIMEOUT_MS,
     PICKER_POLL_INTERVAL_MS,
     PICKER_STEP_DEADLINE_MS,
     PollResult,
     bounded,
     build_step_failure_evidence,
+    click_radio_by_identity,
+    close_menus_on_failure,
     close_menus_step,
     locator_count,
     locator_trigger_evidence,
@@ -970,16 +971,6 @@ _CODE_SURFACE_MENU_LIST_RADIOS_JS = """() => {
   }));
 }"""
 
-_CODE_SURFACE_MENU_CLICK_RADIO_JS = """(index) => {
-  const menu = document.querySelector('[role="menu"]');
-  if (!menu) return false;
-  const radios = [...menu.querySelectorAll('[role="menuitemradio"]')];
-  const el = radios[index];
-  if (!el) return false;
-  el.click();
-  return true;
-}"""
-
 
 async def _code_surface_menu_radio_rows(page: Page) -> list[dict[str, str]]:
     """``menuitemradio`` rows scoped to the open /code ``role=menu`` flyout."""
@@ -1040,6 +1031,8 @@ async def _code_surface_set_effort_from_menu(
         return False, None
     opened, open_poll = await _open_code_surface_model_menu(page)
     if not opened:
+        # A half-mounted menu may remain (B3).
+        await close_menus_step(page)
         return False, open_poll
 
     item = page.get_by_role("menuitem", name="Effort", exact=False)
@@ -1170,14 +1163,18 @@ async def _apply_code_surface_model_picker(
         }
     opened, open_poll = await _open_code_surface_model_menu(page)
     if not opened:
+        # A half-mounted menu may remain (B3).
         return await _code_surface_failure_evidence(
             page,
-            {
-                "ok": False,
-                "step": "code_surface_model_button_missing",
-                "requested": verify_req,
-                "before": before,
-            },
+            await close_menus_on_failure(
+                page,
+                {
+                    "ok": False,
+                    "step": "code_surface_model_button_missing",
+                    "requested": verify_req,
+                    "before": before,
+                },
+            ),
             open_poll,
         )
 
@@ -1215,41 +1212,35 @@ async def _apply_code_surface_model_picker(
             },
             fail_poll,
         )
-    radio_index = index_for_named_radio(rows, matched)
-    if radio_index is None:
-        radio_index = prefer_model_name_index(menu_family, rows)
-    if radio_index is None:
-        await close_menus_step(page)
-        return await _code_surface_failure_evidence(
-            page,
-            {
-                "ok": False,
-                "step": "code_surface_model_radio_missing",
-                "requested": verify_req,
-                "matched": matched,
-            },
-            rows_poll,
-        )
-    try:
-        clicked = await bounded(
-            page.evaluate(_CODE_SURFACE_MENU_CLICK_RADIO_JS, radio_index),
-            timeout_ms=PICKER_CLICK_TIMEOUT_MS,
-            what="radio_click",
-        )
-    except Exception:
-        clicked = False
-    if clicked is not True:
-        await close_menus_step(page)
-        return await _code_surface_failure_evidence(
-            page,
-            {
-                "ok": False,
-                "step": "code_surface_model_radio_missing",
-                "requested": verify_req,
-                "matched": matched,
-            },
-            rows_poll,
-        )
+
+    def _pick_radio(menu_rows: list[dict[str, str]]) -> int | None:
+        index = index_for_named_radio(menu_rows, matched)
+        if index is None:
+            index = prefer_model_name_index(menu_family, menu_rows)
+        return index
+
+    async def _reread_rows() -> list[dict[str, str]]:
+        return await _code_surface_menu_radio_rows(page)
+
+    # Clicked by identity at click time; a re-render re-reads, never a stale index.
+    clicked_row, click_poll = await click_radio_by_identity(
+        page,
+        read_rows=_reread_rows,
+        pick=_pick_radio,
+        scoped=True,
+        initial_rows=rows,
+    )
+    if clicked_row is None:
+        body: dict[str, Any] = {
+            "ok": False,
+            "step": "code_surface_model_radio_missing",
+            "requested": verify_req,
+            "matched": matched,
+        }
+        if click_poll.last_error:
+            body["click_error"] = click_poll.last_error
+        body = await close_menus_on_failure(page, body)
+        return await _code_surface_failure_evidence(page, body, rows_poll)
 
     # End state of the radio click: the toolbar names the family. Effort is
     # the next step, so it is not part of this poll.
@@ -1390,7 +1381,13 @@ async def _compose_model_selected(
         pick = await _apply_code_surface_model_picker(page, model)
         if not pick.get("ok"):
             return pick
-        model_ran = await _read_code_surface_model_label(page) or "unknown"
+        # The picker's polled verdict label; else one polled, bounded read.
+        model_ran = str(pick.get("current_model") or "").strip()
+        if not model_ran:
+            ran = await poll_label(
+                page, read=lambda: _read_code_surface_model_label(page), accept=bool
+            )
+            model_ran = ran.label or "unknown"
         return {
             "ok": True,
             "step": "code_surface_page_model",
