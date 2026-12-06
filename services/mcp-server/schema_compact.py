@@ -28,26 +28,10 @@ if TYPE_CHECKING:
 # SEP-2106: keep wire outputSchema only where shape is truthful (see advertised_output_schema).
 OUTPUT_SCHEMA_ALLOWLIST: frozenset[str] = frozenset({"fleet_liveness", "team_dispatch"})
 
-_MULTI_OP_OUTPUT_SCHEMA: dict[str, Any] = {
+# Truthful guarantee: object-shaped dict payloads only (per-op shapes vary too much to assert).
+_ALLOWLIST_OUTPUT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "additionalProperties": True,
-    "properties": {
-        "execution_id": {"type": "string"},
-        "thread_id": {"type": "string"},
-        "poll_hint": {"type": "object"},
-        "status": {"type": "string"},
-        "error": {"type": ["string", "object"]},
-    },
-}
-
-_FLEET_LIVENESS_OUTPUT_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "additionalProperties": True,
-    "properties": {
-        "schema_version": {"type": "integer"},
-        "services": {"type": "array"},
-        "error": {"type": "string"},
-    },
 }
 
 _TRIVIAL_DEFAULTS: set[type] = {type(None), bool, int, float, str}
@@ -216,11 +200,7 @@ def advertised_output_schema(tool_name: str) -> dict[str, Any] | None:
     """Hand-compact output schemas for allowlisted tools; None clears on the wire."""
     if tool_name not in OUTPUT_SCHEMA_ALLOWLIST:
         return None
-    if tool_name == "fleet_liveness":
-        return dict(_FLEET_LIVENESS_OUTPUT_SCHEMA)
-    if tool_name == "team_dispatch":
-        return dict(_MULTI_OP_OUTPUT_SCHEMA)
-    return None
+    return dict(_ALLOWLIST_OUTPUT_SCHEMA)
 
 
 def _compact_mcp_tool(mcp_tool: Any, *, tool_name: str) -> Any:

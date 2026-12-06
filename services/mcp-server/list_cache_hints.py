@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any, Literal
+
+logger = logging.getLogger(__name__)
 
 # Lists are static per process; recycle is the invalidation event — TTL caps post-deploy staleness.
 MCP_LIST_CACHE_TTL_S: int = 300
@@ -19,7 +22,11 @@ def fastmcp_list_cache_kwargs() -> dict[str, Any]:
         try:
             ttl = int(raw.strip())
         except ValueError:
-            ttl = MCP_LIST_CACHE_TTL_S
+            logger.warning(
+                "MCP_LIST_CACHE_TTL_S=%r is not an integer; list cache hints disabled",
+                raw,
+            )
+            return {}
         if ttl <= 0:
             return {}
     else:

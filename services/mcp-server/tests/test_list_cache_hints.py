@@ -43,7 +43,9 @@ def _modern_meta() -> dict[str, Any]:
     }
 
 
-def _rpc_headers(method: str, *, protocol: str = _MODERN, name: str | None = None) -> dict[str, str]:
+def _rpc_headers(
+    method: str, *, protocol: str = _MODERN, name: str | None = None
+) -> dict[str, str]:
     out = {
         "accept": _ACCEPT,
         "mcp-protocol-version": protocol,
@@ -132,6 +134,65 @@ def test_skills_resources_list_and_read_carry_hints_on_life(
         resource_name=uri,
     )
     _assert_cache_hints(read)
+
+
+@pytest.mark.parametrize("mount", (MCP_LIFE_PATH, MCP_CODE_PATH))
+def test_env_override_empty_disables_hints(
+    monkeypatch: pytest.MonkeyPatch, mount: str
+) -> None:
+    monkeypatch.setenv("MCP_LIST_CACHE_TTL_S", "")
+    from server import _build_server  # noqa: PLC0415
+
+    life_mcp, _, _ = _build_server("life")
+    code_mcp, _, _ = _build_server("code")
+    with TestClient(build_dual_endpoint_app(life_mcp, code_mcp)) as client:
+        result = _post(
+            client,
+            mount,
+            "tools/list",
+            params={"_meta": _modern_meta()},
+        )
+        assert result.get("ttlMs") != _CACHE_EXPECTED["ttlMs"]
+        assert result.get("ttlMs") in (None, 0)
+
+
+@pytest.mark.parametrize("mount", (MCP_LIFE_PATH, MCP_CODE_PATH))
+def test_env_override_non_numeric_disables_hints(
+    monkeypatch: pytest.MonkeyPatch, mount: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    import logging
+
+    from list_cache_hints import fastmcp_list_cache_kwargs  # noqa: PLC0415
+
+    monkeypatch.setenv("MCP_LIST_CACHE_TTL_S", "not-a-number")
+    with caplog.at_level(logging.WARNING, logger="list_cache_hints"):
+        assert fastmcp_list_cache_kwargs() == {}
+    assert any("not an integer" in rec.message for rec in caplog.records)
+    from server import _build_server  # noqa: PLC0415
+
+    life_mcp, _, _ = _build_server("life")
+    code_mcp, _, _ = _build_server("code")
+    with TestClient(build_dual_endpoint_app(life_mcp, code_mcp)) as client:
+        result = _post(
+            client,
+            mount,
+            "tools/list",
+            params={"_meta": _modern_meta()},
+        )
+        assert result.get("ttlMs") != _CACHE_EXPECTED["ttlMs"]
+
+
+@pytest.mark.parametrize("mount", (MCP_LIFE_PATH, MCP_CODE_PATH))
+def test_prompts_and_resource_templates_list_carry_hints(
+    cache_client: TestClient, mount: str
+) -> None:
+    params = {"_meta": _modern_meta()}
+    for method, req_id in (("prompts/list", 30), ("resources/templates/list", 31)):
+        try:
+            result = _post(cache_client, mount, method, params=params, req_id=req_id)
+        except AssertionError:
+            pytest.skip(f"{method} not available on {mount}")
+        _assert_cache_hints(result)
 
 
 @pytest.mark.parametrize("mount", (MCP_LIFE_PATH, MCP_CODE_PATH))

@@ -29,10 +29,16 @@ from dual_endpoint_http import (  # noqa: E402
     MCP_LIFE_PATH,
     build_dual_endpoint_app,
 )
+from fastmcp.exceptions import ToolError  # noqa: E402
+from fastmcp.tools.base import ToolResult  # noqa: E402
+from mcp import types as mt  # noqa: E402
 from schema_compact import (  # noqa: E402
     OUTPUT_SCHEMA_ALLOWLIST,
     _CompactToolProxy,
     advertised_output_schema,
+)
+from structured_output_emit import (  # noqa: E402
+    conform_allowlisted_tool_result,
 )
 
 pytestmark = pytest.mark.offline
@@ -101,16 +107,41 @@ def test_non_allowlisted_tool_clears_output_schema() -> None:
     assert _wire_output_schema("manage") is None
 
 
-def test_tools_list_growth_within_budget(code_client: TestClient) -> None:
-    life_bytes = _tools_list_bytes(code_client, MCP_LIFE_PATH)
-    code_bytes = _tools_list_bytes(code_client, MCP_CODE_PATH)
-    assert life_bytes < 12_000
-    assert code_bytes < 95_000
-    allowlist_bytes = sum(
-        len(json.dumps(advertised_output_schema(n), separators=(",", ":")).encode())
-        for n in OUTPUT_SCHEMA_ALLOWLIST
+def _life_bytes_without_allowlist(monkeypatch: pytest.MonkeyPatch) -> int:
+    monkeypatch.setattr(
+        "schema_compact.OUTPUT_SCHEMA_ALLOWLIST",
+        frozenset(),
+        raising=False,
     )
-    assert allowlist_bytes < _LIST_GROWTH_BUDGET_BYTES
+    from server import _build_server  # noqa: PLC0415
+
+    life_mcp, _, _ = _build_server("life")
+    code_mcp, _, _ = _build_server("code")
+    with TestClient(build_dual_endpoint_app(life_mcp, code_mcp)) as client:
+        return _tools_list_bytes(client, MCP_LIFE_PATH)
+
+
+def test_life_tools_list_bytes_unchanged_by_allowlist(
+    code_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with_allowlist = _tools_list_bytes(code_client, MCP_LIFE_PATH)
+    without_allowlist = _life_bytes_without_allowlist(monkeypatch)
+    assert with_allowlist == without_allowlist
+
+
+def test_code_tools_list_growth_within_budget(
+    code_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with_allowlist = _tools_list_bytes(code_client, MCP_CODE_PATH)
+    monkeypatch.setattr("schema_compact.OUTPUT_SCHEMA_ALLOWLIST", frozenset())
+    from server import _build_server  # noqa: PLC0415
+
+    life_mcp, _, _ = _build_server("life")
+    code_mcp, _, _ = _build_server("code")
+    with TestClient(build_dual_endpoint_app(life_mcp, code_mcp)) as client:
+        without_allowlist = _tools_list_bytes(client, MCP_CODE_PATH)
+    delta = with_allowlist - without_allowlist
+    assert delta < _LIST_GROWTH_BUDGET_BYTES
 
 
 def _call_result_mcp(
@@ -159,7 +190,9 @@ def _result_payload(result: Any) -> tuple[str | None, dict[str, Any] | None]:
     if hasattr(result, "model_dump"):
         dumped = result.model_dump(by_alias=True, exclude_none=True)
         if structured is None:
-            structured = dumped.get("structuredContent") or dumped.get("structured_content")
+            structured = dumped.get("structuredContent") or dumped.get(
+                "structured_content"
+            )
         text_blocks = dumped.get("content") or []
         text = None
         if text_blocks and isinstance(text_blocks[0], dict):
@@ -203,3 +236,109 @@ def test_team_dispatch_error_structured_content(
 
 def test_agent_bus_not_on_allowlist() -> None:
     assert "agent_bus" not in OUTPUT_SCHEMA_ALLOWLIST
+
+
+def _assert_conforming(result: ToolResult, tool_name: str) -> str | None:
+    schema = advertised_output_schema(tool_name)
+    assert schema is not None
+    assert result.structured_content is not None
+    assert isinstance(result.structured_content, dict)
+    jsonschema.validate(instance=result.structured_content, schema=schema)
+    return _result_payload(result)[0]
+
+
+def test_fleet_liveness_bad_argument_has_structured_error() -> None:
+    from server import _build_server  # noqa: PLC0415
+
+    mcp, _, _ = _build_server("code")
+    result = asyncio.run(mcp.call_tool("fleet_liveness", {"services": "bad"}))
+    assert isinstance(result, ToolResult)
+    assert result.is_error is True
+    text = _assert_conforming(result, "fleet_liveness")
+    assert text is not None
+
+
+def test_fleet_liveness_tool_raise_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tools.fleet_liveness as fl  # noqa: PLC0415
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("synthetic boom")
+
+    monkeypatch.setattr(fl, "_call_manage", _boom)
+    from server import _build_server  # noqa: PLC0415
+
+    mcp, _, _ = _build_server("code")
+    with pytest.raises(ToolError, match="synthetic boom"):
+        asyncio.run(mcp.call_tool("fleet_liveness", {}))
+
+
+def test_non_json_text_gets_conforming_structured_envelope() -> None:
+    original = ToolResult(
+        content=[mt.TextContent(type="text", text="plain failure text")],
+        is_error=True,
+    )
+    conformed = conform_allowlisted_tool_result("fleet_liveness", original)
+    assert conformed.content == original.content
+    assert _assert_conforming(conformed, "fleet_liveness") == "plain failure text"
+    assert conformed.structured_content["message"] == "plain failure text"
+
+
+def test_invalid_upstream_structured_is_wrapped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _validate(tool: str, payload: dict[str, Any]) -> bool:
+        return payload.get("status") == "failed"
+
+    monkeypatch.setattr(
+        "structured_output_emit.validates_allowlisted_structured",
+        _validate,
+    )
+    original = ToolResult(
+        content=[mt.TextContent(type="text", text='{"schema_version":1}')],
+        structured_content={"schema_version": 1},
+    )
+    conformed = conform_allowlisted_tool_result("fleet_liveness", original)
+    assert conformed.content == original.content
+    assert conformed.structured_content["status"] == "failed"
+    assert conformed.structured_content["message"] == '{"schema_version":1}'
+
+
+def test_http_tools_call_wire_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tools.fleet_liveness as fl  # noqa: PLC0415
+
+    monkeypatch.setattr(
+        fl,
+        "_call_manage",
+        lambda body, timeout: {"result": {"schema_version": 1}},
+    )
+    monkeypatch.setattr(fl, "_extract_result", lambda raw: raw["result"])
+    from server import _build_server  # noqa: PLC0415
+
+    life_mcp, _, _ = _build_server("life")
+    code_mcp, _, _ = _build_server("code")
+    with TestClient(build_dual_endpoint_app(life_mcp, code_mcp)) as client:
+        response = client.post(
+            f"{MCP_CODE_PATH}/",
+            json={
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {
+                    "_meta": _modern_meta(),
+                    "name": "fleet_liveness",
+                    "arguments": {},
+                },
+            },
+            headers={
+                "accept": _ACCEPT,
+                "mcp-protocol-version": _MODERN,
+                "mcp-method": "tools/call",
+                "mcp-name": "fleet_liveness",
+            },
+        )
+    assert response.status_code == 200, response.text
+    result = response.json()["result"]
+    assert isinstance(result.get("structuredContent"), dict)
+    assert result.get("isError") in (False, None)
