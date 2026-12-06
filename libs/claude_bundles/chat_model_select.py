@@ -347,9 +347,7 @@ async def _discover_and_click(
     if clicked is None and matched:
         rows = await _radio_rows(page)
         index = index_for_named_radio(rows, matched)
-        if index is not None and await _click_radio_index(
-            page, index, before=before
-        ):
+        if index is not None and await _click_radio_index(page, index, before=before):
             clicked = str(rows[index].get("own") or matched).strip() or matched
     if clicked is None:
         return (
