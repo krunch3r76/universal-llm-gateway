@@ -103,10 +103,13 @@ websockets>=11.0
 # argv shim that the SDK must forward verbatim as argv[0..n], appending its own
 # --workspace/--state-root/callback flags after it, with the subprocess env built
 # from os.environ untouched; bridge bin via cursor_sdk._vendor.resolve_bridge_path.
-# Lane B verified 1.3.1 (friction:43083): bridge argv/env contract unchanged vs
-# live universal 1.1.0; GIW symbols unchanged. Hub pin was 1.0.31 (drift).
+# Lane B verified 1.5.5 (plan cursor-sdk-155-pin-move-plan): pin-bump check holds
+# and GIW SDK tests give identical results on 1.3.1 and 1.5.5. The venv is moved
+# by a hand pip install with git_integration_worker stopped, not by a ./manage
+# stamp sync; see the plan for the sequence. Earlier: 1.3.1 (friction:43083),
+# hub pin was 1.0.31 (drift).
 # Unpinned drift on pip -U/rebuild can silently break the bridge launch.
 # See cortex notes/system/threads/cursor-sdk-bridge-token-fix.md.
-cursor-sdk==1.3.1
+cursor-sdk==1.5.5
 # Track 3: stdio bridge for cursor-sdk dispatches (replaces custom mcp-stdio-proxy)
 fastmcp-remote==4.1.0

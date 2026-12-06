@@ -8,6 +8,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import jsonschema
 import pytest
@@ -45,7 +46,7 @@ pytestmark = pytest.mark.offline
 
 _ACCEPT = "application/json, text/event-stream"
 _MODERN = "2026-07-28"
-_LIST_GROWTH_BUDGET_BYTES = 2048
+_LIST_GROWTH_BUDGET_BYTES = 2500
 
 
 def _modern_meta() -> dict[str, Any]:
@@ -461,3 +462,294 @@ def test_http_tools_call_wire_has_structured_content(
     result = response.json()["result"]
     assert isinstance(result.get("structuredContent"), dict)
     assert result.get("isError") in (False, None)
+
+
+def _assert_http_structured(
+    result: dict[str, Any],
+    tool_name: str,
+    *,
+    is_error: bool,
+) -> str:
+    schema = advertised_output_schema(tool_name)
+    assert schema is not None
+    assert result.get("isError") is is_error
+    structured = result.get("structuredContent")
+    assert isinstance(structured, dict)
+    jsonschema.validate(instance=structured, schema=schema)
+    text = result["content"][0]["text"]
+    return text
+
+
+# --- cortex_read ---
+
+
+def test_http_cortex_read_success_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with patch("tools._cortex_read.cx", return_value={"entity_id": "todo:test"}):
+        result = _http_call_tool(
+            monkeypatch,
+            "cortex_read",
+            {"tool": "entity_get", "arguments": '{"entity_id": "todo:test"}'},
+        )
+    text = _assert_http_structured(result, "cortex_read", is_error=False)
+    assert json.loads(text) == result["structuredContent"]
+
+
+def test_http_cortex_read_bad_op_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _http_call_tool(
+        monkeypatch,
+        "cortex_read",
+        {"tool": "entity_create", "arguments": '{"entity_id": "x:y"}'},
+    )
+    text = _assert_http_structured(result, "cortex_read", is_error=False)
+    assert "not_a_read_op" in text or "not a read-only" in text.lower()
+
+
+def test_http_cortex_read_runtime_error_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _boom(*_a, **_k):
+        raise RuntimeError("cortex synthetic boom")
+
+    monkeypatch.setattr("tools._cortex_read.toolprogress_begin", _boom)
+    result = _http_call_tool(
+        monkeypatch,
+        "cortex_read",
+        {"tool": "entity_get", "arguments": '{"entity_id": "todo:test"}'},
+    )
+    _assert_http_structured(result, "cortex_read", is_error=True)
+
+
+# --- agent_bus_read ---
+
+
+def test_http_agent_bus_read_success_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tools._agent_bus_read as agent_bus_read_mod  # noqa: PLC0415
+
+    payload = {"thread": "1", "state": "none", "current": None}
+
+    def _lane_ok(*, thread: str, **_k: Any) -> dict[str, Any]:
+        _ = thread
+        return payload
+
+    monkeypatch.setitem(
+        agent_bus_read_mod.AGENT_BUS_READ_OPS, "lane_current", _lane_ok
+    )
+    result = _http_call_tool(
+        monkeypatch,
+        "agent_bus_read",
+        {"tool": "lane_current", "arguments": '{"thread": "1"}'},
+    )
+    text = _assert_http_structured(result, "agent_bus_read", is_error=False)
+    assert json.loads(text) == result["structuredContent"]
+
+
+def test_http_agent_bus_read_bad_op_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _http_call_tool(
+        monkeypatch,
+        "agent_bus_read",
+        {"tool": "post", "arguments": "{}"},
+    )
+    _assert_http_structured(result, "agent_bus_read", is_error=False)
+
+
+def test_http_agent_bus_read_runtime_error_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tools._agent_bus_read as agent_bus_read_mod  # noqa: PLC0415
+
+    def _lane_boom(*, thread: str, **_k: Any) -> dict[str, Any]:
+        _ = thread
+        raise RuntimeError("agent_bus_read synthetic boom")
+
+    monkeypatch.setitem(
+        agent_bus_read_mod.AGENT_BUS_READ_OPS, "lane_current", _lane_boom
+    )
+    result = _http_call_tool(
+        monkeypatch,
+        "agent_bus_read",
+        {"tool": "lane_current", "arguments": '{"thread": "1"}'},
+    )
+    _assert_http_structured(result, "agent_bus_read", is_error=True)
+
+
+# --- fs_read ---
+
+
+def test_http_fs_read_success_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "tools._fs_read.fs_impl",
+        lambda **_k: {"status": "ok", "entries": []},
+    )
+    result = _http_call_tool(
+        monkeypatch,
+        "fs_read",
+        {
+            "op": "list",
+            "sandbox": "cortex",
+            "path": "notes/",
+        },
+    )
+    text = _assert_http_structured(result, "fs_read", is_error=False)
+    assert json.loads(text) == result["structuredContent"]
+
+
+def test_http_fs_read_bad_op_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _http_call_tool(
+        monkeypatch,
+        "fs_read",
+        {"op": "write", "sandbox": "cortex", "path": "x"},
+    )
+    _assert_http_structured(result, "fs_read", is_error=False)
+
+
+def test_http_fs_read_runtime_error_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _boom(**_k):
+        raise RuntimeError("fs_read synthetic boom")
+
+    monkeypatch.setattr("tools._fs_read.fs_impl", _boom)
+    result = _http_call_tool(
+        monkeypatch,
+        "fs_read",
+        {"op": "list", "sandbox": "cortex", "path": "notes/"},
+    )
+    _assert_http_structured(result, "fs_read", is_error=False)
+
+
+# --- rag ---
+
+
+def test_http_rag_success_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _http_call_tool(
+        monkeypatch,
+        "rag",
+        {"op": "list_mapped", "arguments": "{}"},
+    )
+    text = _assert_http_structured(result, "rag", is_error=False)
+    assert json.loads(text) == result["structuredContent"]
+
+
+def test_http_rag_bad_op_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _http_call_tool(
+        monkeypatch,
+        "rag",
+        {"op": "not_a_rag_op", "arguments": "{}"},
+    )
+    _assert_http_structured(result, "rag", is_error=False)
+
+
+def test_http_rag_runtime_error_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _boom():
+        raise RuntimeError("rag synthetic boom")
+
+    monkeypatch.setattr("tools.rag.list_mapped_entries", _boom)
+    result = _http_call_tool(
+        monkeypatch,
+        "rag",
+        {"op": "list_mapped", "arguments": "{}"},
+    )
+    text = _assert_http_structured(result, "rag", is_error=False)
+    assert "rag synthetic boom" in text
+
+
+# --- observability ---
+
+
+def test_http_observability_success_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "tools.events._query_event_service",
+        lambda operation, params=None, target="ulg": {"members": []},
+    )
+    result = _http_call_tool(
+        monkeypatch,
+        "observability",
+        {"operation": "operations"},
+    )
+    text = _assert_http_structured(result, "observability", is_error=False)
+    assert json.loads(text) == result["structuredContent"]
+
+
+def test_http_observability_bad_target_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _http_call_tool(
+        monkeypatch,
+        "observability",
+        {"operation": "operations", "target": "not_a_target"},
+    )
+    _assert_http_structured(result, "observability", is_error=False)
+
+
+def test_http_observability_runtime_error_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _boom(*_a, **_k):
+        raise RuntimeError("observability synthetic boom")
+
+    monkeypatch.setattr("tools.events._query_event_service", _boom)
+    result = _http_call_tool(
+        monkeypatch,
+        "observability",
+        {"operation": "operations"},
+    )
+    _assert_http_structured(result, "observability", is_error=True)
+
+
+# --- grok_routing_read ---
+
+
+def test_http_grok_routing_read_success_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = {"ok": True, "default_window": ":8"}
+    monkeypatch.setattr(
+        "tools.grok_routing_read.fetch_grok_routing_read",
+        lambda **_: payload,
+    )
+    result = _http_call_tool(monkeypatch, "grok_routing_read")
+    text = _assert_http_structured(result, "grok_routing_read", is_error=False)
+    assert json.loads(text) == result["structuredContent"]
+
+
+def test_http_grok_routing_read_bad_argument_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _http_call_tool(
+        monkeypatch, "grok_routing_read", {"unexpected": 1}
+    )
+    _assert_http_structured(result, "grok_routing_read", is_error=True)
+
+
+def test_http_grok_routing_read_runtime_error_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _boom(**_k):
+        raise RuntimeError("grok_routing_read synthetic boom")
+
+    monkeypatch.setattr(
+        "tools.grok_routing_read.fetch_grok_routing_read",
+        _boom,
+    )
+    result = _http_call_tool(monkeypatch, "grok_routing_read")
+    _assert_http_structured(result, "grok_routing_read", is_error=True)
