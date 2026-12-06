@@ -24,10 +24,14 @@ from oauth_models import AccessTokenRecord, AuthorizationCodeRecord, RegisteredC
 from oauth_refresh import (
     OAuthRefreshError,
     RefreshExchangeRequest,
-    exchange_refresh_token as _exchange_refresh_token,
     mint_access_and_refresh_tokens,
     new_family_id,
     token_response,
+)
+from oauth_refresh import (
+    exchange_refresh_token as _exchange_refresh_token,
+)
+from oauth_refresh import (
     validate_refresh_exchange as _validate_refresh_exchange,
 )
 from oauth_store import OAuthStore
@@ -57,6 +61,7 @@ class AuthorizationRequest:
     state: str | None
     code_challenge: str
     code_challenge_method: str
+    resource: str | None = None
 
 
 @dataclass(slots=True, kw_only=True)
@@ -69,6 +74,20 @@ class TokenExchangeRequest:
     client_id: str
     code_verifier: str
     client_secret: str | None
+    resource: str | None = None
+
+
+def optional_oauth_resource(value: str | None) -> str | None:
+    """Normalize an RFC 8707 ``resource`` parameter for accept-and-store (R1).
+
+    Whitespace-only values are treated as absent so clients that send an empty
+    ``resource`` are not rejected. Multiple occurrences are not handled here —
+    callers pass the first value from the query/form (Starlette ``.get()``).
+    """
+    if value is None:
+        return None
+    stripped = value.strip()
+    return stripped or None
 
 
 class OAuthError(ValueError):
@@ -264,6 +283,7 @@ class OAuthService:
         state: str | None,
         code_challenge: str,
         code_challenge_method: str,
+        resource: str | None = None,
     ) -> AuthorizationRequest:
         if response_type != "code":
             raise OAuthError("unsupported_response_type", "response_type must be code")
@@ -292,6 +312,7 @@ class OAuthService:
             state=state,
             code_challenge=code_challenge,
             code_challenge_method=code_challenge_method,
+            resource=optional_oauth_resource(resource),
         )
 
     def _parse_redirect_uris(self, raw_redirect_uris: object) -> list[str]:
@@ -342,6 +363,7 @@ class OAuthService:
                 code_challenge_method=request.code_challenge_method,
                 scope=request.scope,
                 expires_at=time.time() + _AUTHORIZATION_CODE_TTL_SECONDS,
+                resource=request.resource,
             )
         )
         record(
@@ -374,6 +396,7 @@ class OAuthService:
         client_id: str,
         code_verifier: str,
         client_secret: str | None,
+        resource: str | None = None,
     ) -> TokenExchangeRequest:
         if grant_type != "authorization_code":
             raise OAuthError(
@@ -398,6 +421,7 @@ class OAuthService:
             client_id=client_id,
             code_verifier=code_verifier,
             client_secret=client_secret,
+            resource=optional_oauth_resource(resource),
         )
 
     def exchange_authorization_code(
@@ -448,11 +472,15 @@ class OAuthService:
         self._store.mark_code_used(request.code)
 
         family_id = new_family_id()
+        bound_resource = code_record.resource
+        if bound_resource is None:
+            bound_resource = request.resource
         access_token, refresh_token = mint_access_and_refresh_tokens(
             self._store,
             client_id=request.client_id,
             scope=code_record.scope,
             family_id=family_id,
+            resource=bound_resource,
         )
         record(
             "mcp.oauth.token.issued",
@@ -473,6 +501,7 @@ class OAuthService:
         refresh_token: str,
         client_id: str,
         client_secret: str | None,
+        resource: str | None = None,
     ) -> RefreshExchangeRequest:
         try:
             return _validate_refresh_exchange(
@@ -481,6 +510,7 @@ class OAuthService:
                 refresh_token=refresh_token,
                 client_id=client_id,
                 client_secret=client_secret,
+                resource=optional_oauth_resource(resource),
             )
         except OAuthRefreshError as exc:
             raise OAuthError(exc.error, exc.description) from exc

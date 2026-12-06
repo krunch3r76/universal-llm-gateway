@@ -28,6 +28,7 @@ class AuthorizationCodeRecord:
     expires_at: float
     issued_at: float = field(default_factory=time.time)
     used: bool = False
+    resource: str | None = None
 
 
 @dataclass(slots=True, kw_only=True)
@@ -40,6 +41,7 @@ class AccessTokenRecord:
     expires_at: float
     issued_at: float = field(default_factory=time.time)
     family_id: str | None = None
+    resource: str | None = None
 
 
 @dataclass(slots=True, kw_only=True)
@@ -53,6 +55,7 @@ class RefreshTokenRecord:
     family_id: str
     issued_at: float = field(default_factory=time.time)
     used: bool = False
+    resource: str | None = None
 
 
 @dataclass(slots=True, kw_only=True)

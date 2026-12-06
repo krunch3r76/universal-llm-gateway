@@ -86,6 +86,13 @@ class OAuthStore:
         }
         if "family_id" not in access_columns:
             self._db.execute("ALTER TABLE access_tokens ADD COLUMN family_id TEXT")
+        if "resource" not in access_columns:
+            self._db.execute("ALTER TABLE access_tokens ADD COLUMN resource TEXT")
+        refresh_columns = {
+            row[1] for row in self._db.execute("PRAGMA table_info(refresh_tokens)")
+        }
+        if "resource" not in refresh_columns:
+            self._db.execute("ALTER TABLE refresh_tokens ADD COLUMN resource TEXT")
         logger.info("OAuth store: SQLite persistence at %s", db_path)
 
     def _warm_from_db(self) -> None:
@@ -98,8 +105,8 @@ class OAuthStore:
         self._db.commit()
 
         cur = self._db.execute(
-            "SELECT access_token, client_id, scope, expires_at, issued_at, family_id "
-            "FROM access_tokens"
+            "SELECT access_token, client_id, scope, expires_at, issued_at, family_id, "
+            "resource FROM access_tokens"
         )
         token_count = 0
         for row in cur:
@@ -110,13 +117,14 @@ class OAuthStore:
                 expires_at=row[3],
                 issued_at=row[4],
                 family_id=row[5],
+                resource=row[6],
             )
             self._access_tokens[rec.access_token] = rec
             token_count += 1
 
         cur = self._db.execute(
             "SELECT refresh_token, client_id, scope, expires_at, issued_at, "
-            "family_id, used FROM refresh_tokens"
+            "family_id, used, resource FROM refresh_tokens"
         )
         refresh_count = 0
         for row in cur:
@@ -128,6 +136,7 @@ class OAuthStore:
                 issued_at=row[4],
                 family_id=row[5],
                 used=bool(row[6]),
+                resource=row[7],
             )
             self._refresh_tokens[rec.refresh_token] = rec
             refresh_count += 1
@@ -204,8 +213,9 @@ class OAuthStore:
         if self._db is not None:
             self._db.execute(
                 "INSERT OR REPLACE INTO access_tokens "
-                "(access_token, client_id, scope, expires_at, issued_at, family_id) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "(access_token, client_id, scope, expires_at, issued_at, family_id, "
+                "resource) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     token_record.access_token,
                     token_record.client_id,
@@ -213,6 +223,7 @@ class OAuthStore:
                     token_record.expires_at,
                     token_record.issued_at,
                     token_record.family_id,
+                    token_record.resource,
                 ),
             )
             self._db.commit()
@@ -223,7 +234,7 @@ class OAuthStore:
             self._db.execute(
                 "INSERT OR REPLACE INTO refresh_tokens "
                 "(refresh_token, client_id, scope, expires_at, issued_at, "
-                "family_id, used) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "family_id, used, resource) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     token_record.refresh_token,
                     token_record.client_id,
@@ -232,6 +243,7 @@ class OAuthStore:
                     token_record.issued_at,
                     token_record.family_id,
                     int(token_record.used),
+                    token_record.resource,
                 ),
             )
             self._db.commit()

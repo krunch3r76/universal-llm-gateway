@@ -22,6 +22,7 @@ class RefreshExchangeRequest:
     refresh_token: str
     client_id: str
     client_secret: str | None
+    resource: str | None = None
 
 
 class OAuthRefreshError(ValueError):
@@ -43,6 +44,7 @@ def mint_access_and_refresh_tokens(
     client_id: str,
     scope: str,
     family_id: str,
+    resource: str | None = None,
     now: float | None = None,
 ) -> tuple[str, str]:
     """Persist a new access/refresh pair in the given family; return token strings."""
@@ -57,6 +59,7 @@ def mint_access_and_refresh_tokens(
             expires_at=issued + _ACCESS_TOKEN_TTL_SECONDS,
             issued_at=issued,
             family_id=family_id,
+            resource=resource,
         )
     )
     store.save_refresh_token(
@@ -67,6 +70,7 @@ def mint_access_and_refresh_tokens(
             expires_at=issued + _REFRESH_TOKEN_TTL_SECONDS,
             family_id=family_id,
             issued_at=issued,
+            resource=resource,
         )
     )
     return access_token, refresh_token
@@ -94,6 +98,7 @@ def validate_refresh_exchange(
     refresh_token: str,
     client_id: str,
     client_secret: str | None,
+    resource: str | None = None,
 ) -> RefreshExchangeRequest:
     if grant_type != "refresh_token":
         raise OAuthRefreshError(
@@ -115,6 +120,7 @@ def validate_refresh_exchange(
         refresh_token=refresh_token,
         client_id=client_id,
         client_secret=client_secret,
+        resource=resource,
     )
 
 
@@ -141,11 +147,15 @@ def exchange_refresh_token(
 
     store.mark_refresh_token_used(request.refresh_token)
 
+    bound_resource = token_record.resource
+    if bound_resource is None:
+        bound_resource = request.resource
     access_token, refresh_token = mint_access_and_refresh_tokens(
         store,
         client_id=token_record.client_id,
         scope=token_record.scope,
         family_id=token_record.family_id,
+        resource=bound_resource,
     )
     record(
         "mcp.oauth.token.refreshed",
