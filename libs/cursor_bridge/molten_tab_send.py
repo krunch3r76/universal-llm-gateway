@@ -96,7 +96,7 @@ def _null_evidence() -> dict[str, Any]:
 
 
 def _text_digest(text: str) -> dict[str, int | str]:
-    raw = text.encode("utf-8")
+    raw = text.encode("utf-8", "surrogatepass")
     return {"length": len(text), "sha256": hashlib.sha256(raw).hexdigest()}
 
 
@@ -132,13 +132,20 @@ def _redact_text_fragments(
     value: str, *, text: str, needle: str, prefix: str
 ) -> str:
     """Replace message-derived substrings with ``{length, sha256}`` JSON objects."""
-    needles = [text, needle, prefix]
     out = value
-    for piece in needles:
-        if not piece or piece not in out:
+    for piece in (text, needle, prefix):
+        if not piece:
             continue
         meta = json.dumps(_text_digest(piece), separators=(",", ":"))
-        out = out.replace(piece, meta)
+        forms = {
+            piece,
+            json.dumps(piece)[1:-1],
+            json.dumps(piece, ensure_ascii=False)[1:-1],
+            repr(piece)[1:-1],
+        }
+        for form in sorted(forms, key=len, reverse=True):
+            if form and form in out:
+                out = out.replace(form, meta)
     return out
 
 
@@ -390,7 +397,11 @@ def _compare_match(requested_model: str, routed: str | None) -> str:
 
 
 def _post_send_read_back_unavailable(
-    progress: _SendProgress, *, elapsed_ms: int, reason: str
+    progress: _SendProgress,
+    *,
+    elapsed_ms: int,
+    reason: str,
+    error: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     assert progress.requested is not None
     return _envelope(
@@ -401,7 +412,9 @@ def _post_send_read_back_unavailable(
             delivery="sent_confirmed",
             message_id=progress.message_id,
             generation_id=progress.generation_id,
-            routed_model=progress.routed_model,
+            routed_model=progress.routed_model
+            if isinstance(progress.routed_model, str)
+            else None,
             match="unknown",
         ),
         end_state=_end_state(reached=True, elapsed_ms=elapsed_ms),
@@ -411,6 +424,7 @@ def _post_send_read_back_unavailable(
             "read_back": {
                 **(progress.evidence_read_back or {}),
                 "reason": reason,
+                "error": error,
             },
             "error": None,
         },
@@ -429,10 +443,17 @@ def _internal_error_envelope(
     delivery = progress.delivery or "unknown"
     reached = progress.reached
     if delivery == "sent_confirmed":
+        rb_type, rb_msg = _safe_exc_fields(exc)
         return _post_send_read_back_unavailable(
             progress,
             elapsed_ms=_elapsed_ms_since(t0),
             reason="internal_error",
+            error={
+                "type": rb_type,
+                "message": _sanitize_error_message(
+                    rb_msg, text=text, needle=needle, prefix=prefix
+                ),
+            },
         )
     if delivery not in {"not_sent", "unknown", "sent_not_confirmed"}:
         delivery = "unknown"
@@ -735,6 +756,7 @@ def _send_with_model_body(
     )
     progress.requested = req
     progress.evidence_catalog = catalog_evidence
+    progress.delivery = "not_sent"
 
     baseline_gen: str | None = None
     binding_basis = "no_baseline"
@@ -768,6 +790,7 @@ def _send_with_model_body(
             message_id=norm_message_id,
         )
 
+    progress.delivery = "unknown"
     try:
         js_result = evaluate_js(expression)
     except Exception as exc:
@@ -823,6 +846,10 @@ def _send_with_model_body(
             message_id=norm_message_id,
         )
 
+    if js_ok is True:
+        progress.delivery = "sent_confirmed"
+        progress.reached = True
+
     send_ev = _send_evidence_from_js(
         js_result, text=stripped_text, needle=needle, prefix=prefix
     )
@@ -866,6 +893,16 @@ def _send_with_model_body(
 
     progress.delivery = "sent_confirmed"
     progress.reached = True
+    if read_back_flag:
+        progress.evidence_read_back = {
+            "selector": {"latest": True},
+            "baseline_generation_id": baseline_gen,
+            "binding_basis": binding_basis,
+            "probe_step": None,
+            "probe_evidence": None,
+            "reason": None,
+            "error": None,
+        }
 
     try:
         if not read_back_flag:
@@ -898,10 +935,7 @@ def _send_with_model_body(
             gen = obs.get("generation_id")
             mdl = obs.get("model")
             after_gen = gen if isinstance(gen, str) else None
-            if isinstance(mdl, str):
-                routed_model = mdl or None
-            else:
-                routed_model = mdl
+            routed_model = mdl if isinstance(mdl, str) and mdl else None
 
         rb_evidence: dict[str, Any] = {
             "selector": {"latest": True},
@@ -992,9 +1026,16 @@ def _send_with_model_body(
                 "error": None,
             },
         )
-    except Exception:
+    except Exception as exc:
+        rb_type, rb_msg = _safe_exc_fields(exc)
         return _post_send_read_back_unavailable(
             progress,
             elapsed_ms=_elapsed_ms_since(t0),
             reason="internal_error",
+            error={
+                "type": rb_type,
+                "message": _sanitize_error_message(
+                    rb_msg, text=stripped_text, needle=needle, prefix=prefix
+                ),
+            },
         )

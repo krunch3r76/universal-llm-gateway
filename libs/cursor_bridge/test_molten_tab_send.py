@@ -772,15 +772,11 @@ def test_exception_in_match_computation_keeps_turn_sent(
     assert calls["eval"] == 1
 
 
-class _RaisingEq:
-    def __init__(self, value: str) -> None:
-        self._value = value
-
+class _RaisingEq(str):
     def __eq__(self, other: object) -> bool:
         raise RuntimeError("eq broke")
 
-    def __str__(self) -> str:
-        return self._value
+    __hash__ = str.__hash__
 
 
 def test_invalid_model_id_lists_allowed_ids() -> None:
@@ -1176,3 +1172,178 @@ def test_verb_and_surface() -> None:
     )
     assert out["verb"] == "molten-tab-send-v1"
     assert out["surface"] == "molten.tab"
+
+
+def test_lone_surrogate_text_landed_send_stays_ok() -> None:
+    out = send_with_model(
+        _SESSION,
+        "hi \ud800 there",
+        _MODEL_CATALOG,
+        evaluate_js=_ok_eval(),
+        catalog=_CATALOG,
+        read_back=False,
+    )
+    assert out["ok"] is True
+    assert out["step"] == "turn_sent"
+    assert out["observed"]["delivery"] == "sent_confirmed"
+
+
+def test_failure_after_ok_true_before_read_back_stays_ok(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import cursor_bridge.molten_tab_send as mod
+
+    def _boom(*_a: Any, **_k: Any) -> dict[str, Any]:
+        raise RuntimeError("evidence build broke")
+
+    calls = {"eval": 0}
+    base = _ok_eval()
+
+    def _eval(expr: str) -> dict[str, Any]:
+        calls["eval"] += 1
+        return base(expr)
+
+    monkeypatch.setattr(mod, "_send_evidence_from_js", _boom)
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=_eval,
+        catalog=_CATALOG,
+        read_back=False,
+    )
+    assert out["ok"] is True
+    assert out["step"] == "read_back_unavailable"
+    assert out["observed"]["delivery"] == "sent_confirmed"
+    assert out["evidence"]["read_back"]["reason"] == "internal_error"
+    assert calls["eval"] == 1
+
+
+def test_js_ok_true_late_get_raises_stays_ok() -> None:
+    class JsOkThenGetRaises(dict):
+        def get(self, key: str, default: Any = None) -> Any:
+            if key == "ok":
+                return True
+            raise RuntimeError("js get broke")
+
+    def _eval(_e: str) -> dict[str, Any]:
+        return JsOkThenGetRaises(ok=True)
+
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=_eval,
+        catalog=_CATALOG,
+        read_back=False,
+    )
+    assert out["ok"] is True
+    assert out["observed"]["delivery"] == "sent_confirmed"
+    assert out["step"] == "read_back_unavailable"
+    assert out["evidence"]["read_back"]["reason"] == "internal_error"
+
+
+def test_pre_send_internal_error_reports_not_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import cursor_bridge.molten_tab_send as mod
+
+    def _boom(*_a: Any, **_k: Any) -> str:
+        raise RuntimeError("expression build broke")
+
+    monkeypatch.setattr(mod, "interactions_send_expression", _boom)
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=_ok_eval(),
+        catalog=_CATALOG,
+        read_back=False,
+    )
+    assert out["ok"] is False
+    assert out["step"] == "internal_error"
+    assert out["observed"]["delivery"] == "not_sent"
+
+
+@pytest.mark.parametrize("as_dict", [True, False])
+def test_escaped_message_text_is_redacted(as_dict: bool) -> None:
+    text = 'line1\nz\u00fcrich "quoted" tail'
+    detail: Any = {"err": text} if as_dict else f"Error: {text!r}"
+    out = send_with_model(
+        _SESSION,
+        text,
+        _MODEL_CATALOG,
+        evaluate_js=lambda _e: {
+            "ok": False,
+            "reason": "interactions_send_rejected",
+            "detail": detail,
+        },
+        catalog=_CATALOG,
+        read_back=False,
+    )
+    blob = json.dumps(out)
+    for form in (
+        text,
+        json.dumps(text)[1:-1],
+        json.dumps(text, ensure_ascii=False)[1:-1],
+        repr(text)[1:-1],
+        "quoted",
+    ):
+        assert form not in blob
+        assert form not in str(out["evidence"]["send"]["detail"])
+
+
+def test_read_back_binds_new_row_over_existing_baseline(tmp_path: Path) -> None:
+    log = tmp_path / "daemon.log"
+    _preexisting_latest_log(log)
+    ev = _ok_eval(log_path=log, append=(_SESSION, _GEN_NEW, _MODEL_CATALOG))
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    assert out["step"] == "turn_sent"
+    assert out["observed"]["generation_id"] == _GEN_NEW
+    assert out["observed"]["routed_model"] == _MODEL_CATALOG
+    assert out["observed"]["match"] == "match"
+    rb = out["evidence"]["read_back"]
+    assert rb["binding_basis"] == "routed_turn_read"
+    assert rb["baseline_generation_id"] == _GEN_OLD
+
+
+def test_read_back_exception_records_error_and_basis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cursor_bridge.molten_tab_send as mod
+
+    log = tmp_path / "daemon.log"
+    _preexisting_latest_log(log)
+    real_probe = mod.probe_routed_turn
+    calls = {"n": 0}
+
+    def _probe(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return real_probe(*args, **kwargs)
+        raise RuntimeError("probe died")
+
+    monkeypatch.setattr(mod, "probe_routed_turn", _probe)
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=_ok_eval(),
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    assert out["ok"] is True
+    assert out["step"] == "read_back_unavailable"
+    rb = out["evidence"]["read_back"]
+    assert rb["reason"] == "internal_error"
+    assert rb["error"]["type"] == "RuntimeError"
+    assert rb["binding_basis"] == "routed_turn_read"
+    assert rb["baseline_generation_id"] == _GEN_OLD
+    json.dumps(out)
