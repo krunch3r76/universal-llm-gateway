@@ -1117,6 +1117,21 @@ async def test_deliver_retries_then_succeeds(monkeypatch: pytest.MonkeyPatch) ->
         "systems.frontier_consult.cdp_onbehalf_delivery.asyncio.sleep",
         AsyncMock(),
     )
+    from systems.frontier_consult import cdp_onbehalf_delivery as delivery
+    from systems.frontier_consult.cdp_onbehalf_delivery import SidecarResult
+
+    sidecar_calls: list[dict[str, object]] = []
+
+    async def fake_sidecar(**kwargs: object) -> SidecarResult:
+        """Keep the harvest sidecar off the live cortex-api write."""
+        sidecar_calls.append(dict(kwargs))
+        return SidecarResult(
+            uri="cortex://notes/sidecar.md",
+            sha256="a" * 64,
+            body_chars=12,
+        )
+
+    monkeypatch.setattr(delivery, "write_cdp_harvest_sidecar", fake_sidecar)
     ok = await deliver_cdp_result_turn(
         result=_ok_result(),
         thread_id="5583",
@@ -1126,6 +1141,8 @@ async def test_deliver_retries_then_succeeds(monkeypatch: pytest.MonkeyPatch) ->
     assert ok is True
     assert len(calls) == 2
     assert all("DELIVERY FAILED" not in s for s in calls)
+    assert len(sidecar_calls) == 1
+    assert sidecar_calls[0]["thread_id"] == "5583"
 
 
 @pytest.mark.asyncio
@@ -1491,6 +1508,14 @@ async def test_finalize_ok_harvest_failed_delivery_terminates_with_archive(
         _terminate,
     )
     monkeypatch.setattr(reconcile, "publish_cdp_kwargs", lambda *a, **k: True)
+    terminal_checks: list[str] = []
+
+    def no_terminal_event(execution_id: str) -> bool:
+        """No events-query read: no prior proof or stalled event."""
+        terminal_checks.append(execution_id)
+        return False
+
+    monkeypatch.setattr(reconcile, "terminal_event_exists", no_terminal_event)
     monkeypatch.setattr(
         "systems.frontier_consult.cdp_generate_worker.deliver_cdp_result_turn",
         AsyncMock(return_value=False),
@@ -1522,6 +1547,7 @@ async def test_finalize_ok_harvest_failed_delivery_terminates_with_archive(
         pointer_turn=2,
         via="worker",
     )
+    assert terminal_checks == ["exec-fail-deliver"]
     failed = [c for c in terminate_calls if c.get("terminal_status") == "failed"]
     assert len(failed) == 1
     assert failed[0]["archive_uri"] == "cortex://notes/system/threads/harvest.md"

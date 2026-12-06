@@ -72,14 +72,38 @@ def test_route_closed_leg_terminal_from_proof() -> None:
     from systems.frontier_consult.cdp_generate_inflight_ledger import mark_proof_emitted
 
     mark_proof_emitted("exec-closed")
-    with patch(
-        "systems.frontier_consult.cdp_leg_status_route.terminal_status_for_execution",
-        return_value="completed",
+    queries: list[dict[str, object]] = []
+
+    def fake_query(operation: str, params: dict[str, object]) -> dict[str, object]:
+        """No events-query socket: record the read, return no rows."""
+        assert operation == "signal-events"
+        queries.append(dict(params))
+        return {"rows": []}
+
+    with (
+        patch(
+            "systems.frontier_consult.cdp_leg_status_route."
+            "terminal_status_for_execution",
+            return_value="completed",
+        ),
+        patch(
+            "systems.frontier_consult.cdp_leg_status_route.query_event_service",
+            side_effect=fake_query,
+        ),
     ):
         payload = build_leg_status_payload("exec-closed")
     assert payload["found"] is True
     assert payload["open"] is False
     assert payload["terminal"] == "completed"
+    assert payload["delivered"] is False
+    assert payload["stall_stage"] is None
+    assert payload["error"] is None
+    # Undelivered proof: delivery_failed then stalled detail are both consulted.
+    assert [q["signal"] for q in queries] == [
+        "cdp.generate.delivery_failed",
+        "cdp.generate.stalled",
+    ]
+    assert all(q["execution_id"] == "exec-closed" for q in queries)
 
 
 def test_completed_undelivered_surfaces_delivery_failed_detail() -> None:

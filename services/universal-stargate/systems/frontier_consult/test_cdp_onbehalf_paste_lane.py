@@ -1070,3 +1070,54 @@ async def test_live_bus_guard_fails_loud_through_post_cdp_turn(
     with pytest.raises(pytest.fail.Exception, match="attempted"):
         guard.verify()
     guard.attempts.clear()
+
+
+def test_live_events_query_guard_fails_loud_through_except_exception(
+    request: pytest.FixtureRequest,
+) -> None:
+    """``query_event_service`` catches ``Exception``; the block still fails."""
+    from systems.frontier_consult.skill_suggest_durable_state import (
+        query_event_service,
+    )
+
+    guard = request.getfixturevalue("_block_live_events_query")
+    with pytest.raises(pytest.fail.Exception, match="Live events-query socket"):
+        query_event_service(
+            "signal-events",
+            {"signal": "cdp.generate.proof", "execution_id": "exec-guard"},
+        )
+    assert len(guard.attempts) == 1
+    with pytest.raises(pytest.fail.Exception, match="attempted"):
+        guard.verify()
+    guard.attempts.clear()
+
+
+@pytest.mark.asyncio
+async def test_live_cortex_api_guard_fails_loud_through_except_exception(
+    request: pytest.FixtureRequest,
+) -> None:
+    """``write_cdp_harvest_sidecar`` catches ``Exception``; the block still fails."""
+    from systems.frontier_consult.cdp_onbehalf_delivery import (
+        write_cdp_harvest_sidecar,
+    )
+
+    guard = request.getfixturevalue("_block_live_cortex_api_writes")
+    with pytest.raises(pytest.fail.Exception, match="Live cortex-api dispatch"):
+        await write_cdp_harvest_sidecar(
+            result=CdpGenerateResult(
+                ok=True,
+                body="harvest",
+                execution_id="exec-guard",
+                satellite_execution_id="sat-guard",
+                prompt_uri="cortex://p.md",
+                picker_model="fable-5",
+            ),
+            thread_id="990001",
+            subject="cdp reply",
+            content="harvest",
+            oversized=False,
+        )
+    assert guard.attempts == ["thread_sidecar_write"]
+    with pytest.raises(pytest.fail.Exception, match="attempted"):
+        guard.verify()
+    guard.attempts.clear()
