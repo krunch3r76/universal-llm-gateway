@@ -1,0 +1,143 @@
+"""Read optional declaration class attributes from single-step pipeline handlers."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import TYPE_CHECKING, Any
+
+from pydantic import BaseModel
+from universal_logging import get_logger
+
+from ..core.handlers import HandlerRegistry
+
+if TYPE_CHECKING:
+    from ..core.schemas import PipelineSpec
+
+logger = get_logger(__name__)
+
+DECLARATION_ATTR_NAMES: tuple[str, ...] = (
+    "args_model",
+    "mutates",
+    "end_states",
+    "next",
+    "depends_on_surfaces",
+)
+
+
+def _declared_on_class(handler_class: type) -> list[str]:
+    return [name for name in DECLARATION_ATTR_NAMES if name in handler_class.__dict__]
+
+
+def invalid_handler_declaration_reason(handler_class: type) -> str | None:
+    """Return a stable reason code when a declared attribute has the wrong shape."""
+    for name in _declared_on_class(handler_class):
+        value = handler_class.__dict__[name]
+        if name == "args_model":
+            if not isinstance(value, type) or not issubclass(value, BaseModel):
+                return "args_model_not_basemodel"
+            try:
+                value.model_json_schema()
+            except Exception:
+                return "args_model_schema_invalid"
+        elif name == "mutates":
+            if value not in ("read", "write"):
+                return "mutates_invalid"
+        elif name in ("end_states", "next", "depends_on_surfaces"):
+            if not isinstance(value, tuple) or not all(
+                isinstance(item, str) for item in value
+            ):
+                return f"{name}_invalid"
+    return None
+
+
+def resolve_step_handler_class(pipeline: PipelineSpec) -> type | None:
+    """Resolve the handler class for a pipeline's sole step (caller checks step count)."""
+    if len(pipeline.steps) != 1:
+        return None
+    step = pipeline.steps[0]
+    if step.type == "sub_pipeline":
+        return None
+    return HandlerRegistry.get_class(
+        pipeline.type, step.type, variant=pipeline.source_variant
+    )
+
+
+def _tuple_field(handler_class: type, name: str) -> list[str] | None:
+    if name not in handler_class.__dict__:
+        return None
+    value = handler_class.__dict__[name]
+    return list(value)
+
+
+def _args_schema(handler_class: type) -> dict[str, Any] | None:
+    if "args_model" not in handler_class.__dict__:
+        return None
+    model_cls = handler_class.__dict__["args_model"]
+    return model_cls.model_json_schema()
+
+
+def _declaration_payload(handler_class: type) -> dict[str, Any]:
+    return {
+        "args_schema": _args_schema(handler_class),
+        "mutates": handler_class.__dict__.get("mutates"),
+        "end_states": _tuple_field(handler_class, "end_states"),
+        "next": _tuple_field(handler_class, "next"),
+        "depends_on_surfaces": _tuple_field(handler_class, "depends_on_surfaces"),
+    }
+
+
+def _sha256_of(payload: dict[str, Any]) -> str:
+    canonical = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def declaration_sha256(handler_class: type) -> str:
+    return _sha256_of(_declaration_payload(handler_class))
+
+
+def null_declaration_fields(authority: str) -> dict[str, object]:
+    return {
+        "args_schema": None,
+        "mutates": None,
+        "end_states": None,
+        "next": None,
+        "depends_on_surfaces": None,
+        "authority": authority,
+        "declaration_sha256": None,
+    }
+
+
+def declaration_summary_fields(
+    pipeline: PipelineSpec, authority: str
+) -> dict[str, object]:
+    """Build L1 describe fields for one capability member summary."""
+    try:
+        if len(pipeline.steps) != 1:
+            return null_declaration_fields(authority)
+
+        handler_class = resolve_step_handler_class(pipeline)
+        if handler_class is None or not _declared_on_class(handler_class):
+            return null_declaration_fields(authority)
+
+        payload = _declaration_payload(handler_class)
+        return {
+            "args_schema": payload["args_schema"],
+            "mutates": payload["mutates"],
+            "end_states": payload["end_states"],
+            "next": payload["next"],
+            "depends_on_surfaces": payload["depends_on_surfaces"],
+            "authority": authority,
+            "declaration_sha256": _sha256_of(payload),
+        }
+    except Exception:
+        logger.warning(
+            "Failed to build declaration summary for pipeline %s; using null fields",
+            getattr(pipeline, "id", "?"),
+            exc_info=True,
+        )
+        return null_declaration_fields(authority)

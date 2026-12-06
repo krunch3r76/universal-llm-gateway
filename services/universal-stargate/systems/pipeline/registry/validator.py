@@ -19,6 +19,7 @@ from universal_logging import get_logger
 from ..core.dag import DAGBuilder
 from ..core.handlers import HandlerRegistry
 from ..core.schemas import PipelineSpec
+from .handler_declarations import invalid_handler_declaration_reason
 
 logger = get_logger(__name__)
 
@@ -191,6 +192,28 @@ class PipelineValidator:
             }
         )
 
+    def _record_invalid_handler_declaration(
+        self, pipeline: PipelineSpec, detail: str
+    ) -> None:
+        existing = next(
+            (
+                row
+                for row in self._registry._catalog_skips
+                if row.get("pipeline_id") == pipeline.id
+                and row.get("reason") == "invalid_handler_declaration"
+            ),
+            None,
+        )
+        if existing is not None:
+            return
+        self._registry._catalog_skips.append(
+            {
+                "pipeline_id": pipeline.id,
+                "reason": "invalid_handler_declaration",
+                "detail": detail,
+            }
+        )
+
     def _validate_pipeline(self, pipeline: PipelineSpec) -> list[str]:
         """Validate a single pipeline configuration."""
         errors = []
@@ -250,6 +273,13 @@ class PipelineValidator:
                     f"in domain '{pipeline.type}' variant '{pipeline.source_variant}'"
                 )
             else:
+                decl_reason = invalid_handler_declaration_reason(handler_class)
+                if decl_reason is not None:
+                    self._record_invalid_handler_declaration(pipeline, decl_reason)
+                    errors.append(
+                        f"Pipeline '{pipeline.id}': invalid handler declaration "
+                        f"({decl_reason})"
+                    )
                 handler = handler_class()
                 if hasattr(handler, "validate"):
                     step_errors = handler.validate(step)
