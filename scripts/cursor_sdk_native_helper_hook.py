@@ -57,6 +57,9 @@ def _non_empty_subagent_type(container: dict[str, Any]) -> bool:
 
 
 def _is_task_class(payload: dict[str, Any]) -> bool:
+    event = payload.get("hook_event_name") or payload.get("hookEventName")
+    if isinstance(event, str) and event.strip() == "subagentStart":
+        return True
     tool_name = _tool_name(payload)
     if tool_name and tool_name.lower() == "task":
         return True
@@ -132,7 +135,7 @@ def decide(payload: dict[str, Any]) -> dict[str, Any]:
     # Non-Task MCP team_dispatch already allows on the early non-task return.
     policy = _load_policy()
     kind = _subagent_kind(payload)
-    if policy.get("enforcement") != "enforced":
+    if policy.get("enforcement") == "unenforced":
         _spool_task_class_decision(
             payload, kind=kind, denied=False, reason="unenforced"
         )

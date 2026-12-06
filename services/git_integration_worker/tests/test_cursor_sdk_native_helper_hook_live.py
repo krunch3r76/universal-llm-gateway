@@ -192,3 +192,27 @@ def test_denied_task_class_spools_and_emits_denial_event(
     denied = [e for e in events if e.signal == "frontier.sdk.native.helper.denied"]
     assert len(denied) == 1
     assert denied[0].payload["dispatch_id"] == "d-deny-spool"
+
+
+@pytest.mark.parametrize(
+    "policy_body",
+    ["{}", '{"allow_kinds": []}', '{"allow_kinds": [], "enforcement": "Enforced"}'],
+)
+def test_policy_without_explicit_unenforced_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, policy_body: str
+) -> None:
+    policy = tmp_path / ".cursor" / "native_helper_policy.json"
+    policy.parent.mkdir(parents=True)
+    policy.write_text(policy_body, encoding="utf-8")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    out = decide(
+        {"tool_name": "Task", "tool_input": {"subagent_type": "generalPurpose"}}
+    )
+    assert out["permission"] == "deny"
+
+
+def test_subagent_start_event_without_type_denied(
+    deny_all_enforced_policy: Path,
+) -> None:
+    out = decide({"hook_event_name": "subagentStart", "subagent_type": ""})
+    assert out["permission"] == "deny"
