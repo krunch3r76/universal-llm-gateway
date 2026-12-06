@@ -81,17 +81,6 @@ def test_non_review_job_unchanged() -> None:
     assert effort == "high"
 
 
-def test_fable_52_check_review_defaults_effort_high() -> None:
-    knobs, effort = apply_review_path_effort_knobs(
-        resolved_model="cursor/fable-5-2",
-        contract="check-review",
-        model_knobs=None,
-        reasoning_effort=None,
-    )
-    assert effort is None
-    assert knobs == {"effort": "high"}
-
-
 def test_grok45_check_review_align_knob_resolution_accepted_high() -> None:
     from systems.frontier_consult.cursor_sdk_alignment import align_cursor_knobs
 

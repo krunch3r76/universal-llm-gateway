@@ -227,3 +227,72 @@ def test_grok_fast_invalid_value_dropped(
     )
     assert "fast" not in result.aligned_knobs
     assert result.knob_resolution["fast"].status == "invalid_value"
+
+
+@pytest.mark.parametrize(
+    "resolved_model",
+    ["cursor/fable-5-2", "cursor/claude-fable-5-2"],
+)
+@pytest.mark.parametrize("contract", ["freeform", "implement", "code-review"])
+def test_fable_52_omit_effort_card_default_high(
+    captured_events: dict[str, list[Any]],
+    resolved_model: str,
+    contract: str,
+) -> None:
+    result = align_cursor_knobs(
+        resolved_model=resolved_model,
+        contract=contract,  # type: ignore[arg-type]
+        model_knobs=None,
+    )
+    assert result.aligned_knobs["effort"] == "high"
+    assert result.knob_resolution["effort"].status == "card_default"
+
+
+@pytest.mark.parametrize("contract", ["freeform", "implement", "code-review"])
+def test_fable_52_explicit_effort_medium_honoured(
+    captured_events: dict[str, list[Any]],
+    contract: str,
+) -> None:
+    result = align_cursor_knobs(
+        resolved_model="cursor/fable-5-2",
+        contract=contract,  # type: ignore[arg-type]
+        model_knobs={"effort": "medium"},
+    )
+    assert result.aligned_knobs["effort"] == "medium"
+    assert result.knob_resolution["effort"].status == "accepted"
+
+
+def test_grok_45_freeform_effort_still_policy_low(
+    captured_events: dict[str, list[Any]],
+) -> None:
+    result = align_cursor_knobs(
+        resolved_model="cursor/grok-4.5",
+        contract="freeform",  # type: ignore[arg-type]
+        model_knobs=None,
+    )
+    assert result.aligned_knobs["effort"] == "low"
+    assert result.knob_resolution["effort"].status == "policy_default"
+
+
+def test_grok_45_implement_effort_still_policy_medium(
+    captured_events: dict[str, list[Any]],
+) -> None:
+    result = align_cursor_knobs(
+        resolved_model="cursor/grok-4.5",
+        contract="implement",
+        model_knobs=None,
+    )
+    assert result.aligned_knobs["effort"] == "medium"
+    assert result.knob_resolution["effort"].status == "policy_default"
+
+
+def test_composer_implement_omit_effort_unchanged(
+    captured_events: dict[str, list[Any]],
+) -> None:
+    result = align_cursor_knobs(
+        resolved_model="cursor/composer-2.5",
+        contract="implement",
+        model_knobs=None,
+    )
+    assert "effort" not in result.aligned_knobs
+    assert "effort" not in result.knob_resolution

@@ -338,7 +338,7 @@ CURSOR_MODEL_CAPABILITIES: Final[dict[str, ModelCapability]] = {
     "claude-fable-5-2": ModelCapability(
         knobs={
             "context": KnobSpec(accepted=("300k", "1m"), default="1m"),
-            "effort": KnobSpec(accepted=_FULL_EFFORT),
+            "effort": KnobSpec(accepted=_FULL_EFFORT, default="high"),
             "fast": KnobSpec(accepted=("false", "true")),
         },
         default_variant={

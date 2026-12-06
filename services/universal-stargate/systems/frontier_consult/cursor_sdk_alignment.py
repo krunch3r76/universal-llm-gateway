@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from agent_seat.tool_loop_budget import API_DEFAULT_MAX_TOOL_TURNS
-from cursor_capabilities import supported_knobs
+from cursor_capabilities import canonical_cursor_bare_id, supported_knobs
 from dispatch_knob_policy import recommend_knobs
 
 from .cursor_sdk_generate_signals import (
@@ -35,6 +35,7 @@ _COST_RISK_MODELS = frozenset(
     }
 )
 _MECHANICAL_CONTRACTS = frozenset({"pure-mechanical", "none"})
+_FABLE_52_ADMIT_EFFORT_CARD_DEFAULT = "claude-fable-5-2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,7 +191,7 @@ def _fill_default_knob(
     aligned_knobs: dict[str, str],
     status: Literal["policy_default", "card_default"],
 ) -> None:
-    """Stamp an omit-path fill. policy_default = workflow/contract; card_default = KnobSpec."""
+    """Stamp an omit-path fill (policy_default vs card_default)."""
     spec = supported_knobs(model_id).get(name)
     if spec is None or value not in spec.accepted:
         return
@@ -270,17 +271,35 @@ def align_cursor_knobs(
     wire = model_knobs or {}
     card = supported_knobs(model_id)
     if "effort" not in wire and "effort" in card:
-        from implement_admission.workflow_registry import load_workflow_registry
-
-        configured = load_workflow_registry().configured_effort_for_job(contract)
-        if configured is not None:
-            _fill_policy_knob(
+        bare = canonical_cursor_bare_id(
+            resolved_model
+            if resolved_model.startswith("cursor/")
+            else f"cursor/{resolved_model}"
+        )
+        effort_spec = card["effort"]
+        if (
+            bare == _FABLE_52_ADMIT_EFFORT_CARD_DEFAULT
+            and effort_spec.default is not None
+        ):
+            _fill_card_default_knob(
                 model_id=model_id,
                 name="effort",
-                value=configured,
+                value=effort_spec.default,
                 knob_resolution=knob_resolution,
                 aligned_knobs=aligned_knobs,
             )
+        else:
+            from implement_admission.workflow_registry import load_workflow_registry
+
+            configured = load_workflow_registry().configured_effort_for_job(contract)
+            if configured is not None:
+                _fill_policy_knob(
+                    model_id=model_id,
+                    name="effort",
+                    value=configured,
+                    knob_resolution=knob_resolution,
+                    aligned_knobs=aligned_knobs,
+                )
     # Composer + Grok omit-path: card KnobSpec.default (fast=true) — not a
     # policy pin. Matches build_model_selection; explicit model_knobs.fast wins.
     if "fast" not in wire and "fast" in card and card["fast"].default is not None:

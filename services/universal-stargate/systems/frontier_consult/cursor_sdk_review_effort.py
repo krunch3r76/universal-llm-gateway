@@ -9,7 +9,7 @@ from cursor_capabilities import (
 )
 
 REVIEW_EFFORT_JOBS = frozenset({"check-review", "code-review", "delivery-review"})
-_REVIEW_DEFAULT_HIGH_EFFORT_BARE = frozenset({"grok-4.5", "claude-fable-5-2"})
+_REVIEW_DEFAULT_HIGH_EFFORT_BARE = frozenset({"grok-4.5"})
 
 
 def apply_review_path_effort_knobs(
@@ -21,9 +21,9 @@ def apply_review_path_effort_knobs(
 ) -> tuple[dict[str, str] | None, str | None]:
     """Fold review effort into ``model_knobs.effort``; clear ``reasoning_effort``.
 
-    Only mutates on review-class jobs. For pair-admitted judgment models
-    (``grok-4.5``, ``claude-fable-5-2``), defaults effort to ``high`` when no
-    effort-like knob is present. Other models: remap mistaken
+    Only mutates on review-class jobs. For ``grok-4.5``, defaults effort to
+    ``high`` when no effort-like knob is present (Fable 5.2 uses
+    ``align_cursor_knobs`` card default on all contracts). Other models: remap
     ``model_knobs['reasoning_effort']`` only; omit auto-high.
     """
     job = (contract or "").strip().lower()
