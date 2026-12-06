@@ -18,8 +18,8 @@ from cursor_bridge.molten_applied_settings import (
     _routing_lines_in_tail,
 )
 
-_VERB: Final[str] = "cursor-tab-probe-v1"
-_SURFACE: Final[str] = "cursor.tab"
+_VERB: Final[str] = "molten-tab-probe-v1"
+_SURFACE: Final[str] = "molten.tab"
 _END_STATE_NAME: Final[str] = "routed_model_read"
 _DAEMON_LOG_KEYS: Final[tuple[str, ...]] = (
     "path",

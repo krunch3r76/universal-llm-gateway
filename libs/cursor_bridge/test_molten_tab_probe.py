@@ -1,4 +1,4 @@
-"""Offline tests for per-turn routed model probe (cursor.tab diagnostic)."""
+"""Offline tests for per-turn routed model probe (molten.tab diagnostic)."""
 
 from __future__ import annotations
 
