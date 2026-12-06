@@ -12,6 +12,12 @@ from cursor_capabilities import (
 )
 from cursor_capabilities.model_pools import OTHER_MODELS_BARE
 
+_FABLE_52_WIRES = (
+    "cursor/claude-fable-5-2",
+    "cursor/fable-5.2",
+    "cursor/fable-5-2",
+)
+
 
 def test_cursor_sdk_admitted_models_constant() -> None:
     assert CURSOR_SDK_ADMITTED_MODELS == frozenset(
@@ -54,6 +60,29 @@ def test_is_cursor_sdk_model_admitted_members(model: str) -> None:
 )
 def test_is_cursor_sdk_model_admitted_non_members(model: str) -> None:
     assert is_cursor_sdk_model_admitted(model) is False
+
+
+@pytest.mark.parametrize("model", _FABLE_52_WIRES)
+def test_fable_52_omit_path_not_admitted(model: str) -> None:
+    assert is_cursor_sdk_model_admitted(model) is False
+    assert is_cursor_sdk_model_admitted(model, explicit_pin=False) is False
+
+
+@pytest.mark.parametrize("model", _FABLE_52_WIRES)
+def test_fable_52_explicit_pin_admitted(model: str) -> None:
+    assert is_cursor_sdk_model_admitted(model, explicit_pin=True) is True
+
+
+def test_fable_52_admit_matrix() -> None:
+    expected = {(wire, False): False for wire in _FABLE_52_WIRES} | {
+        (wire, True): True for wire in _FABLE_52_WIRES
+    }
+    for wire in _FABLE_52_WIRES:
+        for explicit in (False, True):
+            assert (
+                is_cursor_sdk_model_admitted(wire, explicit_pin=explicit)
+                is expected[(wire, explicit)]
+            )
 
 
 def test_is_cursor_sdk_model_admitted_foreign_provider_no_raise() -> None:

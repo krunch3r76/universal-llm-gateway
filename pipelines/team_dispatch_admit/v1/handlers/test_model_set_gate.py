@@ -68,6 +68,21 @@ def test_stargate_admit_members() -> None:
 
 
 @pytest.mark.offline
+def test_stargate_admit_fable_52_pair_member() -> None:
+    plan = run_full_admit(
+        {
+            "op": "generate",
+            "seat": "cursor-sdk",
+            "model": "cursor/fable-5-2",
+            "request_id": "ms-member-fable52",
+            "contract": "freeform",
+        }
+    )
+    assert plan.get("admitted") is True, plan
+    assert plan.get("model") == "cursor/fable-5-2"
+
+
+@pytest.mark.offline
 def test_stargate_admit_grok_member_banned() -> None:
     plan = run_full_admit(
         {

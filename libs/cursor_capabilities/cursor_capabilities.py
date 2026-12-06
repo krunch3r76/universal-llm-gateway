@@ -337,7 +337,7 @@ CURSOR_MODEL_CAPABILITIES: Final[dict[str, ModelCapability]] = {
     "claude-fable-5-2": ModelCapability(
         knobs={
             "context": KnobSpec(accepted=("300k", "1m"), default="1m"),
-            "effort": KnobSpec(accepted=_FULL_EFFORT),
+            "effort": KnobSpec(accepted=_FULL_EFFORT, default="high"),
             "fast": KnobSpec(accepted=("false", "true")),
         },
         default_variant={
@@ -408,9 +408,7 @@ CURSOR_MODEL_CAPABILITIES: Final[dict[str, ModelCapability]] = {
     "gpt-6.2-astra": ModelCapability(
         knobs={
             "context": KnobSpec(accepted=("272k", "1m"), default="1m"),
-            "reasoning": KnobSpec(
-                accepted=("low", "medium", "high", "xhigh", "max")
-            ),
+            "reasoning": KnobSpec(accepted=("low", "medium", "high", "xhigh", "max")),
             "fast": KnobSpec(accepted=("false", "true")),
         },
         default_variant={"context": "1m", "reasoning": "high", "fast": "false"},
@@ -420,9 +418,7 @@ CURSOR_MODEL_CAPABILITIES: Final[dict[str, ModelCapability]] = {
     "gpt-6.2-sol": ModelCapability(
         knobs={
             "context": KnobSpec(accepted=("272k", "1m"), default="1m"),
-            "reasoning": KnobSpec(
-                accepted=("low", "medium", "high", "xhigh", "max")
-            ),
+            "reasoning": KnobSpec(accepted=("low", "medium", "high", "xhigh", "max")),
             "fast": KnobSpec(accepted=("false", "true")),
         },
         default_variant={"context": "1m", "reasoning": "high", "fast": "false"},
@@ -631,6 +627,9 @@ CARD_TO_LIVE_MODEL_ID: Final[dict[str, str]] = {"auto": "default"}
 # Spelling aliases → CURSOR_MODEL_CAPABILITIES keys. Applied after cursor/
 # strip + lowercase. Hyphen and dotted vendor slugs both fold.
 CURSOR_BARE_ALIASES: Final[dict[str, str]] = {
+    # cursor/fable-5-2: explicit model= pin only (never omit-model default). Hardest
+    # ULG-host / grok-build-harness work; effort defaults high (Kaywan 2026-12-06).
+    "fable-5-2": "claude-fable-5-2",
     "fable-5.2": "claude-fable-5-2",
     "fable-5.1": "claude-fable-5-1",
     "fable-5": "claude-fable-5",
