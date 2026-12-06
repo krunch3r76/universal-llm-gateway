@@ -58,6 +58,11 @@ SDK_AGENT_STRIPPED_ENV_KEYS: frozenset[str] = frozenset(
     {"MCP_AUTH_TOKEN", "MCP_TOKEN"}
 )
 
+# Public built-in tool names are lowercase (e.g. "task", not "Task"). A wrong case or
+# unknown name raises ConfigurationError at Agent.create via the bridge validator;
+# invalid names are not silently ignored.
+CURSOR_SDK_DISALLOWED_BUILTIN_TOOLS: tuple[str, ...] = ("task",)
+
 
 @dataclass(frozen=True, slots=True)
 class CursorApiKeyResolution:
@@ -464,4 +469,5 @@ def build_agent_options(
             handoff_contract=handoff_contract,
             substrate_ctx=substrate_ctx,
         ),
+        disallowed_tools=CURSOR_SDK_DISALLOWED_BUILTIN_TOOLS,
     )

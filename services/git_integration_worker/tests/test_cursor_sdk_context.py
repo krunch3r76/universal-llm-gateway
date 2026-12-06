@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import pytest
-from cursor_sdk.types import ModelSelection
+from cursor_sdk.types import AgentOptions, ModelSelection
 
 from services.git_integration_worker.config import _DIFF_SCOPED_GATE_SCRIPT, load_config
 from services.git_integration_worker.cursor_sdk_capture_binding import CaptureBinding
 from services.git_integration_worker.cursor_sdk_context import (
+    CURSOR_SDK_DISALLOWED_BUILTIN_TOOLS,
     CURSOR_SDK_DISPATCH_ID_ENV,
     ULG_STEER_SPOOL_DIR_ENV,
     CursorSdkParityError,
@@ -19,6 +21,10 @@ from services.git_integration_worker.cursor_sdk_context import (
     resolve_fastmcp_remote_cmd,
     resolve_mcp_token,
     validate_dispatch_context,
+)
+from services.git_integration_worker.cursor_sdk_resume import (
+    ResumeRunContext,
+    start_or_resume_agent,
 )
 from services.git_integration_worker.cursor_sdk_substrate_tools import (
     SubstrateDispatchContext,
@@ -276,6 +282,99 @@ def test_validate_dispatch_context_missing_cursor_auth(
 
     with pytest.raises(CursorSdkParityError, match="Cursor credential"):
         validate_dispatch_context(repo, real_home=home)
+
+
+def _build_agent_options_minimal(
+    tmp_path: Path,
+    *,
+    sdk_mode: Literal["agent", "plan"] = "agent",
+    handoff_contract: str | None = None,
+) -> AgentOptions:
+    repo = _stub_repo(tmp_path)
+    dispatch_ws = tmp_path / "dispatch"
+    dispatch_ws.mkdir()
+    return build_agent_options(
+        repo,
+        dispatch_ws,
+        ModelSelection(id="composer-2.5"),
+        workspace_root=repo,
+        sdk_mode=sdk_mode,
+        handoff_contract=handoff_contract,
+    )
+
+
+def test_build_agent_options_disallowed_tools_contains_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MCP_TOKEN", "tok")
+    opts = _build_agent_options_minimal(tmp_path)
+    assert list(opts.disallowed_tools or ()) == ["task"]
+
+
+def test_build_agent_options_disallowed_tools_serializes_task_on_wire(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Guard: emptying the denied list must not pass silently (wire omits empty lists)."""
+    monkeypatch.setenv("MCP_TOKEN", "tok")
+    opts = _build_agent_options_minimal(tmp_path)
+    assert opts.to_json().get("disallowedTools") == ["task"]
+    assert list(CURSOR_SDK_DISALLOWED_BUILTIN_TOOLS) == ["task"]
+
+
+def test_build_agent_options_disallowed_tools_all_contract_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MCP_TOKEN", "tok")
+    repo = _stub_repo(tmp_path)
+    dispatch_ws = tmp_path / "dispatch"
+    dispatch_ws.mkdir()
+    model = ModelSelection(id="composer-2.5")
+    for contract in (None, "bare", "implement"):
+        opts = build_agent_options(
+            repo,
+            dispatch_ws,
+            model,
+            workspace_root=repo,
+            handoff_contract=contract,
+        )
+        assert list(opts.disallowed_tools or ()) == ["task"]
+    opts_plan = build_agent_options(
+        repo,
+        dispatch_ws,
+        model,
+        workspace_root=repo,
+        sdk_mode="plan",
+    )
+    assert list(opts_plan.disallowed_tools or ()) == ["task"]
+
+
+def test_start_or_resume_agent_resume_carries_disallowed_tools(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import MagicMock
+
+    monkeypatch.setenv("MCP_TOKEN", "tok")
+    options = _build_agent_options_minimal(tmp_path)
+    assert list(options.disallowed_tools or ()) == ["task"]
+
+    client = MagicMock()
+    agent = MagicMock()
+    run = MagicMock()
+    client.resume_agent.return_value = agent
+    agent.send.return_value = run
+
+    resume_ctx = ResumeRunContext(
+        resume_of="parent-disp",
+        state_root="/tmp/store",
+        sdk_agent_id="agent-parent",
+    )
+    start_or_resume_agent(
+        client=client,
+        agent_options=options,
+        prompt="continue",
+        resume_ctx=resume_ctx,
+    )
+    client.resume_agent.assert_called_once_with("agent-parent", options)
 
 
 def test_build_agent_options_wires_model_and_local(
