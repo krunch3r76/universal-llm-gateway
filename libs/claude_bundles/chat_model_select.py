@@ -41,14 +41,15 @@ from claude_bundles.chat_model_match import (
     select_no_attest_status,
 )
 from claude_bundles.chat_picker_poll import (
-    PICKER_MENU_OPEN_MAX_CLICKS,
     PICKER_POLL_INTERVAL_MS,
     PICKER_STEP_DEADLINE_MS,
     PollResult,
-    build_step_failure_evidence,
-    chat_dropdown_trigger_evidence,
+    collect_chat_picker_failure_evidence,
     merge_poll_failure,
+    open_toggle_step,
     poll_step,
+    safe_locator_click,
+    trigger_reports_open,
 )
 
 # Re-export pure helpers for existing callers / tests.
@@ -113,26 +114,32 @@ async def _open_picker(page) -> PollResult:
     """Open the model dropdown; poll until ``menuitemradio`` rows mount."""
     btn = page.locator('[data-testid="model-selector-dropdown"]')
     if not await btn.count():
-        return PollResult(False, 0, 0, 0)
-
-    await btn.first.click(force=True)
+        return PollResult(False, 0, 0, 0, None)
 
     async def _radios_ready() -> bool:
         return bool(await list_picker_radios(page))
 
-    async def _open_or_retry(attempt: int) -> None:
-        if attempt > 0:
-            await page.keyboard.press("Escape")
-            await page.wait_for_timeout(200)
-        await btn.first.click(force=True)
+    async def _menu_open() -> bool:
+        if await _radios_ready():
+            return True
+        return await trigger_reports_open(btn)
 
-    return await poll_step(
+    async def _menu_closed() -> bool:
+        return not await trigger_reports_open(btn)
+
+    async def _click_dropdown() -> None:
+        await safe_locator_click(btn)
+
+    async def _recovery() -> None:
+        await page.keyboard.press("Escape")
+
+    return await open_toggle_step(
         page,
-        ready=_radios_ready,
-        act=_open_or_retry,
-        deadline_ms=PICKER_STEP_DEADLINE_MS,
-        interval_ms=PICKER_POLL_INTERVAL_MS,
-        max_acts=PICKER_MENU_OPEN_MAX_CLICKS,
+        is_ready=_radios_ready,
+        is_open=_menu_open,
+        is_closed=_menu_closed,
+        click=_click_dropdown,
+        recovery_before_reclick=_recovery,
     )
 
 
@@ -142,25 +149,30 @@ async def _expand_more_models(page) -> PollResult:
         has_text=re.compile(r"More models", re.I)
     )
     if not await more.count():
-        return PollResult(True, 0, 0, 0)
+        return PollResult(True, 0, 0, 0, None)
     before = len(await list_picker_radios(page))
-    await more.first.click(force=True)
 
     async def _expanded() -> bool:
         radios = await list_picker_radios(page)
         return len(radios) > before
 
-    async def _reclick(_: int) -> None:
-        if await more.count():
-            await more.first.click(force=True)
+    async def _submenu_open() -> bool:
+        if await _expanded():
+            return True
+        return await trigger_reports_open(more)
 
-    return await poll_step(
+    async def _submenu_closed() -> bool:
+        return not await trigger_reports_open(more)
+
+    async def _click_more() -> None:
+        await safe_locator_click(more)
+
+    return await open_toggle_step(
         page,
-        ready=_expanded,
-        act=_reclick,
-        deadline_ms=PICKER_STEP_DEADLINE_MS,
-        interval_ms=PICKER_POLL_INTERVAL_MS,
-        max_acts=PICKER_MENU_OPEN_MAX_CLICKS,
+        is_ready=_expanded,
+        is_open=_submenu_open,
+        is_closed=_submenu_closed,
+        click=_click_more,
     )
 
 
@@ -290,18 +302,17 @@ async def _attach_picker_failure(
     body: dict,
     poll: PollResult | None,
 ) -> dict:
-    chip = await current_model_label(page)
-    trigger = await chat_dropdown_trigger_evidence(page)
-    evidence = await build_step_failure_evidence(
-        page, chip_label=chip, trigger_evidence=trigger
-    )
+    evidence = await collect_chat_picker_failure_evidence(page)
     if poll is not None:
         return merge_poll_failure(body, poll, evidence)
-    body = dict(body)
-    body.update(evidence)
-    body.setdefault("elapsed_ms", 0)
-    body.setdefault("attempts", 0)
-    return body
+    merged = dict(body)
+    merged.update(evidence)
+    merged.setdefault("elapsed_ms", 0)
+    merged.setdefault("attempts", 0)
+    step = body.get("step")
+    if step is not None:
+        merged["step"] = step
+    return merged
 
 
 async def _discover_and_click(

@@ -107,7 +107,7 @@ async def test_apply_code_surface_model_picker_clicks_menuitemradio() -> None:
     page.evaluate = AsyncMock(side_effect=_evaluate)
     page.get_by_role = MagicMock()
 
-    set_effort = AsyncMock(return_value=(True, None, None))
+    set_effort = AsyncMock(return_value=(True, None))
     with (
         patch(
             "claude_bundles.project_ask.current_model_label",
@@ -206,7 +206,7 @@ async def test_apply_code_surface_picker_fails_when_effort_menu_returns_false() 
         ),
         patch(
             "claude_bundles.project_ask._code_surface_set_effort_from_menu",
-            new=AsyncMock(return_value=(False, None, None)),
+            new=AsyncMock(return_value=(False, None)),
         ),
     ):
         result = await _apply_code_surface_model_picker(page, "opus-5.5-max")
@@ -258,7 +258,7 @@ async def test_apply_code_surface_picker_hyphenated_sonnet_wire() -> None:
         ),
         patch(
             "claude_bundles.project_ask._code_surface_set_effort_from_menu",
-            new=AsyncMock(return_value=(True, None, None)),
+            new=AsyncMock(return_value=(True, None)),
         ),
     ):
         result = await _apply_code_surface_model_picker(page, "sonnet-5-5")

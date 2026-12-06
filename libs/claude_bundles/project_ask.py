@@ -43,14 +43,17 @@ from claude_bundles.chat_model_select import (
     select_model,
 )
 from claude_bundles.chat_picker_poll import (
-    PICKER_MENU_OPEN_MAX_CLICKS,
     PICKER_POLL_INTERVAL_MS,
     PICKER_STEP_DEADLINE_MS,
     PollResult,
     build_step_failure_evidence,
     locator_trigger_evidence,
     merge_poll_failure,
+    open_toggle_step,
     poll_step,
+    safe_field,
+    safe_locator_click,
+    trigger_reports_open,
 )
 from claude_bundles.chat_reply_wait import (
     HarvestIncompleteError,
@@ -982,10 +985,15 @@ async def _code_surface_failure_evidence(
     body: dict,
     poll: PollResult | None,
 ) -> dict:
-    chip = await _read_code_surface_model_label(page)
+    chip, chip_err = await safe_field(
+        "chip_label", _read_code_surface_model_label(page)
+    )
     trigger = await locator_trigger_evidence(page, _CODE_SURFACE_MODEL_BUTTON_SEL)
     evidence = await build_step_failure_evidence(
-        page, chip_label=chip, trigger_evidence=trigger
+        page,
+        chip_label=chip if isinstance(chip, str) else "",
+        chip_label_error=chip_err,
+        trigger_evidence=trigger,
     )
     if poll is not None:
         return merge_poll_failure(body, poll, evidence)
@@ -993,86 +1001,100 @@ async def _code_surface_failure_evidence(
     merged.update(evidence)
     merged.setdefault("elapsed_ms", 0)
     merged.setdefault("attempts", 0)
+    step = body.get("step")
+    if step is not None:
+        merged["step"] = step
     return merged
 
 
 async def _code_surface_set_effort_from_menu(
     page: Page, effort: str
-) -> tuple[bool, PollResult | None, dict | None]:
+) -> tuple[bool, PollResult | None]:
     """Use the /code model flyout ``Effort`` row (R24 probe: menuitem + submenu)."""
     token = (effort or "").strip().title()
     if not token:
-        return False, None, None
+        return False, None
     opened, open_poll = await _open_code_surface_model_menu(page)
     if not opened:
-        return False, open_poll, None
+        return False, open_poll
+
+    item = page.get_by_role("menuitem", name="Effort", exact=False)
 
     async def _effort_row_ready() -> bool:
-        return bool(
-            await page.get_by_role("menuitem", name="Effort", exact=False).count()
-        )
+        return bool(await item.count())
 
-    effort_poll = await poll_step(
+    row_poll = await poll_step(
         page,
         ready=_effort_row_ready,
         act=None,
         max_acts=0,
-        deadline_ms=PICKER_STEP_DEADLINE_MS,
-        interval_ms=PICKER_POLL_INTERVAL_MS,
     )
-    item = page.get_by_role("menuitem", name="Effort", exact=False)
-    if not effort_poll.ok or not await item.count():
+    if not row_poll.ok or not await item.count():
         await page.keyboard.press("Escape")
-        return False, effort_poll, None
-    await item.first.click()
+        return False, row_poll
+
+    opt = page.get_by_role("menuitemradio", name=token, exact=False)
 
     async def _effort_opt_ready() -> bool:
-        return bool(
-            await page.get_by_role("menuitemradio", name=token, exact=False).count()
-        )
+        return bool(await opt.count())
 
-    async def _reopen_effort(_: int) -> None:
-        if await item.count():
-            await item.first.click()
+    async def _effort_submenu_open() -> bool:
+        if await _effort_opt_ready():
+            return True
+        return await trigger_reports_open(item)
 
-    opt_poll = await poll_step(
+    async def _effort_submenu_closed() -> bool:
+        return not await trigger_reports_open(item)
+
+    async def _click_effort_row() -> None:
+        await safe_locator_click(item)
+
+    submenu_poll = await open_toggle_step(
         page,
-        ready=_effort_opt_ready,
-        act=_reopen_effort,
-        deadline_ms=PICKER_STEP_DEADLINE_MS,
-        interval_ms=PICKER_POLL_INTERVAL_MS,
-        max_acts=PICKER_MENU_OPEN_MAX_CLICKS,
+        is_ready=_effort_opt_ready,
+        is_open=_effort_submenu_open,
+        is_closed=_effort_submenu_closed,
+        click=_click_effort_row,
     )
-    opt = page.get_by_role("menuitemradio", name=token, exact=False)
-    if not opt_poll.ok or not await opt.count():
+    if not submenu_poll.ok or not await opt.count():
         await page.keyboard.press("Escape")
-        return False, opt_poll, None
-    await opt.first.click(force=True)
+        return False, submenu_poll
+    await safe_locator_click(opt)
     await page.keyboard.press("Escape")
-    return True, opt_poll, None
+    return True, submenu_poll
 
 
 async def _open_code_surface_model_menu(page: Page) -> tuple[bool, PollResult]:
     btn = page.locator(_CODE_SURFACE_MODEL_BUTTON_SEL)
     if not await btn.count():
-        return False, PollResult(False, 0, 0, 0)
+        return False, PollResult(False, 0, 0, 0, None)
+
+    menu = page.locator('[role="menu"]')
 
     async def _menu_ready() -> bool:
-        return bool(await page.locator('[role="menu"]').count())
+        return bool(await menu.count())
 
-    async def _click_model(attempt: int) -> None:
-        if attempt > 0:
-            await page.keyboard.press("Escape")
-            await page.wait_for_timeout(200)
-        await btn.first.click()
+    async def _menu_open() -> bool:
+        if await _menu_ready():
+            return True
+        return await trigger_reports_open(btn)
 
-    poll = await poll_step(
+    async def _menu_closed() -> bool:
+        return not await trigger_reports_open(btn)
+
+    async def _click_model() -> None:
+        await safe_locator_click(btn)
+
+    async def _recovery() -> None:
+        await page.keyboard.press("Escape")
+
+    poll = await open_toggle_step(
         page,
-        ready=_menu_ready,
-        act=_click_model,
-        deadline_ms=PICKER_STEP_DEADLINE_MS,
-        interval_ms=PICKER_POLL_INTERVAL_MS,
-        max_acts=PICKER_MENU_OPEN_MAX_CLICKS,
+        is_ready=_menu_ready,
+        is_open=_menu_open,
+        is_closed=_menu_closed,
+        click=_click_model,
+        recovery_before_reclick=_recovery,
     )
     return poll.ok, poll
 
@@ -1188,7 +1210,7 @@ async def _apply_code_surface_model_picker(
     await page.keyboard.press("Escape")
     await page.wait_for_timeout(300)
     if menu_effort:
-        effort_ok, effort_poll, _ = await _code_surface_set_effort_from_menu(
+        effort_ok, effort_poll = await _code_surface_set_effort_from_menu(
             page, menu_effort
         )
         if not effort_ok:

@@ -35,17 +35,17 @@ from claude_bundles.chat_model_match import (
     parse_model_request,
 )
 from claude_bundles.chat_picker_poll import (
-    PICKER_MENU_OPEN_MAX_CLICKS,
     PICKER_POLL_INTERVAL_MS,
     PICKER_STEP_DEADLINE_MS,
-    build_step_failure_evidence,
-    chat_dropdown_trigger_evidence,
+    collect_chat_picker_failure_evidence,
+    open_toggle_step,
     poll_step,
+    safe_locator_click,
+    trigger_reports_open,
 )
 from claude_bundles.compose_chip_probe import collect_effort_candidates
 
 _EFFORT_ROW = re.compile(r"\bEffort\b", re.I)
-_EFFORT_TRIGGER_RETRIES = 3
 _EFFORT_TRIGGER_POLL_MS = PICKER_POLL_INTERVAL_MS
 
 
@@ -142,8 +142,7 @@ async def _any_effort_radio_visible(page) -> bool:
 
 async def _safe_hover(loc) -> None:
     """Hover the Effort row so a nested flyout can mount (a:31708)."""
-    target = getattr(loc, "first", loc)
-    await target.hover(force=True)
+    await loc.hover(force=True)
 
 
 async def _open_effort_flyout(page, trigger) -> str | None:
@@ -156,27 +155,34 @@ async def _open_effort_flyout(page, trigger) -> str | None:
     async def _radios_visible() -> bool:
         return await _any_effort_radio_visible(page)
 
-    async def _hover_or_click(attempt: int) -> None:
-        if attempt > 0:
-            await _safe_hover(first)
-        await first.click(force=True)
+    async def _flyout_open() -> bool:
+        if await _radios_visible():
+            return True
+        return await trigger_reports_open(trigger)
 
-    poll = await poll_step(
+    async def _flyout_closed() -> bool:
+        return not await trigger_reports_open(trigger)
+
+    async def _hover_click() -> None:
+        await _safe_hover(first)
+        await safe_locator_click(trigger)
+
+    poll = await open_toggle_step(
         page,
-        ready=_radios_visible,
-        act=_hover_or_click,
-        deadline_ms=PICKER_STEP_DEADLINE_MS,
+        is_ready=_radios_visible,
+        is_open=_flyout_open,
+        is_closed=_flyout_closed,
+        click=_hover_click,
         interval_ms=_EFFORT_TRIGGER_POLL_MS,
-        max_acts=PICKER_MENU_OPEN_MAX_CLICKS,
     )
     if poll.ok:
-        return "click"
+        return "click" if poll.act_clicks else "hover"
     return None
 
 
 async def _poll_effort_option(page, key: str, testid: str):
     """Wait for the flyout radio after the Effort flyout is open."""
-    holder: list[tuple[object, str] | None] = [(None, None)]
+    holder: list[tuple[object, str] | None] = [None]
 
     async def _ready() -> bool:
         opt, via = await _effort_option(page, key, testid)
@@ -199,19 +205,14 @@ async def _poll_effort_option(page, key: str, testid: str):
 
 
 async def _effort_failure_body(page, *, step: str, extra: dict | None = None) -> dict:
-    from claude_bundles.chat_model_select import current_model_label
-
-    chip = await current_model_label(page)
-    trigger = await chat_dropdown_trigger_evidence(page)
-    evidence = await build_step_failure_evidence(
-        page, chip_label=chip, trigger_evidence=trigger
-    )
+    evidence = await collect_chat_picker_failure_evidence(page)
     body: dict = {"ok": False, "step": step}
     if extra:
         body.update(extra)
     body.update(evidence)
     body.setdefault("elapsed_ms", PICKER_STEP_DEADLINE_MS)
     body.setdefault("attempts", 0)
+    body["step"] = step
     return body
 
 

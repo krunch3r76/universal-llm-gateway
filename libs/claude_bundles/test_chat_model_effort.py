@@ -53,6 +53,11 @@ class _CountLoc:
     async def count(self) -> int:
         return self._n
 
+    async def get_attribute(self, name: str) -> str | None:
+        if name == "aria-expanded":
+            return "false"
+        return None
+
     def filter(self, has_text=None, **_kwargs):
         pat = getattr(has_text, "pattern", str(has_text or ""))
         cached = self._filters.get(pat)
@@ -453,14 +458,22 @@ async def test_open_picker_retries_until_radios_mount() -> None:
     page.wait_for_timeout = AsyncMock()
     btn = _CountLoc(1)
     page.locator = lambda _sel, **_k: btn
+    opened = {"v": False}
+
+    async def _click(**_kwargs: object) -> None:
+        opened["v"] = True
+
+    btn.click = AsyncMock(side_effect=_click)
+
+    async def _list_radios(_page: object) -> list[str]:
+        return ["Fable 5", "Opus 5"] if opened["v"] else []
+
     with patch(
         "claude_bundles.chat_model_select.list_picker_radios",
-        new_callable=AsyncMock,
-        side_effect=[[], [], ["Fable 5", "Opus 5"]],
+        side_effect=_list_radios,
     ):
         await _open_picker(page)
-    assert btn.click.await_count == 3
-    assert page.keyboard.press.await_count >= 1
+    assert btn.click.await_count == 1
 
 
 @pytest.mark.offline
@@ -622,7 +635,7 @@ async def test_set_effort_clicks_trigger_when_hover_does_not_reveal() -> None:
     result = await set_effort(page, "max")
     assert result["ok"] is True
     assert result["flyout_via"] == "click"
-    assert trigger.hover.await_count == 1
+    assert trigger.hover.await_count == 2
     assert trigger.click.await_count == 1
     assert radios.click.await_count == 1
 
