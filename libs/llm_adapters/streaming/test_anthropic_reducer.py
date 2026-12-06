@@ -176,6 +176,67 @@ def test_text_to_terminal_dict() -> None:
     assert d["content"] == [{"type": "text", "text": "Hello world"}]
     assert d["stop_reason"] == "end_turn"
     assert d["model"] == "claude-haiku-4-5"
+    assert "stop_details" not in d
+
+
+def test_message_delta_refusal_forwards_stop_details() -> None:
+    """Streaming refusal carries stop_details into the terminal dict."""
+    events = [
+        _msg(
+            "message_start",
+            {
+                "message": {
+                    "id": "msg_ref",
+                    "model": "claude-fable-5-2",
+                    "usage": {"input_tokens": 4},
+                },
+            },
+        ),
+        _msg("content_block_start", {"index": 0, "content_block": {"type": "text"}}),
+        _msg(
+            "content_block_delta",
+            {"index": 0, "delta": {"type": "text_delta", "text": "partial"}},
+        ),
+        _msg("content_block_stop", {"index": 0}),
+        _msg(
+            "message_delta",
+            {
+                "delta": {
+                    "stop_reason": "refusal",
+                    "stop_details": {
+                        "type": "refusal",
+                        "category": "cyber",
+                        "explanation": "blocked",
+                    },
+                },
+                "usage": {"output_tokens": 2},
+            },
+        ),
+        _msg("message_stop", {}),
+    ]
+    state = _drive(events)
+    assert state.stop_reason == "refusal"
+    d = AnthropicReducer.to_terminal_dict(state)
+    assert d["stop_reason"] == "refusal"
+    assert d["stop_details"] == {
+        "type": "refusal",
+        "category": "cyber",
+        "explanation": "blocked",
+    }
+    from llm_adapters.anthropic import AnthropicAdapter
+
+    adapter = AnthropicAdapter.__new__(AnthropicAdapter)
+    parsed = adapter.parse_frontier_response(d)
+    assert parsed["finish_reason"] == "refusal"
+    assert parsed["stop_details"]["category"] == "cyber"
+
+
+def test_end_turn_stream_omits_stop_details_key() -> None:
+    """Normal end_turn streams must not invent a stop_details key."""
+    state = _drive(TEXT_EVENTS)
+    d = AnthropicReducer.to_terminal_dict(state)
+    assert d["stop_reason"] == "end_turn"
+    assert "stop_details" not in d
 
 
 def test_text_parse_frontier_response() -> None:

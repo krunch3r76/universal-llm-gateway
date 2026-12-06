@@ -26,6 +26,7 @@ class _AnthropicState:
     model: str = ""
     id: str = ""
     stop_reason: str | None = None
+    stop_details: Any | None = None
     _block_type: str | None = None
     _text_buf: str = ""
     _partial_json: str = ""
@@ -88,6 +89,8 @@ class AnthropicReducer:
             "content": state.content,
             "usage": state.usage,
         }
+        if state.stop_details is not None:
+            payload["stop_details"] = state.stop_details
         if state.container:
             payload["container"] = state.container
         return payload
@@ -267,6 +270,8 @@ class AnthropicReducer:
         if isinstance(delta, dict):
             stop_reason = delta.get("stop_reason")
             state.stop_reason = str(stop_reason) if stop_reason is not None else None
+            if "stop_details" in delta:
+                state.stop_details = delta.get("stop_details")
             container = delta.get("container")
             if isinstance(container, dict):
                 merged = dict(state.container or {})
