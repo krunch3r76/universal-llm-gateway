@@ -37,9 +37,11 @@ def invalid_handler_declaration_reason(handler_class: type) -> str | None:
             if not isinstance(value, type) or not issubclass(value, BaseModel):
                 return "args_model_not_basemodel"
             try:
-                value.model_json_schema()
+                schema = value.model_json_schema()
             except Exception:
                 return "args_model_schema_invalid"
+            if schema.get("type") != "object":
+                return "args_model_schema_not_object"
         elif name == "mutates":
             if value not in ("read", "write"):
                 return "mutates_invalid"
@@ -52,7 +54,10 @@ def invalid_handler_declaration_reason(handler_class: type) -> str | None:
 
 
 def resolve_step_handler_class(pipeline: PipelineSpec) -> type | None:
-    """Resolve the handler class for a pipeline's sole step (caller checks step count)."""
+    """Resolve the handler class for a pipeline's sole step.
+
+    Caller checks step count.
+    """
     if len(pipeline.steps) != 1:
         return None
     step = pipeline.steps[0]

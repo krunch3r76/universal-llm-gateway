@@ -14,7 +14,7 @@ import pytest
 from capability_tree.capability_urls import capability_url
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, RootModel
 
 from systems.pipeline.core.handlers.registry import HandlerRegistry
 from systems.pipeline.registry.capability_source import build_tree
@@ -93,6 +93,40 @@ class _BadSchemaArgs(BaseModel):
 class _BadSchemaHandler:
     step_type = "l1_bad_schema_fixture_v1"
     args_model = _BadSchemaArgs
+
+
+class _ListRootArgs(RootModel[list[int]]):
+    pass
+
+
+class _ListRootArgsHandler:
+    step_type = "l1_list_root_args_fixture_v1"
+    args_model = _ListRootArgs
+    mutates = "read"
+
+
+class _ScalarRootArgs(RootModel[int]):
+    pass
+
+
+class _ScalarRootArgsHandler:
+    step_type = "l1_scalar_root_args_fixture_v1"
+    args_model = _ScalarRootArgs
+    mutates = "read"
+
+
+class _NestedInnerArgs(BaseModel):
+    x: int
+
+
+class _NestedArgs(BaseModel):
+    inner: _NestedInnerArgs
+
+
+class _NestedArgsHandler:
+    step_type = "l1_nested_args_fixture_v1"
+    args_model = _NestedArgs
+    mutates = "read"
 
 
 @pytest.fixture(autouse=True)
@@ -324,6 +358,64 @@ def test_invalid_args_model_schema_is_catalog_skipped_and_tree_still_builds(
     finally:
         _unregister("l1_bad_schema_fixture_v1")
         _unregister(_FIXTURE_STEP)
+
+
+@pytest.mark.parametrize(
+    ("handler", "step_type", "pipeline_id"),
+    [
+        (_ListRootArgsHandler, "l1_list_root_args_fixture_v1", "list-root-pipe"),
+        (_ScalarRootArgsHandler, "l1_scalar_root_args_fixture_v1", "scalar-root-pipe"),
+    ],
+)
+def test_non_object_args_model_schema_is_catalog_skipped_at_load(
+    tmp_path: Path,
+    handler: type,
+    step_type: str,
+    pipeline_id: str,
+) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "bad.yaml",
+        _declared_yaml(pipeline_id, step_type),
+    )
+    try:
+        _register(handler)
+        registry = _registry(root)
+        assert pipeline_id not in registry.pipelines
+        skip = next(
+            row for row in registry.catalog_skips if row["pipeline_id"] == pipeline_id
+        )
+        assert skip["reason"] == "invalid_handler_declaration"
+        assert skip["detail"] == "args_model_schema_not_object"
+    finally:
+        _unregister(step_type)
+
+
+def test_nested_args_model_still_loads(tmp_path: Path) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "nested.yaml",
+        _declared_yaml("nested-pipe", "l1_nested_args_fixture_v1"),
+    )
+    try:
+        _register(_NestedArgsHandler)
+        registry = _registry(root)
+        assert "nested-pipe" in registry.pipelines
+        summary = _member_summary(registry, "nested-pipe")
+        validate_href = capability_url("demo", "nested-pipe", "validate")
+        schema = summary["paths"][validate_href]["post"]["requestBody"]["content"][
+            "application/json"
+        ]["schema"]
+        assert schema["type"] == "object"
+        assert schema == _NestedArgs.model_json_schema()
+    finally:
+        _unregister("l1_nested_args_fixture_v1")
 
 
 def test_two_step_declared_handler_gets_null_declaration_fields(
