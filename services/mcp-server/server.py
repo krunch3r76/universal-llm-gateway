@@ -584,10 +584,15 @@ def _build_server(
             "Overflow tools (not in _PRIMARY_TOOLS — add to promote): %s",
             sorted(overflow_registry),
         )
-    if surface == "life":
-        from skills_provider import register_life_skills_provider  # noqa: PLC0415
+    if surface in ("life", "code"):
+        from skills_provider import (  # noqa: PLC0415
+            MCP_CODE_MOUNT,
+            MCP_LIFE_MOUNT,
+            register_skills_provider,
+        )
 
-        register_life_skills_provider(mcp)
+        mount = MCP_LIFE_MOUNT if surface == "life" else MCP_CODE_MOUNT
+        register_skills_provider(mcp, mount)
     return mcp, overflow_metadata, overflow_registry
 
 

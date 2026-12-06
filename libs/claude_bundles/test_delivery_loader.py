@@ -132,17 +132,37 @@ def test_publish_set_life_excludes_code_surface() -> None:
     assert publish_set(catalog, "/mcp/life") == frozenset({"life-ok"})  # type: ignore[arg-type]
 
 
-def test_publish_set_code_mount_empty() -> None:
+def test_publish_set_code_includes_life_and_code_surfaces() -> None:
     catalog = SimpleNamespace(
         entries={
-            "would-life": SimpleNamespace(
-                slug="would-life",
-                mcp_surface_required="none",
+            "life-ok": SimpleNamespace(
+                slug="life-ok",
+                mcp_surface_required="life",
+                mcp_skills_delivery=True,
+            ),
+            "code-only": SimpleNamespace(
+                slug="code-only",
+                mcp_surface_required="code",
                 mcp_skills_delivery=True,
             ),
         }
     )
-    assert publish_set(catalog, "/mcp/code") == frozenset()  # type: ignore[arg-type]
+    assert publish_set(catalog, "/mcp/code") == frozenset(  # type: ignore[arg-type]
+        {"life-ok", "code-only"}
+    )
+
+
+def test_publish_set_code_mount_excludes_life_only_when_not_admitted() -> None:
+    catalog = SimpleNamespace(
+        entries={
+            "code-only": SimpleNamespace(
+                slug="code-only",
+                mcp_surface_required="code",
+                mcp_skills_delivery=True,
+            ),
+        }
+    )
+    assert publish_set(catalog, "/mcp/life") == frozenset()  # type: ignore[arg-type]
 
 
 def test_privilege_widening_detects_allowed_tools() -> None:
@@ -160,7 +180,13 @@ def test_mcp_skills_delivery_enabled_defaults_disabled() -> None:
     assert mcp_skills_delivery_enabled(explicit_off) is False
     catalog = load_skill_catalog(repo_root=_REPO, validate_sot=False)
     pilot = frozenset(
-        {"agent-bus-discipline", "mission-operator", "orchestration-lanes"}
+        {
+            "agent-bus-discipline",
+            "mission-operator",
+            "orchestration-lanes",
+            "conductor",
+            "handoff-packet-authoring",
+        }
     )
     for slug, entry in catalog.entries.items():
         expected = slug in pilot

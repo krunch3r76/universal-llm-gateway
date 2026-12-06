@@ -25,6 +25,7 @@ os.environ["PROJECT_ROOT"] = str(REPO_ROOT)
 os.environ["FASTMCP_JSON_RESPONSE"] = "1"
 
 from claude_bundles.bundle_description import parse_frontmatter  # noqa: E402
+from claude_bundles.catalog import load_skill_catalog  # noqa: E402
 from claude_bundles.delivery_loader import load_delivery_package  # noqa: E402
 from claude_bundles.publish_set import publish_set  # noqa: E402
 from dual_endpoint_http import (  # noqa: E402
@@ -37,7 +38,13 @@ from fastmcp.skills._constants import (  # noqa: E402
     MAX_SKILL_FILES,
     SKILLS_EXTENSION_ID,
 )
-from skills_provider import build_life_skills_snapshot, repo_root  # noqa: E402
+from skills_provider import (  # noqa: E402
+    MCP_CODE_MOUNT,
+    MCP_LIFE_MOUNT,
+    build_life_skills_snapshot,
+    build_skills_snapshot,
+    repo_root,
+)
 
 pytestmark = pytest.mark.offline
 
@@ -66,7 +73,23 @@ def test_repo_root_falls_back_to_checkout_without_workspaces_catalog(
     monkeypatch.setattr("skills_provider._REPO_DEFAULT", checkout)
     assert repo_root() == checkout.resolve()
 _MODERN = "2026-07-28"
-_PILOT = frozenset({"agent-bus-discipline", "mission-operator", "orchestration-lanes"})
+_LIFE_PUBLISHED = frozenset(
+    {"agent-bus-discipline", "mission-operator", "orchestration-lanes"}
+)
+_CODE_PUBLISHED = frozenset(
+    {
+        "agent-bus-discipline",
+        "mission-operator",
+        "orchestration-lanes",
+        "conductor",
+        "handoff-packet-authoring",
+    }
+)
+
+
+def _published_slugs(mount: str) -> frozenset[str]:
+    catalog = load_skill_catalog(repo_root=REPO_ROOT, validate_sot=True)
+    return publish_set(catalog, mount)
 _DELIVERY_ROW = {
     "surface_class": "life_local",
     "mcp_surface_required": "none",
@@ -166,24 +189,45 @@ def http_client(dual_app):
         yield client
 
 
-def test_v1_life_declares_skills_code_does_not(http_client: TestClient) -> None:
+def test_v1_both_mounts_declare_skills_with_directory_read_off(
+    http_client: TestClient,
+) -> None:
     life = _post_rpc(http_client, MCP_LIFE_PATH, "server/discover")
     code = _post_rpc(http_client, MCP_CODE_PATH, "server/discover", req_id=2)
     life_ext = (life.get("capabilities") or {}).get("extensions") or {}
     code_ext = (code.get("capabilities") or {}).get("extensions") or {}
     assert SKILLS_EXTENSION_ID in life_ext
-    assert SKILLS_EXTENSION_ID not in code_ext
+    assert SKILLS_EXTENSION_ID in code_ext
     assert "resources" in (life.get("capabilities") or {})
-    skills_settings = life_ext[SKILLS_EXTENSION_ID]
-    assert isinstance(skills_settings, dict)
-    assert skills_settings.get("directoryRead", False) is False
+    assert "resources" in (code.get("capabilities") or {})
+    for ext in (life_ext, code_ext):
+        skills_settings = ext[SKILLS_EXTENSION_ID]
+        assert isinstance(skills_settings, dict)
+        assert skills_settings.get("directoryRead", False) is False
+
+
+def test_v1_publish_sets_match_catalog(http_client: TestClient) -> None:
+    assert _published_slugs(MCP_LIFE_MOUNT) == _LIFE_PUBLISHED
+    assert _published_slugs(MCP_CODE_MOUNT) == _CODE_PUBLISHED
+    for mount, expected in (
+        (MCP_LIFE_PATH, _LIFE_PUBLISHED),
+        (MCP_CODE_PATH, _CODE_PUBLISHED),
+    ):
+        result = _post_rpc(
+            http_client,
+            mount,
+            "skills/list",
+            req_id=10 if mount == MCP_LIFE_PATH else 11,
+        )
+        uris = {row["uri"] for row in result["skills"]}
+        assert uris == {f"skill://{slug}/SKILL.md" for slug in expected}
 
 
 def test_v3_skills_list_pilot_uris_and_frontmatter(http_client: TestClient) -> None:
     result = _post_rpc(http_client, MCP_LIFE_PATH, "skills/list", req_id=3)
     listed = result["skills"]
     uris = {row["uri"] for row in listed}
-    expected_uris = {f"skill://{slug}/SKILL.md" for slug in _PILOT}
+    expected_uris = {f"skill://{slug}/SKILL.md" for slug in _LIFE_PUBLISHED}
     assert uris == expected_uris
     for row in listed:
         slug = row["uri"].removeprefix("skill://").removesuffix("/SKILL.md")
@@ -224,6 +268,66 @@ def test_v5_mcp_bytes_equal_loader() -> None:
     for slug, skill in snapshot.skills.items():
         loader = load_delivery_package(REPO_ROOT, slug)
         assert skill.files["SKILL.md"] == loader["SKILL.md"]
+
+
+def _write_cursor_skill_sot(tmp_path: Path, slug: str) -> Path:
+    path = tmp_path / ".cursor" / "skills" / slug / "SKILL.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"---\nname: {slug}\ndescription: Test skill {slug}.\n---\n# Body\n\nContent.\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_mount_isolation_code_surface_not_on_life(tmp_path: Path) -> None:
+    _write_catalog(
+        tmp_path,
+        {
+            "on-life": {
+                "surface_class": "life_local",
+                "mcp_surface_required": "none",
+                "mcp_skills_delivery": True,
+            },
+            "code-only": {
+                "surface_class": "cursor_only",
+                "mcp_surface_required": "code",
+                "mcp_skills_delivery": True,
+            },
+        },
+    )
+    _write_skill_sot(tmp_path, "on-life")
+    _write_cursor_skill_sot(tmp_path, "code-only")
+    life = build_skills_snapshot(tmp_path, MCP_LIFE_MOUNT)
+    code = build_skills_snapshot(tmp_path, MCP_CODE_MOUNT)
+    assert set(life.skills) == {"on-life"}
+    assert set(code.skills) == {"on-life", "code-only"}
+
+
+def test_mount_isolation_life_delivery_skills_on_both_mounts(
+    http_client: TestClient,
+) -> None:
+    life = _post_rpc(http_client, MCP_LIFE_PATH, "skills/list", req_id=30)
+    code = _post_rpc(http_client, MCP_CODE_PATH, "skills/list", req_id=31)
+    life_uris = {row["uri"] for row in life["skills"]}
+    code_uris = {row["uri"] for row in code["skills"]}
+    for slug in _LIFE_PUBLISHED:
+        uri = f"skill://{slug}/SKILL.md"
+        assert uri in life_uris
+        assert uri in code_uris
+    code_list = _post_rpc(http_client, MCP_CODE_PATH, "skills/list", req_id=32)
+    life_only_on_code = {
+        row["uri"]
+        for row in code_list["skills"]
+        if row["uri"] == "skill://conductor/SKILL.md"
+        or row["uri"] == "skill://handoff-packet-authoring/SKILL.md"
+    }
+    assert life_only_on_code == {
+        "skill://conductor/SKILL.md",
+        "skill://handoff-packet-authoring/SKILL.md",
+    }
+    life_list = _post_rpc(http_client, MCP_LIFE_PATH, "skills/list", req_id=33)
+    assert "skill://conductor/SKILL.md" not in {r["uri"] for r in life_list["skills"]}
 
 
 def test_v6_unknown_uris_fail_closed(http_client: TestClient) -> None:

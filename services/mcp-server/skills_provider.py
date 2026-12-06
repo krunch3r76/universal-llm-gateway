@@ -1,4 +1,4 @@
-"""Life-mount MCP Skills extension (SEP-2640) — catalog-derived publish set only."""
+"""MCP Skills extension (SEP-2640) — catalog-derived publish set per mount."""
 
 from __future__ import annotations
 
@@ -20,7 +20,8 @@ from universal_logging import get_logger
 
 logger = get_logger(__name__)
 
-_LIFE_MOUNT = "/mcp/life"
+MCP_LIFE_MOUNT = "/mcp/life"
+MCP_CODE_MOUNT = "/mcp/code"
 _REPO_DEFAULT = Path(__file__).resolve().parent.parent.parent
 _EMPTY_SNAPSHOT_ID = hashlib.sha256(b"").hexdigest()
 
@@ -30,12 +31,16 @@ def _skills_catalog_path(root: Path) -> Path:
 
 
 @dataclass(frozen=True, slots=True)
-class LifeSkillsSnapshot:
+class SkillsSnapshot:
     """Immutable in-process skills publish snapshot (S-3)."""
 
     skills: dict[str, Skill]
     exclusions: tuple[str, ...]
     snapshot_id: str
+
+
+# Back-compat alias for tests and imports.
+LifeSkillsSnapshot = SkillsSnapshot
 
 
 def repo_root() -> Path:
@@ -136,18 +141,19 @@ def _snapshot_id(skills: dict[str, Skill]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def build_life_skills_snapshot(
+def build_skills_snapshot(
     repo: Path,
+    mount: str,
     *,
     catalog: SkillCatalog | None = None,
-) -> LifeSkillsSnapshot:
-    """Build the life publish snapshot; per-slug failures are exclusions only (S-15)."""
+) -> SkillsSnapshot:
+    """Build a mount publish snapshot; per-slug failures are exclusions only (S-15)."""
     cat = catalog or load_skill_catalog(
         path=repo / "config" / "skills.yaml",
         repo_root=repo,
         validate_sot=False,
     )
-    slugs = publish_set(cat, _LIFE_MOUNT)
+    slugs = publish_set(cat, mount)
     skills: dict[str, Skill] = {}
     exclusions: list[str] = []
 
@@ -191,22 +197,33 @@ def build_life_skills_snapshot(
             continue
         skills[slug] = skill
 
-    return LifeSkillsSnapshot(
+    return SkillsSnapshot(
         skills=skills,
         exclusions=tuple(exclusions),
         snapshot_id=_snapshot_id(skills) if skills else _EMPTY_SNAPSHOT_ID,
     )
 
 
+def build_life_skills_snapshot(
+    repo: Path,
+    *,
+    catalog: SkillCatalog | None = None,
+) -> LifeSkillsSnapshot:
+    """Thin wrapper for the life mount publish snapshot."""
+    return build_skills_snapshot(repo, MCP_LIFE_MOUNT, catalog=catalog)
+
+
 def _attach_provider(mcp: FastMCP, skills: dict[str, Skill]) -> None:
     mcp.add_provider(SkillCatalogProvider(skills))
 
 
-def register_life_skills_provider(mcp: FastMCP, repo: Path | None = None) -> str:
-    """Register ``SkillCatalogProvider`` on the life server; return ``snapshot_id``."""
+def register_skills_provider(
+    mcp: FastMCP, mount: str, repo: Path | None = None
+) -> str:
+    """Register ``SkillCatalogProvider`` on a surface server; return ``snapshot_id``."""
     root = (repo or repo_root()).resolve()
     try:
-        snapshot = build_life_skills_snapshot(root)
+        snapshot = build_skills_snapshot(root, mount)
     except Exception as exc:
         logger.error("mcp.skills.publish.failed %s", exc)
         try:
@@ -227,9 +244,14 @@ def register_life_skills_provider(mcp: FastMCP, repo: Path | None = None) -> str
         return _EMPTY_SNAPSHOT_ID
     logger.info(
         "mcp.skills.publish mount=%s snapshot_id=%s skills=%d exclusions=%d",
-        _LIFE_MOUNT,
+        mount,
         snapshot.snapshot_id,
         len(snapshot.skills),
         len(snapshot.exclusions),
     )
     return snapshot.snapshot_id
+
+
+def register_life_skills_provider(mcp: FastMCP, repo: Path | None = None) -> str:
+    """Register the life-mount skills provider."""
+    return register_skills_provider(mcp, MCP_LIFE_MOUNT, repo)
