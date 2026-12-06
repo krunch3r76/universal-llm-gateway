@@ -5,19 +5,22 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import MagicMock
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
 from universal_event_bus import Event
 
 from services.git_integration_worker import cursor_home
+from services.git_integration_worker.admission import WorkAdmissionController
 from services.git_integration_worker.app import create_app
 from services.git_integration_worker.cursor_dispatch_ledger import (
     CursorDispatchLedger,
     _connect,
 )
 from services.git_integration_worker.cursor_home import dispatch_home_path
+from services.git_integration_worker.cursor_sdk_closeout import SdkRunOutcome
 from services.git_integration_worker.cursor_sdk_events import FrontierSdkWorkerResumed
 from services.git_integration_worker.cursor_sdk_resume import (
     ResumeRunModelReadbackMismatch,
@@ -50,7 +53,10 @@ from services.git_integration_worker.cursor_sdk_worktree_registry import (
     register_dispatch_worktree,
     touch_lane_worktree_dispatch,
 )
-from services.git_integration_worker.models.cursor_api import CursorDispatchRequest
+from services.git_integration_worker.models.cursor_api import (
+    CursorDispatchRequest,
+    CursorDispatchResponse,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -72,6 +78,139 @@ def _req(**overrides: object) -> CursorDispatchRequest:
     }
     base.update(overrides)
     return CursorDispatchRequest(**base)
+
+
+def _fake_repo_venv(tmp_path: Path) -> Path:
+    venv = tmp_path / "repo-venv"
+    bindir = venv / "bin"
+    bindir.mkdir(parents=True)
+    for exe in ("python", "pytest", "ruff"):
+        (bindir / exe).touch()
+    return venv
+
+
+def _admit_running_dispatch(dispatch_id: str) -> None:
+    ledger = CursorDispatchLedger.instance()
+    req = _req(dispatch_id=dispatch_id)
+    fp = ledger.fingerprint(req)
+    ledger.admit(
+        req=req,
+        fingerprint=fp,
+        execution_id=req.execution_id,
+        caller_agent=None,
+        resolved_model="composer-2.5",
+        admission=CursorDispatchResponse(
+            admitted=True,
+            dispatch_id=dispatch_id,
+            thread_id=req.thread_id,
+            model_id="composer-2.5",
+        ),
+    )
+    with ledger._connect() as conn:
+        conn.execute(
+            "UPDATE cursor_sdk_dispatches SET status=? WHERE dispatch_id=?",
+            ("running", dispatch_id),
+        )
+
+
+def _install_fake_bridge_run_sdk_sync(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    *,
+    result_model: object = None,
+) -> Any:
+    from cursor_sdk.types import AgentOptions, ModelSelection
+
+    from services.git_integration_worker.cursor_sdk_stream_capture import StreamCapture
+    from services.git_integration_worker.routes import cursor_sdk as route_mod
+
+    repo_venv = _fake_repo_venv(tmp_path)
+    dispatch_home = tmp_path / "dispatch-home"
+    dispatch_home.mkdir(parents=True, exist_ok=True)
+    default_model = ModelSelection(id="grok-4.5", params=[])
+    monkeypatch.setattr(route_mod, "resolve_repo_venv", lambda **_: repo_venv)
+
+    def _fake_launch_bridge(*_args: object, **_kwargs: object) -> MagicMock:
+        class _Run:
+            def stream(self) -> object:
+                return iter([])
+
+            def wait(self) -> MagicMock:
+                return MagicMock(
+                    result="ok",
+                    status="finished",
+                    duration_ms=100,
+                    model=result_model,
+                )
+
+            def conversation(self) -> list[object]:
+                return []
+
+        class _Agent:
+            id = "agent-1"
+
+            def send(self, _prompt: str) -> _Run:
+                return _Run()
+
+            def list_artifacts(self) -> list[str]:
+                return []
+
+        client = MagicMock()
+        client.create_agent.return_value = _Agent()
+        client.close = MagicMock()
+        return client
+
+    monkeypatch.setattr(
+        route_mod, "setup_cursor_dispatch_home", lambda _did, **_: dispatch_home
+    )
+    monkeypatch.setattr(route_mod, "validate_dispatch_context", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        route_mod, "resolve_cursor", lambda _mid: MagicMock(model_id="composer-2.5")
+    )
+    monkeypatch.setattr(
+        route_mod, "build_model_selection", lambda _cfg, _ov: default_model
+    )
+    monkeypatch.setattr(
+        route_mod,
+        "build_agent_options",
+        lambda *_a, **_k: AgentOptions(
+            agent_id="agent-test", model=default_model, local=True
+        ),
+    )
+    monkeypatch.setattr(route_mod, "launch_sdk_bridge", _fake_launch_bridge)
+    monkeypatch.setattr(route_mod, "_start_heartbeat", lambda **_kw: (MagicMock(), MagicMock()))
+    monkeypatch.setattr(
+        route_mod,
+        "observe_run_stream",
+        lambda *_a, **_k: StreamCapture(tool_calls=()),
+    )
+    monkeypatch.setattr(route_mod, "capture_local_get_usage", lambda _agent: None)
+    monkeypatch.setattr(
+        route_mod,
+        "finalize_dispatch_usage",
+        lambda *_a, **_k: MagicMock(
+            usage=None, usage_capture_status="missing", usage_total_derived=False
+        ),
+    )
+    monkeypatch.setattr(route_mod, "persist_dispatch_usage", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        route_mod,
+        "read_post_wait_snapshot",
+        lambda **_kw: MagicMock(conversation=[], artifact_paths=(), sdk_git=None),
+    )
+    monkeypatch.setattr(
+        route_mod, "release_or_restore_for_child_sync", lambda *_a, **_k: None
+    )
+    return route_mod
+
+
+def _work_controller() -> WorkAdmissionController:
+    return WorkAdmissionController(
+        ledger=CursorDispatchLedger.instance(),
+        worker_id="resume-readback-test",
+        pid=0,
+        worker_started_at="2026-12-06T00:00:00Z",
+    )
 
 
 def _insert_parent_row(
@@ -1032,6 +1171,161 @@ def test_emit_run_model_readback_mismatch_event(monkeypatch: pytest.MonkeyPatch)
         execution_id="e1",
     )
     assert captured[0].payload == mismatch.payload
+
+
+def test_run_sdk_sync_completes_when_model_readback_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from services.git_integration_worker.routes.cursor_sdk import SdkRunAbortedError
+    from services.git_integration_worker.tests.conftest import _ctx
+
+    route_mod = _install_fake_bridge_run_sdk_sync(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        route_mod,
+        "build_run_model_readback_fields",
+        lambda **_kw: (_ for _ in ()).throw(RuntimeError("readback boom")),
+    )
+    dispatch_id = "readback-abort-guard"
+    _admit_running_dispatch(dispatch_id)
+    outcome = route_mod._run_sdk_sync(
+        ctx=_ctx(
+            route_mod._CONFIG.source_repo,
+            dispatch_id=dispatch_id,
+            thread_id="thread-resume",
+            dispatch_workspace=route_mod._CONFIG.dispatch_workspace,
+        ),
+        prompt="hello",
+        config_model_id="cursor/composer-2.5",
+        selection_overrides=None,
+        resolved_model="composer-2.5",
+        gate_loop=MagicMock(),
+    )
+    assert isinstance(outcome, SdkRunOutcome)
+    assert not isinstance(outcome, SdkRunAbortedError)
+    assert outcome.status == "finished"
+
+
+def test_run_sdk_sync_writes_model_readback_to_record_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from cursor_sdk.types import ModelSelection
+
+    from services.git_integration_worker.tests.conftest import _ctx
+
+    observed = ModelSelection(id="grok-4.5", params=[])
+    route_mod = _install_fake_bridge_run_sdk_sync(
+        monkeypatch, tmp_path, result_model=observed
+    )
+    dispatch_id = "readback-record-disp"
+    _admit_running_dispatch(dispatch_id)
+    route_mod._run_sdk_sync(
+        ctx=_ctx(
+            route_mod._CONFIG.source_repo,
+            dispatch_id=dispatch_id,
+            thread_id="thread-resume",
+            dispatch_workspace=route_mod._CONFIG.dispatch_workspace,
+        ),
+        prompt="hello",
+        config_model_id="cursor/composer-2.5",
+        selection_overrides=None,
+        resolved_model="composer-2.5",
+        gate_loop=MagicMock(),
+    )
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT record_json FROM cursor_sdk_dispatches WHERE dispatch_id=?",
+            (dispatch_id,),
+        ).fetchone()
+    assert row is not None
+    data = json.loads(row["record_json"])
+    assert data["model_requested"] == {"id": "grok-4.5", "params": []}
+    assert data["model_observed"] == {"id": "grok-4.5", "params": []}
+    assert data["model_observed_source"] == "sdk:RunResult.model"
+
+
+@pytest.mark.asyncio
+async def test_deliver_sdk_closeout_survives_record_readback_load_raise(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from implement_admission.spec import CloseoutStatus
+
+    from services.git_integration_worker.cursor_sdk_closeout.closeout_records import (
+        CloseoutDelivery,
+    )
+    from services.git_integration_worker.routes import cursor_sdk as route_mod
+
+    dispatch_id = "closeout-readback-disp"
+    _admit_running_dispatch(dispatch_id)
+    req = _req(dispatch_id=dispatch_id, execution_id=f"exec-{dispatch_id}")
+
+    async def _prep(**_kw: Any) -> CloseoutDelivery:
+        return CloseoutDelivery(
+            body=json.dumps({"schema_version": 1, "status": "complete"}),
+            sidecar_ref="cortex://notes/example.md",
+            sidecar_path=tmp_path / "sidecar.md",
+            full_result_bytes=20,
+            closeout_status=CloseoutStatus.COMPLETE,
+        )
+
+    monkeypatch.setattr(route_mod, "prepare_closeout_delivery_async", _prep)
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_sdk_closeout.conductor_closeout_pager."
+        "page_conductor_silence",
+        AsyncMock(),
+    )
+    monkeypatch.setattr(route_mod, "emit_implement_closeout_trigger", AsyncMock())
+    monkeypatch.setattr(
+        CursorDispatchLedger,
+        "read_wt_baseline",
+        lambda self, **_kw: {"files": {}, "codes": {}},
+    )
+    monkeypatch.setattr(
+        route_mod, "release_or_restore_for_child", AsyncMock(return_value="released")
+    )
+    monkeypatch.setattr(route_mod, "maybe_prune_worktree_on_terminal", lambda **_kw: None)
+    monkeypatch.setattr(route_mod, "_promote_queued_for_lease", AsyncMock())
+    monkeypatch.setattr(route_mod, "merge_conductor_closeout_hop_authority", lambda **_k: None)
+    monkeypatch.setattr(route_mod, "_terminate_link", AsyncMock())
+    monkeypatch.setattr(route_mod, "emit_sdk_worker_completed", lambda **_k: None)
+
+    load_calls = {"n": 0}
+
+    def _boom_first_merge_load(**_kw: object) -> str:
+        load_calls["n"] += 1
+        if load_calls["n"] == 1:
+            raise RuntimeError("record load boom")
+        return "{}"
+
+    monkeypatch.setattr(
+        route_mod, "_load_dispatch_record_json_sync", _boom_first_merge_load
+    )
+
+    bus = AsyncMock()
+    bus.reply = AsyncMock(return_value=MagicMock(status_code=201, body={"turn_number": 1}))
+
+    await route_mod._deliver_sdk_closeout(
+        req=req,
+        source_repo=tmp_path / "repo",
+        outcome=SdkRunOutcome(
+            body="status: complete\n",
+            status="finished",
+            duration_ms=1,
+            tool_call_count=0,
+        ),
+        degraded_reason=None,
+        bus=bus,
+        reply_to="dispatch",
+        work_item_ref=None,
+        controller=_work_controller(),
+    )
+    bus.reply.assert_awaited()
+    with _connect() as conn:
+        row = conn.execute(
+            "SELECT status FROM cursor_sdk_dispatches WHERE dispatch_id=?",
+            (dispatch_id,),
+        ).fetchone()
+    assert row is not None
+    assert row["status"] == "completed"
 
 
 def test_resume_of_unprobed_model_refused_at_admit(

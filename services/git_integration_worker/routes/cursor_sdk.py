@@ -1717,17 +1717,23 @@ def _run_sdk_sync(
                 density_harness=stream_tool_hooks,
             )
             result = run.wait()
-            model_readback = build_run_model_readback_fields(
-                agent_options=agent_options,
-                result=result,
-            )
-            persist_run_progress(ctx.dispatch_id, model_readback)
-            emit_run_model_readback_mismatch_event(
-                dispatch_id=ctx.dispatch_id,
-                thread_id=ctx.thread_id,
-                readback=model_readback,
-                execution_id=execution_id,
-            )
+            try:
+                model_readback = build_run_model_readback_fields(
+                    agent_options=agent_options,
+                    result=result,
+                )
+                persist_run_progress(ctx.dispatch_id, model_readback)
+                emit_run_model_readback_mismatch_event(
+                    dispatch_id=ctx.dispatch_id,
+                    thread_id=ctx.thread_id,
+                    readback=model_readback,
+                    execution_id=execution_id,
+                )
+            except Exception:
+                logger.exception(
+                    "cursor sdk run model readback failed dispatch_id=%s",
+                    ctx.dispatch_id,
+                )
             usage_record = finalize_dispatch_usage(
                 stream_capture, run=run, result=result
             )
@@ -2692,35 +2698,41 @@ async def _deliver_sdk_closeout(
         worktree_isolated=worktree_isolated,
         resolved_model=req.model,
     )
-    record_json_raw = await asyncio.to_thread(
-        _load_dispatch_record_json_sync, dispatch_id=req.dispatch_id
-    )
-    if record_json_raw:
-        try:
-            record_data = json.loads(record_json_raw)
-        except json.JSONDecodeError:
-            record_data = {}
-        if isinstance(record_data, dict):
-            readback = model_readback_from_record(record_data)
-            if readback is not None:
-                merged_body = merge_model_readback_into_closeout_body(
-                    delivery.body,
-                    model_requested=readback["model_requested"],
-                    model_observed=readback["model_observed"],
-                    model_observed_source=str(readback["model_observed_source"]),
-                )
-                if merged_body != delivery.body:
-                    from services.git_integration_worker.cursor_sdk_closeout.closeout_records import (
-                        CloseoutDelivery,
+    try:
+        record_json_raw = await asyncio.to_thread(
+            _load_dispatch_record_json_sync, dispatch_id=req.dispatch_id
+        )
+        if record_json_raw:
+            try:
+                record_data = json.loads(record_json_raw)
+            except json.JSONDecodeError:
+                record_data = {}
+            if isinstance(record_data, dict):
+                readback = model_readback_from_record(record_data)
+                if readback is not None:
+                    merged_body = merge_model_readback_into_closeout_body(
+                        delivery.body,
+                        model_requested=readback["model_requested"],
+                        model_observed=readback["model_observed"],
+                        model_observed_source=str(readback["model_observed_source"]),
                     )
+                    if merged_body != delivery.body:
+                        from services.git_integration_worker.cursor_sdk_closeout.closeout_records import (
+                            CloseoutDelivery,
+                        )
 
-                    delivery = CloseoutDelivery(
-                        body=merged_body,
-                        sidecar_ref=delivery.sidecar_ref,
-                        sidecar_path=delivery.sidecar_path,
-                        full_result_bytes=len(merged_body.encode("utf-8")),
-                        closeout_status=delivery.closeout_status,
-                    )
+                        delivery = CloseoutDelivery(
+                            body=merged_body,
+                            sidecar_ref=delivery.sidecar_ref,
+                            sidecar_path=delivery.sidecar_path,
+                            full_result_bytes=len(merged_body.encode("utf-8")),
+                            closeout_status=delivery.closeout_status,
+                        )
+    except Exception:
+        logger.exception(
+            "cursor sdk closeout model readback merge failed dispatch_id=%s",
+            req.dispatch_id,
+        )
     from services.git_integration_worker.cursor_sdk_closeout.liaison_successor_checkout import (
         apply_liaison_successor_checkout_refusal,
     )
