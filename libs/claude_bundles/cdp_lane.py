@@ -477,19 +477,19 @@ def verified_stop(
     import logging
     import os
 
-    from claude_bundles.cdp_registry import lifecycle as _lifecycle
+    from claude_bundles.cdp_registry.registry_module import registry_package
 
     log = logging.getLogger("cdp_registry")
     port = row.get("port")
     pid = row.get("chrome_pid")
     if os.environ.get("ULG_CDP_VERIFIED_STOP", "1") == "0":
         if isinstance(port, int):
-            _lifecycle.registry_package()._kill_listener(port)
+            registry_package()._kill_listener(port)
         return "legacy"
     stored = row.get("root_starttime_ticks")
     if stored is None:
         if isinstance(port, int):
-            _lifecycle.registry_package()._kill_listener(port)
+            registry_package()._kill_listener(port)
         return "legacy"
     if isinstance(pid, int) and pid <= 1:
         log.warning(
