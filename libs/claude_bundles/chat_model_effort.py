@@ -34,11 +34,19 @@ from claude_bundles.chat_model_match import (
     match_effort_qualified_radio,
     parse_model_request,
 )
+from claude_bundles.chat_picker_poll import (
+    PICKER_MENU_OPEN_MAX_CLICKS,
+    PICKER_POLL_INTERVAL_MS,
+    PICKER_STEP_DEADLINE_MS,
+    build_step_failure_evidence,
+    chat_dropdown_trigger_evidence,
+    poll_step,
+)
 from claude_bundles.compose_chip_probe import collect_effort_candidates
 
 _EFFORT_ROW = re.compile(r"\bEffort\b", re.I)
 _EFFORT_TRIGGER_RETRIES = 3
-_EFFORT_TRIGGER_POLL_MS = 400
+_EFFORT_TRIGGER_POLL_MS = PICKER_POLL_INTERVAL_MS
 
 
 def _effort_option_pattern(label: str) -> re.Pattern[str]:
@@ -55,25 +63,32 @@ async def _count(locator) -> int:
     return int(await locator.count()) if locator is not None else 0
 
 
+async def _find_effort_trigger(page):
+    testid = page.locator('[data-testid="effort-menu-trigger"]')
+    if await _count(testid):
+        return testid, "testid"
+    row = page.locator("[role=menuitem]").filter(has_text=_EFFORT_ROW)
+    if await _count(row):
+        return row, "menuitem"
+    named = page.get_by_role("menuitem", name=_EFFORT_ROW)
+    if await _count(named):
+        return named, "menuitem-name"
+    return None, None
+
+
 async def _effort_trigger(page):
     """Legacy testid, else the Cowork/Chat ``Effort`` menuitem (a:31119).
 
-    Polls briefly (a:31333) — on a freshly re-opened picker the flyout
-    trigger row can mount a beat after the family radios do, the same class
-    of render race ``chat_model_select._open_picker`` already retries for.
+    Polls until deadline — flyout trigger row can mount after family radios.
     """
-    for attempt in range(_EFFORT_TRIGGER_RETRIES):
-        testid = page.locator('[data-testid="effort-menu-trigger"]')
-        if await _count(testid):
-            return testid, "testid"
-        row = page.locator("[role=menuitem]").filter(has_text=_EFFORT_ROW)
-        if await _count(row):
-            return row, "menuitem"
-        named = page.get_by_role("menuitem", name=_EFFORT_ROW)
-        if await _count(named):
-            return named, "menuitem-name"
-        if attempt < _EFFORT_TRIGGER_RETRIES - 1:
-            await page.wait_for_timeout(_EFFORT_TRIGGER_POLL_MS)
+    import time
+
+    start = time.monotonic()
+    while (time.monotonic() - start) * 1000 < PICKER_STEP_DEADLINE_MS:
+        found = await _find_effort_trigger(page)
+        if found[0] is not None:
+            return found
+        await page.wait_for_timeout(_EFFORT_TRIGGER_POLL_MS)
     return None, None
 
 
@@ -137,25 +152,67 @@ async def _open_effort_flyout(page, trigger) -> str | None:
     await _safe_hover(first)
     if await _any_effort_radio_visible(page):
         return "hover"
-    await first.click(force=True)
-    for attempt in range(_EFFORT_TRIGGER_RETRIES):
-        if await _any_effort_radio_visible(page):
-            return "click"
-        if attempt < _EFFORT_TRIGGER_RETRIES - 1:
+
+    async def _radios_visible() -> bool:
+        return await _any_effort_radio_visible(page)
+
+    async def _hover_or_click(attempt: int) -> None:
+        if attempt > 0:
             await _safe_hover(first)
-            await page.wait_for_timeout(_EFFORT_TRIGGER_POLL_MS)
+        await first.click(force=True)
+
+    poll = await poll_step(
+        page,
+        ready=_radios_visible,
+        act=_hover_or_click,
+        deadline_ms=PICKER_STEP_DEADLINE_MS,
+        interval_ms=_EFFORT_TRIGGER_POLL_MS,
+        max_acts=PICKER_MENU_OPEN_MAX_CLICKS,
+    )
+    if poll.ok:
+        return "click"
     return None
 
 
 async def _poll_effort_option(page, key: str, testid: str):
     """Wait for the flyout radio after the Effort flyout is open."""
-    for attempt in range(_EFFORT_TRIGGER_RETRIES):
+    holder: list[tuple[object, str] | None] = [(None, None)]
+
+    async def _ready() -> bool:
         opt, via = await _effort_option(page, key, testid)
         if opt is not None:
-            return opt, via
-        if attempt < _EFFORT_TRIGGER_RETRIES - 1:
-            await page.wait_for_timeout(_EFFORT_TRIGGER_POLL_MS)
+            holder[0] = (opt, via)
+            return True
+        return False
+
+    poll = await poll_step(
+        page,
+        ready=_ready,
+        act=None,
+        max_acts=0,
+        deadline_ms=PICKER_STEP_DEADLINE_MS,
+        interval_ms=_EFFORT_TRIGGER_POLL_MS,
+    )
+    if poll.ok:
+        return holder[0]
     return None, None
+
+
+async def _effort_failure_body(page, *, step: str, extra: dict | None = None) -> dict:
+    from claude_bundles.chat_model_select import current_model_label
+
+    chip = await current_model_label(page)
+    trigger = await chat_dropdown_trigger_evidence(page)
+    evidence = await build_step_failure_evidence(
+        page, chip_label=chip, trigger_evidence=trigger
+    )
+    body: dict = {"ok": False, "step": step}
+    if extra:
+        body.update(extra)
+    body.update(evidence)
+    body.setdefault("elapsed_ms", PICKER_STEP_DEADLINE_MS)
+    body.setdefault("attempts", 0)
+    return body
 
 
 async def set_effort(page, level: str) -> dict:
@@ -172,18 +229,32 @@ async def set_effort(page, level: str) -> dict:
 
     trigger, trigger_via = await _effort_trigger(page)
     if trigger is None:
-        return {"ok": False, "step": "effort_trigger_missing"}
+        return await _effort_failure_body(page, step="effort_trigger_missing")
     flyout_via = await _open_effort_flyout(page, trigger)
     opt, option_via = await _poll_effort_option(page, key, testid)
     if opt is None:
-        return {
-            "ok": False,
-            "step": "effort_option_missing",
-            "testid": testid,
-            "flyout_via": flyout_via,
-        }
+        return await _effort_failure_body(
+            page,
+            step="effort_option_missing",
+            extra={"testid": testid, "flyout_via": flyout_via},
+        )
     await opt.first.click(force=True)
-    await page.wait_for_timeout(800)
+
+    async def _chip_attests() -> bool:
+        from claude_bundles.chat_model_select import current_model_label
+
+        label = (await current_model_label(page)).strip()
+        if not label:
+            return True
+        return _effort_label(key).lower() in label.lower()
+
+    await poll_step(
+        page,
+        ready=_chip_attests,
+        act=None,
+        max_acts=0,
+        deadline_ms=PICKER_STEP_DEADLINE_MS,
+    )
     return {
         "ok": True,
         "step": "effort_set",
