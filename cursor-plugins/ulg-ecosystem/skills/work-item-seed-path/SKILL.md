@@ -80,7 +80,7 @@ Models options; we **block** both for cost — do not pin either.
 
 G2 frame follows up into the live G1 CSE when that CSE ran on ACTIVE.model, and a fresh `team_dispatch` of ACTIVE only when no live G1 CSE exists. `conductor_profile=fable-scarce` does not name a different width model and does not change ACTIVE's model or effort. G2 is not the Other Models pool.
 Other Models quota is not a reason to skip the ACTIVE G1 width seat or to spend T3 Opus as a
-substitute for it. T2/T3 and hop-4 live-checkout Opus still need their **named**
+substitute for it. T2/T3 and the hop-4 live-checkout seat (duty `live_checkout`) still need their **named**
 
 trigger — they are not silent defaults.
 
@@ -224,12 +224,12 @@ Copy **§ S3 Fable generate recipe** (followup vs fresh generate). Staging
 IDE seed path stamps Mode B on the disposition; it does not fire the consult.
 
 **Checkout rung:** fork needs live-checkout verification at file:line depth a CDP seat
-structurally cannot perform ⇒ escalate to `cursor/grok-4.7` `contract=freeform` (hop 4) when the
+structurally cannot perform ⇒ escalate to duty `live_checkout` `{high}` `contract=freeform` (hop 4; currently `resolves: null`) when the
 four-condition trigger in `decision:architecture-bind-escalation-chain` holds
 (`cdp-operator-proxy` § Architecture-bind chain) — **pre-authorized, ¬ operator ping**.
 That trigger picks the **seat**, not a second effort gate; once picked, knobs follow
-the grok card (`effort` through `xhigh`). Announce
-model + effort + why. When that CDP consult is refused or fails (with an eligible host, tab asks open a tab instead of waiting on pool mint), do not wait and do not retry the CDP pool. The conductor chooses at once and records `cdp_fail_route` on the scoreboard: `anthropic`, `nested-grok` (`cursor/grok-4.7` `contract=freeform` `model_knobs={"effort":"xhigh"}`), or `operator` (question and context on the worker thread `to=web-anthropic`, one-line pointer on `parent_thread` `to=web-anthropic`; the operator answers on the worker thread, which `CONSULT_PENDING` watches). That SOT also binds the **mandatory** independent
+the duty (`effort: high`). Announce
+duty + effort + why. When that CDP consult is refused or fails (with an eligible host, tab asks open a tab instead of waiting on pool mint), do not wait and do not retry the CDP pool. The conductor chooses at once and records `cdp_fail_route` on the scoreboard: `anthropic`, `nested-grok` (`cursor/grok-4.7` `contract=freeform` `model_knobs={"effort":"xhigh"}`), or `operator` (question and context on the worker thread `to=web-anthropic`, one-line pointer on `parent_thread` `to=web-anthropic`; the operator answers on the worker thread, which `CONSULT_PENDING` watches). That SOT also binds the **mandatory** independent
 check (`cdp/opus-5.5`; `cdp/fable` only when Kaywan asks — an architecture is not self-ratifiable) and verbatim
 densify. ¬ fork those rules here.
 

@@ -28,7 +28,7 @@ description: Use when a dispatch, verb or hop must drive a web page or an Electr
 
 **Recording limits:** no cookies, tokens, auth headers or message bodies. Key names and shapes only. Screenshots stay on the host; list their paths.
 
-**Seat:** a census is `work.mechanical` duty; let route_policy name the model (the house practice is Composer, used liberally, per `decision:web-automation-specialist-primary`). Give the worker one named leg: the host, the controls in scope, steps 2–7, and the receipt that closes it (the diff plus screenshots). Record its cost: discovery runs cost more than repeats, and the map is what makes repeats cheap.
+**Seat:** a census is `ripieno` duty; let route_policy name the model (the house practice is Composer, used liberally, per `decision:web-automation-specialist-primary`). Give the worker one named leg: the host, the controls in scope, steps 2–7, and the receipt that closes it (the diff plus screenshots). Record its cost: discovery runs cost more than repeats, and the map is what makes repeats cheap.
 
 **This skill maps; it does not drive.** For acting on a page (forms, uploads, checkout, verify-after-mutation) load `web-automation-discipline`.
 

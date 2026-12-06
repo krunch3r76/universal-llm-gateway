@@ -153,7 +153,7 @@ Rule stub: `dispatch-kernel_ulg.mdc` § Hard walls.
 
 | Leg | Model / seat | Contract | Delivers |
 |---|---|---|---|
-| Bind | `cdp/opus-5.5` (`cdp/fable` only when Kaywan asks); live checkout `cursor/grok-4.7` | `none` | Dense packet / spec: `files_expected`, `acceptance_criteria`, invariants — ¬ repo implement |
+| Bind | `cdp/opus-5.5` (`cdp/fable` only when Kaywan asks); live checkout duty `live_checkout` `{high}` `contract=freeform` (currently `resolves: null`) | `none` | Dense packet / spec: `files_expected`, `acceptance_criteria`, invariants — ¬ repo implement |
 | Compose | `seat=cursor-sdk` `model=cursor/composer-2.5` | `implement` \| `pure-mechanical` | Mechanical edits + verify |
 
 ```python
@@ -269,7 +269,7 @@ workspaces→cortex and cite the copy.
 | **Workflow-primary** | A model a standing rule/skill already names as the autonomous default for that need (dispatch-kernel ladder · this skill · `path-sim` · `subagent-strategy`). Omitting `model=` when the harness inherits the session/role default counts as primary. |
 | **Non-primary** | Any other explicit bind — e.g. `gpt-5.6-sol-*`, off-table Task slugs, or a ladder model used for the **wrong** work class (Sol/Opus for mechanical work after judgment closed). |
 
-**Named exceptions** (fire without re-asking; still announce): path-sim **A** → `cursor/grok-4.7` investigate + **`cdp/opus-5.5` bind** (`cdp/fable` when Kaywan asks) · path-sim **Q** / hop-5 → ACTIVE · implement → `cursor/composer-2.5` · CDP trigger → `cdp/opus-5.5` · live checkout → `cursor/grok-4.7` `contract=freeform`.
+**Named exceptions** (fire without re-asking; still announce): path-sim **A** → `cursor/grok-4.7` investigate + **`cdp/opus-5.5` bind** (`cdp/fable` when Kaywan asks) · path-sim **Q** / hop-5 → ACTIVE · implement → `cursor/composer-2.5` · CDP trigger → `cdp/opus-5.5` · live checkout → duty `live_checkout` `{high}` `contract=freeform` (currently `resolves: null`).
 
 **Freeform packet author:** Before composing a freeform packet or freeform prompt
 another seat will act on (`team_dispatch` `contract=freeform`, live-checkout freeform,
@@ -294,7 +294,7 @@ Moved from `dispatch-kernel_ulg.mdc` — read with the rule. This section holds 
 | Mechanical implement | `team_dispatch(..., lane="B", contract=implement, model=cursor/composer-2.5)`. Omit `model=` resolves `cursor/grok-4.7`. Throwaway worktree for every top-level generate, including read-only and plan. `lane="A"` only on scope refusal or an explicit shared-master request | autonomous |
 | Investigate residual · conductor drive | investigate → `cursor/grok-4.7` xhigh; conductor → `cursor/composer-2.5` (`workflows.conductor_drive`). Omitted knobs follow the card. `OPEN FORK:` only | autonomous |
 | Greater reasoning / independent check | **ACTIVE** width (not top rung) · **`cdp/opus-5.5`** bind/review — announce `CDP: <trigger> — <why>`, proceed | autonomous on trigger |
-| Live checkout | `cursor/grok-4.7` `contract=freeform` on cursor-sdk | autonomous |
+| Live checkout | duty `live_checkout` `{high}` `contract=freeform` on cursor-sdk (currently `resolves: null`) | autonomous |
 
 Hop-successor history: `decision:maestro-hop-model-fable`. CDP fail steps: `cdp-operator-proxy` 2b. Doctrine: `decision:operator-request-front-door` · `decision:gate-independence-not-human-ness` · `decision:cursor-non-primary-model-operator-gate` · `anthropic-dispatch-authorization_ws.mdc`.
 
@@ -314,12 +314,12 @@ guidance that table has no room for — the two are read together.
 | Wait for Opus to ratify a shape cursor already built and verified | Inform Opus executed; continue on tick |
 | Park on the operator for `manage` / `charter_reload` / git-tracked implement | Seat executes or implements autonomous recovery; `charter_reload` = loop bounce only |
 | Treat every consult as operator-gated | CDP consult is **autonomous** under the dispatch-kernel CDP trigger |
-| Skip CDP and go straight to human on judgment forks | `cursor/grok-4.7` checkout, then `cdp/opus-5.5`; human only on an operator-only gate |
+| Skip CDP and go straight to human on judgment forks | duty `live_checkout`, then `cdp/opus-5.5`; human only on an operator-only gate |
 | CDP consult refused or failed → wait, retry the CDP pool, or Cowork Ask | Conductor chooses `cdp_fail_route` at once: `anthropic`, `nested-grok` (`cursor/grok-4.7` effort xhigh), or `operator` (worker + `parent_thread` → web-anthropic). Record on scoreboard (`cdp-operator-proxy` 2b) |
 | Treat a cursor Claude seat as ladder-top | `anthropic/claude-sonnet-5-5` binds; `cursor/composer-2.5` holds the checkout |
 | `cdp/opus-5.5` ratifies its own output at the same tier | Escalate that artifact to **Fable** (2b) — weight-class independence |
 | Treat any two Anthropic seats as self-review and skip straight to GPT | Opus→**Fable** is a genuine check; 2b precedes explicit Other Models (2c) |
-| A second-pool cursor model as the next binder | After `anthropic/claude-sonnet-5-5`, the checkout seat is `cursor/composer-2.5` |
+| A second-pool cursor model as the next binder | After `anthropic/claude-sonnet-5-5`, the cursor-sdk fallback is `cursor/composer-2.5` |
 | Pin `cursor/claude-fable-5` or `cursor/claude-fable-5-1` because Fable is wanted, with no operator availability statement | Standing default stays off that pin. Operator-named availability wins (§ Cursor-sdk generate shape). `anthropic/claude-fable-5-1` only when Kaywan asks. `cdp/fable-5.1` is dramaturg consult only. |
 | Rebind a hollow ~5s Fable SDK turn by swapping the effort knob | History a:32403. Operator-named availability still wins (§ Cursor-sdk generate shape). |
 | A bare second-pool slug on a code-lane bind | `seat=cursor-sdk` + `model=cursor/grok-4.7` |
@@ -335,7 +335,7 @@ Rationale for the independence axis (weight class vs family, self-review definit
 | Anthropic consult / binder / R-admit (fallback) | **`team_dispatch(model=anthropic/claude-sonnet-5-5)`** (`anthropic/*` fallback when no CDP host) + `cortex://` staging |
 | CDP consult / binder / critic default | **`team_dispatch(model=cdp/opus-5.5)`** (`impresario.critic`) + `cortex://` staging |
 | IF6 / satellite-direct submit | **CLI** — `scripts/cortex/claude-ai-sync-jupiter project-ask`. Operator-proxy: `team_dispatch(model=cdp/…, purpose=operator-proxy, contract=freeform)`. Warm paste: `cse_session(op=followup)` |
-| Live checkout | `cursor/grok-4.7` |
+| Live checkout | duty `live_checkout` `{high}` `contract=freeform` (currently `resolves: null`) |
 
 
 Rule: `anthropic-dispatch-authorization_ulg.mdc`. Standing critic is `impresario.critic` (`cdp/opus-5.5`). Operator-named `cursor/claude-fable-5{,-1}` follows § Cursor-sdk generate shape.

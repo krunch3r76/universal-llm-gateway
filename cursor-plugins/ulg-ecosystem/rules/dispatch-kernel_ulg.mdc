@@ -22,7 +22,7 @@ apply_tier: required_gate
 - **Mechanical implement:** `lane="B"` `contract=implement` `model=cursor/composer-2.5` (omit `model=` ⇒ `workflows.mechanical_implement`, same model); throwaway worktree per top-level generate; `lane="A"` only on scope refusal ∨ explicit shared-master request. Autonomous.
 - **Omit-model:** investigate = `cursor/grok-4.7` (`workflows.investigate`); judgment contracts = `workflows.auto_judgment` (grok); conductor = `cursor/composer-2.5` (`workflows.conductor_drive`), effort `contract_effort.conductor` (low). `OPEN FORK:` only. Autonomous.
 - **Independent check:** width-seat critic **`cdp/opus-5.5`** (`impresario.critic`, the critic default). CDP vs `anthropic/*`: consult-routing § CDP transport. `¬CDP host ⇒ cdp_fail_route=anthropic ∧ dispatch(anthropic/claude-sonnet-5-5)`.
-- **Live checkout:** `cursor/grok-4.7` `contract=freeform` on cursor-sdk (explicit file:line pin, ¬ the omit-model default).
+- **Live checkout:** duty `live_checkout` `{high}` `contract=freeform` on cursor-sdk (explicit file:line pin, ¬ the omit-model default; currently `resolves: null`).
 - **Binder:** `cdp/opus-5.5` → `cdp/fable` (consult only) → **`anthropic/*` fallback** (`allowed_critics`; `anthropic/claude-fable-5-1` only when Kaywan asks). `seat_unsure ⇒ consult(independent_binder)`; `binder_unsure ⇒ human`. `fail(cdp/ admit) ⇒ ¬wait ∧ ¬retry`; `cdp_fail_route ∈ {anthropic, nested-grok, operator (worker + parent_thread → web-anthropic)}`. ¬ Cowork Ask.
 
 detail: skill `consult-routing` § Dispatch kernel.
