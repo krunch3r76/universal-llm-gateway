@@ -315,6 +315,13 @@ def _assemble_closeout_delivery(
         not_invoked_marker = "degraded:native_subagent_guard_not_invoked"
         if not_invoked_marker not in closeout_deviations:
             closeout_deviations.append(not_invoked_marker)
+    if (
+        native_helper_enforcement_configured is not None
+        and native_helper_enforcement_configured != "enforced"
+    ):
+        unenforced_marker = "degraded:native_subagent_guard_unenforced"
+        if unenforced_marker not in closeout_deviations:
+            closeout_deviations.append(unenforced_marker)
     resolved_sdk_mode = sdk_mode_for_dispatch(dispatch_id)
     body = implement_body.build_implement_closeout_body(
         dispatch_id=dispatch_id,

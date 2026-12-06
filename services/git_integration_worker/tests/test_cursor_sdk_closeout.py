@@ -4517,6 +4517,50 @@ def test_assemble_closeout_native_helper_enforced_no_task_attempt(
     assert "degraded:native_subagent_guard_unenforced" not in payload["deviations"]
 
 
+def test_assemble_closeout_native_helper_configured_unenforced_deviation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from implement_admission.closeout_models import (
+        EffectEntry,
+        EffectsManifest,
+        SurfaceSection,
+    )
+
+    manifest = EffectsManifest(
+        dispatch_id="d-cfg-unenforced",
+        thread_id="t-native-helper",
+        capture_sources=["conversation"],
+        surfaces={
+            "repo": SurfaceSection(
+                surface="repo",
+                source="conversation",
+                entries=[EffectEntry(op="write", target="services/written.py", identity="x")],
+            )
+        },
+        coverage={"repo": "complete"},
+    )
+    payload = _assemble_closeout_native_helper_harness(
+        tmp_path,
+        monkeypatch,
+        dispatch_id="d-cfg-unenforced",
+        record_json={
+            "run_limits": {
+                "tool_call_budget": 40,
+                "warn_at": 34,
+                "upstream_tool_call_limits": "unknown",
+                "native_helper_enforcement": "unenforced",
+            }
+        },
+        manifest=manifest,
+        policy_enforcement="enforced",
+    )
+    assert payload["native_helper_enforcement"] == "enforced"
+    assert payload["native_helper_enforcement_configured"] == "unenforced"
+    deviations = payload["deviations"]
+    assert deviations.count("degraded:native_subagent_guard_unenforced") == 1
+
+
 def test_assemble_closeout_native_helper_enforced_with_spool_decision(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

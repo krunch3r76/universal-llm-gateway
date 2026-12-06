@@ -226,13 +226,18 @@ def resolve_closeout_native_helper_enforcement(
 ) -> CloseoutNativeHelperEnforcement:
     """Report whether the native subagent guard actually stood on this dispatch.
 
-    Returns ``unenforced`` when policy configuration does not require the hook.
-    Returns ``not_invoked`` when policy requires the hook, the effects manifest
-    records at least one Task subagent entry, and the hook spool is empty (no
-    hook decision was recorded for this dispatch).
-    Returns ``enforced`` when policy is ``unenforced``, or when policy is
-    ``enforced`` and either no Task-class attempt occurred, or at least one
-    hook spool row exists (a hook decision was recorded).
+    Returns ``unenforced`` when the resolved policy does not require the hook;
+    nothing was expected to stand, so nothing is claimed.
+    Returns ``not_invoked`` when the policy requires the hook, the effects
+    manifest records at least one Task subagent entry, and the hook spool holds
+    no row at all for this dispatch — a Task ran and no hook decision exists.
+    Returns ``enforced`` when the policy requires the hook and either no Task
+    subagent entry appears in the manifest, or at least one spool row exists.
+
+    Known limit: the spool check is existence, not a per-attempt join. A
+    dispatch where some Task attempts were decided and others were not still
+    reports ``enforced``. Narrowing that needs a join key between manifest
+    subagent entries and spool rows, which does not exist today.
     """
     if policy_enforcement != "enforced":
         return "unenforced"
