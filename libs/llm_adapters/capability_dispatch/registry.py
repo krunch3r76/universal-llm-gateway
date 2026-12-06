@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from model_id import ModelId, infer_cloud_provider_from_bare
 
+from .describe_anthropic import ANTHROPIC_ADAPTIVE_STEMS, describe_anthropic
 from .types import (
     CapabilityDispatch,
     CapabilityMaxOutput,
@@ -143,26 +144,11 @@ _RESPONSES_CONTEXT_WINDOWS: tuple[tuple[str, int], ...] = (
 # Fallback for Responses-surface models with no marker match (conservative).
 _RESPONSES_DEFAULT_CONTEXT_WINDOW = 200_000
 
-# ── Reasoning families (reshaped frontier_dispatch.request maps) ──────────────
-# Adaptive-capable Anthropic families (per adaptive-thinking.md).
-_ANTHROPIC_ADAPTIVE_FAMILIES: frozenset[str] = frozenset(
-    {
-        "claude-fable-5",
-        "claude-fable-5-1",
-        "claude-fable-5-2",
-        "claude-mythos-5",
-        "claude-mythos-preview",
-        "claude-opus-5",
-        "claude-opus-5-5",
-        "claude-sonnet-5",
-        "claude-sonnet-5-5",
-        "claude-haiku-5-5",
-        "claude-opus-4-8",
-        "claude-opus-4-7",
-        "claude-opus-4-6",
-        "claude-sonnet-4-6",
-    }
-)
+# ── Reasoning families ────────────────────────────────────────────────────────
+# Anthropic adaptive/budget classification lives in ``describe_anthropic``
+# (stem table). ``_ANTHROPIC_ADAPTIVE_FAMILIES`` is the canonical stem frozenset
+# for offline coherence parametrization (RC8).
+_ANTHROPIC_ADAPTIVE_FAMILIES: frozenset[str] = frozenset(ANTHROPIC_ADAPTIVE_STEMS)
 # Budget-mode (pre-adaptive Anthropic) token map.
 _REASONING_BUDGET_MAP: dict[str, int] = {"low": 2048, "medium": 8192, "high": 24000}
 # Implicit default reasoning_effort by ``provider/model`` key.
@@ -237,8 +223,7 @@ def _responses_context_window(bare_model: str) -> int:
 
 
 def _anthropic_uses_adaptive(bare_model: str) -> bool:
-    normalized = bare_model.strip().lower()
-    return normalized in _ANTHROPIC_ADAPTIVE_FAMILIES
+    return describe_anthropic(bare_model).thinking_mode == "adaptive"
 
 
 def xai_supports_reasoning_effort(model: str) -> bool:
@@ -280,19 +265,21 @@ def default_reasoning_effort(model: str | ModelId) -> str | None:
     provider, bare = _resolve_provider(model)
     if f"{provider}/{bare}" in _DEFAULT_HIGH_EFFORT:
         return "high"
-    if provider == "anthropic" and _anthropic_uses_adaptive(bare):
-        return "high"
+    if provider == "anthropic":
+        return describe_anthropic(bare).effort_default
     return None
 
 
 def _build_reasoning(provider: str, bare_model: str) -> CapabilityReasoningDispatch:
     if provider == "anthropic":
-        if _anthropic_uses_adaptive(bare_model):
+        record = describe_anthropic(bare_model)
+        if record.thinking_mode == "adaptive":
             return CapabilityReasoningDispatch(
                 native_field_path="thinking",
                 value_kind="adaptive",
                 accepted_values=_ALL_EFFORTS,
             )
+        # known budget, or unknown (resolve() rejects unknown before dispatch)
         return CapabilityReasoningDispatch(
             native_field_path="thinking",
             value_kind="token_budget",
@@ -357,6 +344,11 @@ def resolve(model: str | ModelId) -> CapabilityDispatch:
         )
     if provider == "anthropic" and _anthropic_card_missing(bare):
         raise CatalogMissError(str(model), "no_capability_card")
+    if provider == "anthropic" and not describe_anthropic(bare).known:
+        # Ceiling may match via substring while thinking classification does not
+        # (RC3). Reject through the existing catalog-miss path rather than
+        # silently taking budget-mode thinking.
+        raise CatalogMissError(str(model), "no_thinking_classification")
     return CapabilityDispatch(
         api_surface=surface,
         max_output=_build_max_output(provider, bare),

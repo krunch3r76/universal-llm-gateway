@@ -31,6 +31,7 @@ from llm_adapters.capability_dispatch import (
     resolve_dispatch,
     wrapper_for,
 )
+from llm_adapters.capability_dispatch.describe_anthropic import ANTHROPIC_ADAPTIVE_STEMS
 from llm_adapters.capability_dispatch.registry import (
     _ANTHROPIC_ADAPTIVE_FAMILIES,
     _ANTHROPIC_MAX_OUTPUT_CEILINGS,
@@ -151,7 +152,8 @@ def test_haiku_5_5_adaptive_128k_1m_before_shorter_haiku() -> None:
 
 @pytest.mark.parametrize("family", sorted(_ANTHROPIC_ADAPTIVE_FAMILIES))
 def test_reasoning_value_kind_adaptive_families(family: str) -> None:
-    """Anthropic adaptive families → value_kind='adaptive'."""
+    """Anthropic adaptive stems → value_kind='adaptive' (stem table / RC8)."""
+    assert family in ANTHROPIC_ADAPTIVE_STEMS
     dispatch = resolve(f"anthropic/{family}")
     assert dispatch.reasoning is not None
     assert dispatch.reasoning.value_kind == "adaptive"
