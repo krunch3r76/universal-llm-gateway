@@ -79,10 +79,15 @@ class NativeToolCall:
 class NativeLoopError:
     """Typed terminal error attached to a :class:`NativeLoopResult`.
 
-    Callers branch on ``result.error is not None`` before treating
-    ``result.content`` as a successful answer. ``retryable=False`` means the
-    condition is not transient; pipeline retry policy may still ignore this
-    flag (see RetryPolicy.should_retry).
+    A non-None ``error`` is not by itself a step failure: credit-cap codes
+    (``code`` in ``anthropic_credit.policy.CREDIT_REFUSAL_429_CODES``) ride on
+    a result that still completes with its partial content. Other codes
+    (notably ``anthropic_refusal``) are refusals that callers typically raise
+    on. ``retryable=True`` means the condition is transient
+    (``anthropic_mcp_serialized`` clears when the open MCP reservation ends);
+    ``retryable=False`` means it is not transient within a sensible retry
+    horizon. Pipeline retry policy may still ignore this flag (see
+    RetryPolicy.should_retry).
     """
 
     code: str
@@ -124,9 +129,11 @@ class NativeLoopResult:
     round; otherwise ``content`` came from the last in-loop turn.
     Refusal on the synthesis round does not set this True."""
     error: NativeLoopError | None = None
-    """``error is None`` does not mean success; in this increment the
-    credit-cap terminal (``finish_reason=\"credit_cap\"``) and empty or
-    exhausted results still return ``error=None``."""
+    """``error is None`` on a returned Anthropic result means no in-loop
+    refusal and no in-loop credit cap from turn 2 onward. A credit cap on
+    turn 1 raises instead of returning, and a credit cap on the synthesis
+    round is swallowed into an exhausted result with ``error=None``. Empty
+    or exhausted results also return ``error=None``."""
 
     @property
     def tool_calls_made(self) -> int:
@@ -421,6 +428,13 @@ async def _run_native_tool_loop_body(
                 block_reason=refusal_code,
                 provider=provider,
                 raw=raw,
+                error=NativeLoopError(
+                    code=refusal_code,
+                    retryable=(refusal_code == "anthropic_mcp_serialized"),
+                    provider=provider,
+                    message=notice,
+                    stop_details=None,
+                ),
             )
         if not isinstance(raw, dict):
             raise ValueError(

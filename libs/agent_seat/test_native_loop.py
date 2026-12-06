@@ -16,7 +16,7 @@ from llm_adapters import FrontierRequest
 
 from agent_seat import native_loop as _nl_mod
 from agent_seat import native_loop_tools as _nl_tools_mod
-from agent_seat.native_loop import run_native_tool_loop
+from agent_seat.native_loop import NativeLoopError, run_native_tool_loop
 
 
 class _FakeSend:
@@ -862,6 +862,7 @@ async def test_synthesis_round_empty_content_keeps_exhausted_empty(
     assert result.synthesized is False
     assert result.content == ""
     assert result.tool_calls_made == 2
+    assert result.error is None
 
 
 @pytest.mark.asyncio
@@ -1404,6 +1405,12 @@ async def test_native_loop_credit_cap_on_turn_two_preserves_turn_one(
     assert result.tool_calls
     assert result.block_reason == "anthropic_cycle_budget_exhausted"
     assert "code=anthropic_cycle_budget_exhausted" in (result.content or "")
+    assert result.error is not None
+    assert result.error.code == "anthropic_cycle_budget_exhausted"
+    assert result.error.retryable is False
+    assert result.error.provider == "anthropic"
+    assert isinstance(result.error, NativeLoopError)
+    assert result.error.message in (result.content or "")
 
 
 @pytest.mark.asyncio
@@ -1453,6 +1460,11 @@ async def test_native_loop_mcp_serialized_on_turn_two_preserves_turn_one(
     assert result.block_reason == "anthropic_mcp_serialized"
     assert "code=anthropic_mcp_serialized" in (result.content or "")
     assert "1 MCP reservation(s) open" in (result.content or "")
+    assert result.error is not None
+    assert result.error.code == "anthropic_mcp_serialized"
+    assert result.error.retryable is True
+    assert result.error.provider == "anthropic"
+    assert result.error.message in (result.content or "")
 
 
 @pytest.mark.asyncio
@@ -1503,6 +1515,11 @@ async def test_native_loop_credit_latched_on_turn_two_preserves_turn_one(
     assert result.block_reason == "anthropic_credit_latched"
     assert "code=anthropic_credit_latched" in (result.content or "")
     assert "credit latch active until reset" in (result.content or "")
+    assert result.error is not None
+    assert result.error.code == "anthropic_credit_latched"
+    assert result.error.retryable is False
+    assert result.error.provider == "anthropic"
+    assert result.error.message in (result.content or "")
 
 
 @pytest.mark.asyncio
@@ -1552,3 +1569,8 @@ async def test_native_loop_mcp_cap_exceeded_on_turn_two_preserves_turn_one(
     assert result.block_reason == "anthropic_mcp_cap_exceeded"
     assert "code=anthropic_mcp_cap_exceeded" in (result.content or "")
     assert "MCP headroom 4.00 USD" in (result.content or "")
+    assert result.error is not None
+    assert result.error.code == "anthropic_mcp_cap_exceeded"
+    assert result.error.retryable is False
+    assert result.error.provider == "anthropic"
+    assert result.error.message in (result.content or "")
