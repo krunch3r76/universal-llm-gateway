@@ -11,11 +11,16 @@ import yaml
 
 SurfaceClass = Literal["cursor_only", "shared_sync", "life_local"]
 McpSurface = Literal["none", "life", "code"]
+McpSkillsDeliveryMount = Literal["life", "code"]
+# ``False`` = off; ``True`` = every mount admitted by ``mcp_surface_required``;
+# ``frozenset[str]`` = explicit mount subset (intersected with tier admission).
+McpSkillsDelivery = bool | frozenset[str]
 
 _SURFACE_CLASSES: Final[frozenset[str]] = frozenset(
     {"cursor_only", "shared_sync", "life_local"}
 )
 _MCP_SURFACES: Final[frozenset[str]] = frozenset({"none", "life", "code"})
+_MCP_DELIVERY_MOUNTS: Final[frozenset[str]] = frozenset({"life", "code"})
 _CLAUDE_AI_CLASSES: Final[frozenset[str]] = frozenset({"shared_sync", "life_local"})
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -42,7 +47,7 @@ class SkillCatalogEntry:
     delivery_priority: int | None = None
     sot_dirname: str | None = None
     host_local: bool = False
-    mcp_skills_delivery: bool = False
+    mcp_skills_delivery: McpSkillsDelivery = False
     mcp_skills_privilege_widening_allowed: bool = False
 
 
@@ -157,6 +162,30 @@ class CatalogValidationError(ValueError):
     """Fail-loud catalog invariant violation."""
 
 
+def _parse_mcp_skills_delivery(slug: str, raw: object) -> McpSkillsDelivery:
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, list):
+        mounts: list[str] = []
+        for item in raw:
+            mount = str(item).strip()
+            if mount not in _MCP_DELIVERY_MOUNTS:
+                raise CatalogValidationError(
+                    f"{slug}: illegal mcp_skills_delivery mount {mount!r}; "
+                    f"expected one of {sorted(_MCP_DELIVERY_MOUNTS)}"
+                )
+            mounts.append(mount)
+        if not mounts:
+            raise CatalogValidationError(
+                f"{slug}: mcp_skills_delivery list must not be empty"
+            )
+        return frozenset(mounts)
+    raise CatalogValidationError(
+        f"{slug}: mcp_skills_delivery must be a boolean or list of mounts "
+        f"(life, code)"
+    )
+
+
 def _parse_entry(slug: str, raw: object) -> SkillCatalogEntry:
     if not isinstance(raw, dict):
         raise CatalogValidationError(f"{slug}: row must be a mapping")
@@ -196,9 +225,9 @@ def _parse_entry(slug: str, raw: object) -> SkillCatalogEntry:
         raise CatalogValidationError(
             f"{slug}: host_local is only valid for surface_class=cursor_only"
         )
-    mcp_skills_delivery = raw.get("mcp_skills_delivery", False)
-    if not isinstance(mcp_skills_delivery, bool):
-        raise CatalogValidationError(f"{slug}: mcp_skills_delivery must be a boolean")
+    mcp_skills_delivery = _parse_mcp_skills_delivery(
+        slug, raw.get("mcp_skills_delivery", False)
+    )
     privilege_allowed = raw.get("mcp_skills_privilege_widening_allowed", False)
     if not isinstance(privilege_allowed, bool):
         raise CatalogValidationError(

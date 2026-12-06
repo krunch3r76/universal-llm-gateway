@@ -9,10 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from claude_bundles.catalog import load_skill_catalog
+from claude_bundles.catalog import CatalogValidationError, load_skill_catalog
 from claude_bundles.delivery_loader import load_delivery_package
 from claude_bundles.publish_set import (
     PRIVILEGE_WIDENING_FIELDS,
+    delivery_publishes_on_mount,
     mcp_skills_delivery_enabled,
     privilege_widening,
     publish_set,
@@ -186,6 +187,10 @@ def test_mcp_skills_delivery_enabled_defaults_disabled() -> None:
             "orchestration-lanes",
             "conductor",
             "handoff-packet-authoring",
+            "dispatch-report-discipline",
+            "dispatch-shape",
+            "lane-act-gates",
+            "lean-dispatch",
         }
     )
     for slug, entry in catalog.entries.items():
@@ -199,6 +204,98 @@ def test_mcp_skills_delivery_enabled_rejects_str() -> None:
     )
     with pytest.raises(TypeError):
         mcp_skills_delivery_enabled(bad)
+
+
+def test_publish_set_list_delivery_restricts_to_code_mount() -> None:
+    catalog = SimpleNamespace(
+        entries={
+            "code-only-row": SimpleNamespace(
+                slug="code-only-row",
+                mcp_surface_required="life",
+                mcp_skills_delivery=frozenset({"code"}),
+            ),
+        }
+    )
+    assert publish_set(catalog, "/mcp/life") == frozenset()  # type: ignore[arg-type]
+    assert publish_set(catalog, "/mcp/code") == frozenset({"code-only-row"})  # type: ignore[arg-type]
+
+
+def test_publish_set_list_cannot_widen_beyond_tier() -> None:
+    catalog = SimpleNamespace(
+        entries={
+            "code-tier": SimpleNamespace(
+                slug="code-tier",
+                mcp_surface_required="code",
+                mcp_skills_delivery=frozenset({"life"}),
+            ),
+        }
+    )
+    assert publish_set(catalog, "/mcp/life") == frozenset()  # type: ignore[arg-type]
+    assert publish_set(catalog, "/mcp/code") == frozenset()  # type: ignore[arg-type]
+
+
+def test_publish_set_false_and_true_unchanged() -> None:
+    catalog = SimpleNamespace(
+        entries={
+            "off": SimpleNamespace(
+                slug="off",
+                mcp_surface_required="life",
+                mcp_skills_delivery=False,
+            ),
+            "all-admitted": SimpleNamespace(
+                slug="all-admitted",
+                mcp_surface_required="life",
+                mcp_skills_delivery=True,
+            ),
+        }
+    )
+    assert publish_set(catalog, "/mcp/life") == frozenset({"all-admitted"})  # type: ignore[arg-type]
+    assert publish_set(catalog, "/mcp/code") == frozenset({"all-admitted"})  # type: ignore[arg-type]
+
+
+def test_delivery_publishes_on_mount_matches_repo_catalog() -> None:
+    catalog = load_skill_catalog(repo_root=_REPO, validate_sot=False)
+    life = publish_set(catalog, "/mcp/life")
+    code = publish_set(catalog, "/mcp/code")
+    assert life == frozenset(
+        {"agent-bus-discipline", "mission-operator", "orchestration-lanes"}
+    )
+    assert code == frozenset(
+        {
+            "agent-bus-discipline",
+            "mission-operator",
+            "orchestration-lanes",
+            "conductor",
+            "handoff-packet-authoring",
+            "dispatch-report-discipline",
+            "dispatch-shape",
+            "lane-act-gates",
+            "lean-dispatch",
+        }
+    )
+    for slug in code - life:
+        entry = catalog.entries[slug]
+        assert delivery_publishes_on_mount(entry, "/mcp/code")
+        assert not delivery_publishes_on_mount(entry, "/mcp/life")
+
+
+def test_mcp_skills_delivery_invalid_mount_rejected(tmp_path: Path) -> None:
+    cfg = tmp_path / "config"
+    cfg.mkdir()
+    (cfg / "skills.yaml").write_text(
+        "skills:\n"
+        "  bad:\n"
+        "    surface_class: shared_sync\n"
+        "    mcp_surface_required: life\n"
+        "    mcp_skills_delivery: [cursor]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        CatalogValidationError, match="illegal mcp_skills_delivery mount"
+    ):
+        load_skill_catalog(
+            path=cfg / "skills.yaml", repo_root=tmp_path, validate_sot=False
+        )
 
 
 def _module_import_roots(module_name: str) -> set[str]:

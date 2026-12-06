@@ -83,6 +83,10 @@ _CODE_PUBLISHED = frozenset(
         "orchestration-lanes",
         "conductor",
         "handoff-packet-authoring",
+        "dispatch-report-discipline",
+        "dispatch-shape",
+        "lane-act-gates",
+        "lean-dispatch",
     }
 )
 
@@ -304,6 +308,23 @@ def test_mount_isolation_code_surface_not_on_life(tmp_path: Path) -> None:
     assert set(code.skills) == {"on-life", "code-only"}
 
 
+def test_code_only_delivery_skills_absent_from_life_publish_set() -> None:
+    life = _published_slugs(MCP_LIFE_MOUNT)
+    code = _published_slugs(MCP_CODE_MOUNT)
+    code_only = frozenset(
+        {
+            "conductor",
+            "handoff-packet-authoring",
+            "dispatch-report-discipline",
+            "dispatch-shape",
+            "lane-act-gates",
+            "lean-dispatch",
+        }
+    )
+    assert code_only <= code
+    assert code_only.isdisjoint(life)
+
+
 def test_mount_isolation_life_delivery_skills_on_both_mounts(
     http_client: TestClient,
 ) -> None:
@@ -316,16 +337,19 @@ def test_mount_isolation_life_delivery_skills_on_both_mounts(
         assert uri in life_uris
         assert uri in code_uris
     code_list = _post_rpc(http_client, MCP_CODE_PATH, "skills/list", req_id=32)
-    life_only_on_code = {
-        row["uri"]
-        for row in code_list["skills"]
-        if row["uri"] == "skill://conductor/SKILL.md"
-        or row["uri"] == "skill://handoff-packet-authoring/SKILL.md"
+    code_only_uris = {
+        f"skill://{slug}/SKILL.md"
+        for slug in (
+            "conductor",
+            "handoff-packet-authoring",
+            "dispatch-report-discipline",
+            "dispatch-shape",
+            "lane-act-gates",
+            "lean-dispatch",
+        )
     }
-    assert life_only_on_code == {
-        "skill://conductor/SKILL.md",
-        "skill://handoff-packet-authoring/SKILL.md",
-    }
+    code_uris = {row["uri"] for row in code_list["skills"]}
+    assert code_only_uris <= code_uris
     life_list = _post_rpc(http_client, MCP_LIFE_PATH, "skills/list", req_id=33)
     assert "skill://conductor/SKILL.md" not in {r["uri"] for r in life_list["skills"]}
 
