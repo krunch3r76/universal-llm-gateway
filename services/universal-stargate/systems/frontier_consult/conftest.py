@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 # a:43747 F-J: import-time GIW registry relay pin (EVENTS_INGEST_SOCK pattern).
@@ -84,6 +85,122 @@ def _reset_drift_gate_state():
                 os.environ.pop(k, None)
         os.environ.update(saved)
         clear_gate_state_cache()
+
+
+_LIVE_BUS_BLOCKED = (
+    "Live agent-bus HTTP blocked in tests; mock "
+    "cdp_generate_worker.make_async_client or post_cdp_turn"
+)
+
+
+_LIVE_EVENTS_QUERY_BLOCKED = (
+    "Live events-query socket blocked in tests; mock query_event_service "
+    "or the helper that calls it"
+)
+
+_LIVE_CORTEX_API_BLOCKED = (
+    "Live cortex-api dispatch (sidecar and other writes) blocked in tests; "
+    "mock cx_async or write_cdp_harvest_sidecar"
+)
+
+
+# Events-query and cortex-api blocks apply to these test files only. Other
+# files in this directory (test_cdp_generate_attest.py,
+# test_cdp_generate_reconcile.py) still reach those services and are deferred.
+_LIVE_SERVICE_GUARD_FILES = frozenset(
+    {
+        "test_cdp_generate.py",
+        "test_cdp_leg_status_route.py",
+        "test_cdp_onbehalf_paste_lane.py",
+    }
+)
+
+
+class LiveBusGuard:
+    """Records and refuses un-mocked live-service client opens.
+
+    Defaults to the ``cdp_generate_worker`` agent-bus HTTP client; the same
+    guard also fronts the events-query socket and cortex-api dispatch.
+    """
+
+    def __init__(self, message: str = _LIVE_BUS_BLOCKED) -> None:
+        self.message = message
+        self.attempts: list[str] = []
+
+    def refuse(self, *args: object, **_kwargs: object) -> None:
+        """Stand-in for ``make_async_client``: record the target, fail the test.
+
+        ``pytest.fail`` raises a ``BaseException`` subclass, so the worker's
+        ``except Exception`` handlers cannot turn the block into a quiet
+        transport-error outcome.
+        """
+        self.attempts.append(str(args[0]) if args else "<no url>")
+        pytest.fail(self.message, pytrace=False)
+
+    def verify(self) -> None:
+        """Fail when an attempt was recorded (covers swallowed call-time failures)."""
+        if self.attempts:
+            pytest.fail(f"{self.message} (attempted: {self.attempts})", pytrace=False)
+
+
+@pytest.fixture(autouse=True)
+def _block_live_agent_bus_http(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[LiveBusGuard]:
+    """Block live agent-bus HTTP unless the test mocks ``make_async_client``.
+
+    An un-mocked call fails the test at the call site, and again at teardown if
+    something swallowed the first failure (for example an unawaited task).
+    """
+    from systems.frontier_consult import cdp_generate_worker as cdp_worker
+
+    guard = LiveBusGuard()
+    monkeypatch.setattr(cdp_worker, "make_async_client", guard.refuse)
+    yield guard
+    guard.verify()
+
+
+@pytest.fixture(autouse=True)
+def _block_live_events_query(
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> Iterator[LiveBusGuard]:
+    """Block the events-query socket (``event_store.query_client`` transports).
+
+    ``query_event_service`` swallows ``Exception``; ``pytest.fail`` is a
+    ``BaseException`` so an un-mocked read still fails the test.
+    """
+    from event_store import query_client
+
+    guard = LiveBusGuard(_LIVE_EVENTS_QUERY_BLOCKED)
+    if request.node.path.name not in _LIVE_SERVICE_GUARD_FILES:
+        yield guard
+        return
+    monkeypatch.setattr(query_client, "make_sync_client", guard.refuse)
+    monkeypatch.setattr(query_client, "make_async_client", guard.refuse)
+    yield guard
+    guard.verify()
+
+
+@pytest.fixture(autouse=True)
+def _block_live_cortex_api_writes(
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+) -> Iterator[LiveBusGuard]:
+    """Block cortex-api ``/dispatch`` relays (``thread_sidecar_write`` and peers).
+
+    Tests that need a result patch ``cx_async`` or the caller; that patch
+    replaces this guard for the test.
+    """
+    from systems.pipeline.core.handlers.thread_persistence import events
+
+    guard = LiveBusGuard(_LIVE_CORTEX_API_BLOCKED)
+    if request.node.path.name not in _LIVE_SERVICE_GUARD_FILES:
+        yield guard
+        return
+    monkeypatch.setattr(events, "cx_async", guard.refuse)
+    yield guard
+    guard.verify()
 
 
 @pytest.fixture(autouse=True)

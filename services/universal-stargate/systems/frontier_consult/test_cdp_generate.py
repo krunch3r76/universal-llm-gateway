@@ -446,6 +446,38 @@ async def test_deliver_oversized_without_archive_writes_sidecar(
 
 
 @pytest.mark.asyncio
+async def test_ok_inline_over_1500_sets_allow_long_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B3 — inline harvest posts must pass allow_long_body like pre-route base."""
+    post_kwargs: list[dict[str, object]] = []
+
+    async def fake_post(**kwargs: object) -> PostOutcome:
+        post_kwargs.append(dict(kwargs))
+        return PostOutcome(ok=True, http_status=201)
+
+    harvest = "h" * 1600
+    result = _ok_result_no_archive(body=harvest)
+
+    monkeypatch.setattr(
+        "systems.frontier_consult.cdp_generate_worker.post_cdp_turn",
+        fake_post,
+    )
+
+    ok = await deliver_cdp_result_turn(
+        result=result,
+        thread_id="5599",
+        to_agent="dispatch",
+        request_id="r-inline-allow-long",
+        body_mode="inline",
+    )
+    assert ok is True
+    assert len(post_kwargs) == 1
+    assert post_kwargs[0].get("allow_long_body") is True
+    assert len(str(post_kwargs[0]["body"])) > 1500
+
+
+@pytest.mark.asyncio
 async def test_deliver_under_limit_inline_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1085,6 +1117,21 @@ async def test_deliver_retries_then_succeeds(monkeypatch: pytest.MonkeyPatch) ->
         "systems.frontier_consult.cdp_onbehalf_delivery.asyncio.sleep",
         AsyncMock(),
     )
+    from systems.frontier_consult import cdp_onbehalf_delivery as delivery
+    from systems.frontier_consult.cdp_onbehalf_delivery import SidecarResult
+
+    sidecar_calls: list[dict[str, object]] = []
+
+    async def fake_sidecar(**kwargs: object) -> SidecarResult:
+        """Keep the harvest sidecar off the live cortex-api write."""
+        sidecar_calls.append(dict(kwargs))
+        return SidecarResult(
+            uri="cortex://notes/sidecar.md",
+            sha256="a" * 64,
+            body_chars=12,
+        )
+
+    monkeypatch.setattr(delivery, "write_cdp_harvest_sidecar", fake_sidecar)
     ok = await deliver_cdp_result_turn(
         result=_ok_result(),
         thread_id="5583",
@@ -1094,6 +1141,8 @@ async def test_deliver_retries_then_succeeds(monkeypatch: pytest.MonkeyPatch) ->
     assert ok is True
     assert len(calls) == 2
     assert all("DELIVERY FAILED" not in s for s in calls)
+    assert len(sidecar_calls) == 1
+    assert sidecar_calls[0]["thread_id"] == "5583"
 
 
 @pytest.mark.asyncio
@@ -1136,6 +1185,18 @@ async def test_deliver_terminal_delivery_failed_when_posts_false(
         "systems.frontier_consult.cdp_onbehalf_delivery.logger.critical",
         crit,
     )
+    from systems.frontier_consult import cdp_onbehalf_delivery as delivery
+    from systems.frontier_consult.cdp_onbehalf_delivery import SidecarResult
+
+    async def fake_sidecar(**_kwargs: object) -> SidecarResult:
+        """Keep the compact path off the live cortex sidecar relay."""
+        return SidecarResult(
+            uri="cortex://notes/sidecar.md",
+            sha256="a" * 64,
+            body_chars=12,
+        )
+
+    monkeypatch.setattr(delivery, "write_cdp_harvest_sidecar", fake_sidecar)
     ok = await deliver_cdp_result_turn(
         result=_ok_result(),
         thread_id="5583",
@@ -1447,6 +1508,14 @@ async def test_finalize_ok_harvest_failed_delivery_terminates_with_archive(
         _terminate,
     )
     monkeypatch.setattr(reconcile, "publish_cdp_kwargs", lambda *a, **k: True)
+    terminal_checks: list[str] = []
+
+    def no_terminal_event(execution_id: str) -> bool:
+        """No events-query read: no prior proof or stalled event."""
+        terminal_checks.append(execution_id)
+        return False
+
+    monkeypatch.setattr(reconcile, "terminal_event_exists", no_terminal_event)
     monkeypatch.setattr(
         "systems.frontier_consult.cdp_generate_worker.deliver_cdp_result_turn",
         AsyncMock(return_value=False),
@@ -1478,6 +1547,7 @@ async def test_finalize_ok_harvest_failed_delivery_terminates_with_archive(
         pointer_turn=2,
         via="worker",
     )
+    assert terminal_checks == ["exec-fail-deliver"]
     failed = [c for c in terminate_calls if c.get("terminal_status") == "failed"]
     assert len(failed) == 1
     assert failed[0]["archive_uri"] == "cortex://notes/system/threads/harvest.md"
