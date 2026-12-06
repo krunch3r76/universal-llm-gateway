@@ -16,12 +16,12 @@ verbs:
       - conductor
   manage:
     cursor_only:
-      - service-lifecycle
       - ulg-architecture
       - pre-deploy-gate-discipline
       - mcp-surface-change
     shared_sync:
       - landed-not-live
+      - service-lifecycle
   observability:
     cursor_only:
       - debug-with-events

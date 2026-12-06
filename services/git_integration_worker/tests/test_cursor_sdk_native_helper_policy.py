@@ -52,7 +52,7 @@ def test_packet_opt_in_intersect_allowlist() -> None:
     assert policy.allows("generalPurpose") is False
 
 
-def test_denial_recorded_harmless(
+def test_denial_recorded_in_spool_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from services.git_integration_worker import cursor_sdk_native_helper_policy as mod
@@ -70,10 +70,33 @@ def test_denial_recorded_harmless(
     attempts = harvest_native_helper_attempts("d-test")
     assert len(attempts) == 1
     assert attempts[0]["denied"] is True
+    assert not events
+
+
+def test_emit_native_helper_denials_for_harvest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.git_integration_worker import cursor_sdk_native_helper_policy as mod
+
+    events: list = []
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_sdk_run_limits_events.emit_frontier_event",
+        lambda event: events.append(event),
+    )
+    attempts = [
+        {"kind": "generalPurpose", "denied": True},
+        {"kind": "explore", "denied": False},
+    ]
+    count = mod.emit_native_helper_denials_for_harvest(
+        dispatch_id="d-deny-harvest",
+        thread_id="t1",
+        attempts=attempts,
+    )
+    assert count == 1
     denied = [e for e in events if e.signal == "frontier.sdk.native.helper.denied"]
     assert len(denied) == 1
-    assert denied[0].payload["dispatch_id"] == "d-test"
-    assert denied[0].payload["kind"] == "generalPurpose"
+    assert denied[0].payload["dispatch_id"] == "d-deny-harvest"
+    assert denied[0].payload["kind"] == "generalpurpose"
 
 
 def test_unenforced_stated_when_sdk_outside_probe_set(

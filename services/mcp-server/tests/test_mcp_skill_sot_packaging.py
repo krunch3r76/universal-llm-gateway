@@ -11,7 +11,12 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 MCP_DOCKERFILE = REPO_ROOT / "services" / "mcp-server" / "Dockerfile"
 SYNC_SCRIPT = REPO_ROOT / "scripts" / "sync-and-restart-mcp.sh"
 SKILL_SOT_ROOT = "cursor-plugins/ulg-ecosystem/skills"
-_PILOT_SLUGS = ("agent-bus-discipline", "mission-operator", "orchestration-lanes")
+_PILOT_SLUGS = (
+    "agent-bus-discipline",
+    "mission-operator",
+    "orchestration-lanes",
+    "service-lifecycle",
+)
 
 pytestmark = pytest.mark.offline
 

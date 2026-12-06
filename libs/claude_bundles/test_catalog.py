@@ -253,3 +253,14 @@ def test_missing_claude_ai_uploads_is_desired_minus_observed() -> None:
         if catalog.mcp_surface_required_for(s) == "life"
     ]
     assert life_targets, "expected at least one life Claude.ai target"
+
+
+def test_service_lifecycle_published_on_code_mount_via_plugin_sot() -> None:
+    from claude_bundles.publish_set import publish_set
+
+    catalog = load_skill_catalog(repo_root=_REPO, validate_sot=True)
+    assert "service-lifecycle" in publish_set(catalog, "/mcp/code")
+    assert "service-lifecycle" not in publish_set(catalog, "/mcp/life")
+    path, label = catalog.resolve_sot("service-lifecycle", _REPO)
+    assert label == "cursor-plugins/ulg-ecosystem/skills"
+    assert path.is_file()

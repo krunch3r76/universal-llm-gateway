@@ -192,6 +192,7 @@ def test_mcp_skills_delivery_enabled_defaults_disabled() -> None:
             "fs",
             "lane-act-gates",
             "lean-dispatch",
+            "service-lifecycle",
         }
     )
     for slug, entry in catalog.entries.items():
@@ -273,6 +274,7 @@ def test_delivery_publishes_on_mount_matches_repo_catalog() -> None:
             "fs",
             "lane-act-gates",
             "lean-dispatch",
+            "service-lifecycle",
         }
     )
     for slug in code - life:
