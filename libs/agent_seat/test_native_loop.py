@@ -199,6 +199,8 @@ async def test_native_loop_non_anthropic_refusal_finish_reason_not_remapped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Non-Anthropic provider finish_reason=refusal must not take anthropic_refusal."""
+    # Synthetic OpenAI Responses payload: "status": "refusal" is not a real
+    # OpenAI Responses status; used only to exercise non-remap of finish_reason.
     openai_refusal = {
         "id": "resp_refusal",
         "model": "gpt-5.4",
@@ -285,6 +287,7 @@ async def test_native_loop_anthropic_pause_turn_continues_without_mcp_tool_loop(
     monkeypatch.setenv(
         "MCP_ANTHROPIC_CALLBACK_TOKEN", "dummy-anthropic-callback-token"
     )
+    monkeypatch.delenv("MCP_CONFIG_PATH", raising=False)
     send = _FakeSend(
         [
             _anthropic_pause_turn("opening"),
