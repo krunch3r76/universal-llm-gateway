@@ -26,7 +26,28 @@ if TYPE_CHECKING:
     from fastmcp.tools.base import Tool
 
 # SEP-2106: keep wire outputSchema only where shape is truthful (see advertised_output_schema).
-OUTPUT_SCHEMA_ALLOWLIST: frozenset[str] = frozenset({"fleet_liveness", "team_dispatch"})
+#
+# Admission procedure for a new tool:
+# 1. Criteria — (a) every success/error path returns a JSON object at the top level
+#    for every op the tool supports; (b) a truthful compact schema can live here
+#    (type object, additionalProperties true; typed properties only when guaranteed);
+#    (c) serialized tools/list growth for that tool stays under 400 bytes.
+# 2. Tests — HTTP JSON-RPC (protocol 2026-07-28) wire tests for success, bad argument,
+#    and raised error, each with conforming structuredContent and correct isError.
+# 3. Budget — whole allowlist commit adds under 2,500 bytes to /mcp/code tools/list
+#    and zero bytes to /mcp/life (only admit primary tools on the code mount).
+OUTPUT_SCHEMA_ALLOWLIST: frozenset[str] = frozenset(
+    {
+        "fleet_liveness",
+        "team_dispatch",
+        "cortex_read",
+        "rag",
+        "agent_bus_read",
+        "fs_read",
+        "observability",
+        "grok_routing_read",
+    }
+)
 
 # Truthful guarantee: object-shaped dict payloads only (per-op shapes vary too much to assert).
 _ALLOWLIST_OUTPUT_SCHEMA: dict[str, Any] = {
