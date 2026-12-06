@@ -30,13 +30,56 @@ def _load_policy() -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _tool_name(payload: dict[str, Any]) -> str:
+    for key in ("tool_name", "toolName", "tool"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def _non_empty_subagent_type(container: dict[str, Any]) -> bool:
+    for key in ("subagentType", "subagent_type"):
+        value = container.get(key)
+        if isinstance(value, str) and value.strip():
+            return True
+        if isinstance(value, dict):
+            kind = value.get("kind")
+            if isinstance(kind, str) and kind.strip():
+                return True
+    return False
+
+
+def _is_task_class(payload: dict[str, Any]) -> bool:
+    tool_name = _tool_name(payload)
+    if tool_name and tool_name.lower() == "task":
+        return True
+    if _non_empty_subagent_type(payload):
+        return True
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        tool_input = payload.get("args")
+    if isinstance(tool_input, dict) and _non_empty_subagent_type(tool_input):
+        return True
+    return False
+
+
 def _subagent_kind(payload: dict[str, Any]) -> str:
+    for source in (payload,):
+        for key in ("subagentType", "subagent_type"):
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip().lower()
+            if isinstance(value, dict):
+                kind = value.get("kind")
+                if isinstance(kind, str) and kind.strip():
+                    return kind.strip().lower()
     tool_input = payload.get("tool_input")
     if not isinstance(tool_input, dict):
         tool_input = payload.get("args")
     if not isinstance(tool_input, dict):
         return "unspecified"
-    for key in ("subagentType", "subagent_type", "subagent_type"):
+    for key in ("subagentType", "subagent_type"):
         value = tool_input.get(key)
         if isinstance(value, str) and value.strip():
             return value.strip().lower()
@@ -45,14 +88,6 @@ def _subagent_kind(payload: dict[str, Any]) -> str:
             if isinstance(kind, str) and kind.strip():
                 return kind.strip().lower()
     return "unspecified"
-
-
-def _tool_name(payload: dict[str, Any]) -> str:
-    for key in ("tool_name", "toolName", "tool"):
-        value = payload.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return ""
 
 
 def _is_team_dispatch_mcp(payload: dict[str, Any]) -> bool:
@@ -68,29 +103,21 @@ def _is_team_dispatch_mcp(payload: dict[str, Any]) -> bool:
     return False
 
 
-def decide(payload: dict[str, Any]) -> dict[str, Any]:
-    tool_name = _tool_name(payload)
-    if tool_name and tool_name.lower() not in {"task"}:
-        return {"permission": "allow"}
-    if _is_team_dispatch_mcp(payload):
-        return {"permission": "allow"}
-    policy = _load_policy()
-    if policy.get("enforcement") != "enforced":
-        return {"permission": "allow"}
-    allow = {
-        str(k).strip().lower()
-        for k in (policy.get("allow_kinds") or [])
-        if isinstance(k, str) and k.strip()
-    }
-    kind = _subagent_kind(payload)
-    if kind in allow:
-        return {"permission": "allow"}
+def _spool_task_class_decision(
+    payload: dict[str, Any],
+    *,
+    kind: str,
+    denied: bool,
+    reason: str,
+) -> None:
     dispatch_id = os.environ.get("CURSOR_SDK_DISPATCH_ID", "").strip() or "unknown"
+    tool_name = _tool_name(payload)
     record = {
         "kind": kind,
         "tool_name": tool_name or "Task",
-        "denied": True,
+        "denied": denied,
         "dispatch_id": dispatch_id,
+        "reason": reason,
     }
     try:
         if str(_repo_root()) not in sys.path:
@@ -103,6 +130,39 @@ def decide(payload: dict[str, Any]) -> dict[str, Any]:
             append_native_helper_attempt(dispatch_id, record)
     except Exception:
         pass
+
+
+def decide(payload: dict[str, Any]) -> dict[str, Any]:
+    if not _is_task_class(payload):
+        return {"permission": "allow"}
+    if _is_team_dispatch_mcp(payload):
+        _spool_task_class_decision(
+            payload,
+            kind=_subagent_kind(payload),
+            denied=False,
+            reason="team_dispatch_mcp",
+        )
+        return {"permission": "allow"}
+    policy = _load_policy()
+    kind = _subagent_kind(payload)
+    if policy.get("enforcement") != "enforced":
+        _spool_task_class_decision(
+            payload, kind=kind, denied=False, reason="unenforced"
+        )
+        return {"permission": "allow"}
+    allow = {
+        str(k).strip().lower()
+        for k in (policy.get("allow_kinds") or [])
+        if isinstance(k, str) and k.strip()
+    }
+    if kind in allow:
+        _spool_task_class_decision(
+            payload, kind=kind, denied=False, reason="allowed_kind"
+        )
+        return {"permission": "allow"}
+    _spool_task_class_decision(
+        payload, kind=kind, denied=True, reason="not_in_allow_kinds"
+    )
     return {
         "permission": "deny",
         "agent_message": _DENY_MESSAGE,
