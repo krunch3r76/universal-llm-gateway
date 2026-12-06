@@ -239,6 +239,7 @@ def _assemble_closeout_delivery(
     from services.git_integration_worker.cursor_sdk_mode import sdk_mode_for_dispatch
     from services.git_integration_worker.cursor_sdk_native_helper_policy import (
         emit_native_helper_breaches_for_harvest,
+        emit_native_helper_denials_for_harvest,
         harvest_native_helper_attempts,
         load_native_helper_policy_from_record,
     )
@@ -285,13 +286,26 @@ def _assemble_closeout_delivery(
         record_json,
         packet_text=packet_text or "",
     )
-    emit_native_helper_breaches_for_harvest(
+    native_helper_breach_kinds = emit_native_helper_breaches_for_harvest(
         dispatch_id=dispatch_id,
         thread_id=thread_id,
         policy=native_helper_policy,
         attempts=native_helper_attempts,
         manifest=manifest,
     )
+    emit_native_helper_denials_for_harvest(
+        dispatch_id=dispatch_id,
+        thread_id=thread_id,
+        attempts=native_helper_attempts,
+    )
+    closeout_deviations = list(deviations)
+    if (
+        native_helper_enforcement is not None
+        and native_helper_enforcement != "enforced"
+    ):
+        unenforced_marker = "degraded:native_subagent_guard_unenforced"
+        if unenforced_marker not in closeout_deviations:
+            closeout_deviations.append(unenforced_marker)
     resolved_sdk_mode = sdk_mode_for_dispatch(dispatch_id)
     body = implement_body.build_implement_closeout_body(
         dispatch_id=dispatch_id,
@@ -306,7 +320,7 @@ def _assemble_closeout_delivery(
         cortex_artifact_paths=cortex_artifact_paths,
         capture_status=capture_status,
         divergence_reason=divergence_reason,
-        deviations=deviations,
+        deviations=closeout_deviations,
         effects_manifest=manifest,
         sidecar_appendix=sidecar_appendix,
         cortex_first=cortex_authoritative,
@@ -346,6 +360,7 @@ def _assemble_closeout_delivery(
         run_limits=run_limits_echo,
         native_helper_enforcement=native_helper_enforcement,
         native_helper_attempts=native_helper_attempts,
+        native_helper_breach_kinds=sorted(native_helper_breach_kinds),
     )
     return receipt_finalization.finalize_closeout_receipt(
         source_repo=write_tree,

@@ -165,7 +165,7 @@ def test_allowed_task_class_spools_without_denial_event(
     assert denied == []
 
 
-def test_denied_task_class_spools_and_emits_denial_event(
+def test_denied_task_class_spools_without_denial_event_in_hook(
     deny_all_enforced_policy: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -190,8 +190,7 @@ def test_denied_task_class_spools_and_emits_denial_event(
     assert line["denied"] is True
     assert line["reason"] == "not_in_allow_kinds"
     denied = [e for e in events if e.signal == "frontier.sdk.native.helper.denied"]
-    assert len(denied) == 1
-    assert denied[0].payload["dispatch_id"] == "d-deny-spool"
+    assert denied == []
 
 
 @pytest.mark.parametrize(

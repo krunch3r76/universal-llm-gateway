@@ -4218,6 +4218,55 @@ def test_closeout_seal_refuses_undeclared_bare_scalar() -> None:
         seal_closeout_payload(payload)
 
 
+def test_build_implement_closeout_body_native_helper_breach_kinds() -> None:
+    outcome = SdkRunOutcome(
+        body="status: complete",
+        status="finished",
+        duration_ms=100,
+        tool_call_count=0,
+    )
+    sidecar_ref = sidecar_workspaces_ref("d-native-helper")
+    body = build_implement_closeout_body(
+        dispatch_id="d-native-helper",
+        outcome=outcome,
+        degraded_reason=None,
+        sidecar_ref=sidecar_ref,
+        result_bytes=4,
+        thread_id="t1",
+        work_item_ref=None,
+        sidecar_markdown="status: complete",
+        native_helper_breach_kinds=["generalpurpose"],
+    )
+    payload = json.loads(body)
+    assert payload["native_helper_breach_kinds"] == ["generalpurpose"]
+
+    body_empty = build_implement_closeout_body(
+        dispatch_id="d-native-helper",
+        outcome=outcome,
+        degraded_reason=None,
+        sidecar_ref=sidecar_ref,
+        result_bytes=4,
+        thread_id="t1",
+        work_item_ref=None,
+        sidecar_markdown="status: complete",
+        native_helper_breach_kinds=[],
+    )
+    assert "native_helper_breach_kinds" not in json.loads(body_empty)
+
+    body_none = build_implement_closeout_body(
+        dispatch_id="d-native-helper",
+        outcome=outcome,
+        degraded_reason=None,
+        sidecar_ref=sidecar_ref,
+        result_bytes=4,
+        thread_id="t1",
+        work_item_ref=None,
+        sidecar_markdown="status: complete",
+        native_helper_breach_kinds=None,
+    )
+    assert "native_helper_breach_kinds" not in json.loads(body_none)
+
+
 def test_closeout_seal_qualifies_native_helper_attempts_denied_true() -> None:
     """Bare denied=True on native_helper_attempts rows must publish (undeclared scalar defect)."""
     from services.git_integration_worker.cursor_sdk_closeout_seal import (
