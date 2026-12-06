@@ -219,25 +219,48 @@ def _subagents_surface_section(
     return manifest.surfaces.get(SUBAGENTS_SURFACE)
 
 
-def _is_recognized_task_effect_op(op: str | None) -> bool:
+def _effect_entry_op(entry: Any) -> Any:
+    return getattr(entry, "op", None)
+
+
+def _is_unrecognized_subagent_effect_op(op: Any) -> bool:
+    """Missing, empty, non-string, or non-Task op on the subagents surface."""
     from services.git_integration_worker.cursor_sdk_subagent_capture import (
         SUBAGENT_TASK_EFFECT_OP,
     )
 
-    return (op or "").strip() == SUBAGENT_TASK_EFFECT_OP
+    if not isinstance(op, str):
+        return True
+    stripped = op.strip()
+    if not stripped:
+        return True
+    return stripped != SUBAGENT_TASK_EFFECT_OP
+
+
+def _is_recognized_task_effect_op(op: Any) -> bool:
+    from services.git_integration_worker.cursor_sdk_subagent_capture import (
+        SUBAGENT_TASK_EFFECT_OP,
+    )
+
+    if not isinstance(op, str):
+        return False
+    return op.strip() == SUBAGENT_TASK_EFFECT_OP
 
 
 def _count_manifest_task_entries(section: Any | None) -> int:
     if section is None:
         return 0
     return sum(
-        1 for entry in section.entries if _is_recognized_task_effect_op(entry.op)
+        1
+        for entry in section.entries
+        if _is_recognized_task_effect_op(_effect_entry_op(entry))
     )
 
 
 def _subagents_surface_has_unrecognized_op(section: Any) -> bool:
     return any(
-        not _is_recognized_task_effect_op(entry.op) for entry in section.entries
+        _is_unrecognized_subagent_effect_op(_effect_entry_op(entry))
+        for entry in section.entries
     )
 
 
@@ -306,7 +329,7 @@ def harvested_task_kinds(
         section = manifest.surfaces.get(SUBAGENTS_SURFACE)
         if section is not None:
             for entry in section.entries:
-                if not _is_recognized_task_effect_op(entry.op):
+                if not _is_recognized_task_effect_op(_effect_entry_op(entry)):
                     continue
                 if isinstance(entry.target, str) and entry.target.strip():
                     kinds.add(_normalize_helper_kind(entry.target))

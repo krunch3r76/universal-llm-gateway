@@ -319,9 +319,16 @@ def _assemble_closeout_delivery(
         and native_helper_enforcement_configured != "enforced"
     ):
         guard_markers.append("degraded:native_subagent_guard_unenforced")
-    for marker in reversed(guard_markers):
-        if marker not in closeout_deviations:
-            closeout_deviations.insert(0, marker)
+    seen_guard: set[str] = set()
+    deduped_guard_markers: list[str] = []
+    for marker in guard_markers:
+        if marker in seen_guard:
+            continue
+        seen_guard.add(marker)
+        deduped_guard_markers.append(marker)
+    for marker in reversed(deduped_guard_markers):
+        closeout_deviations = [d for d in closeout_deviations if d != marker]
+        closeout_deviations.insert(0, marker)
     resolved_sdk_mode = sdk_mode_for_dispatch(dispatch_id)
     body = implement_body.build_implement_closeout_body(
         dispatch_id=dispatch_id,

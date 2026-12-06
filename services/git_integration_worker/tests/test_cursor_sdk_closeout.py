@@ -4555,6 +4555,65 @@ def test_assemble_closeout_native_helper_guard_marker_survives_head_truncation(
     assert marker in minimal["deviations"]
 
 
+def test_assemble_closeout_native_helper_guard_marker_moves_tail_to_head_for_truncation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A guard marker already present at the tail must move to the head for shrink."""
+    from implement_admission.closeout_models import (
+        EffectsManifest,
+        SurfaceSection,
+    )
+
+    from services.git_integration_worker.cursor_sdk_closeout.bus_body_budget import (
+        _CLOSEOUT_FILE_HEAD,
+        finalize_closeout_body,
+    )
+    from services.git_integration_worker.cursor_sdk_subagent_capture import (
+        SUBAGENTS_SURFACE,
+    )
+
+    marker = "degraded:native_subagent_guard_unenforced"
+    filler = tuple(
+        f"degraded:head-trunc-pad-{idx}" for idx in range(_CLOSEOUT_FILE_HEAD + 3)
+    )
+    manifest = EffectsManifest(
+        dispatch_id="d-guard-tail-move",
+        thread_id="t-native-helper",
+        capture_sources=["conversation"],
+        surfaces={
+            SUBAGENTS_SURFACE: SurfaceSection(
+                surface=SUBAGENTS_SURFACE,
+                source="stream",
+                entries=[],
+            ),
+        },
+        coverage={SUBAGENTS_SURFACE: "complete"},
+    )
+    payload = _assemble_closeout_native_helper_harness(
+        tmp_path,
+        monkeypatch,
+        dispatch_id="d-guard-tail-move",
+        record_json={
+            "run_limits": {"native_helper_enforcement": "unenforced"},
+        },
+        manifest=manifest,
+        policy_enforcement="enforced",
+        extra_deviations=(*filler, marker),
+    )
+    deviations = payload["deviations"]
+    assert deviations[0] == marker
+    assert deviations.index(marker) < _CLOSEOUT_FILE_HEAD
+    assert deviations.count(marker) == 1
+    assert sum(1 for d in deviations if d in filler) >= _CLOSEOUT_FILE_HEAD
+
+    reduced = json.loads(
+        finalize_closeout_body(json.dumps({**payload, "summary": "x" * 9000}))
+    )
+    assert marker in reduced["deviations"]
+    assert reduced["deviations"].index(marker) < _CLOSEOUT_FILE_HEAD
+
+
 def test_assemble_closeout_native_helper_enforced_no_task_attempt(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

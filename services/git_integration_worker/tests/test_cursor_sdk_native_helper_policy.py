@@ -96,6 +96,24 @@ def test_resolve_closeout_native_helper_enforcement_values() -> None:
         )
         == "indeterminate"
     )
+    # (b1) malformed subagent ops on the surface
+    for bad_entry in (
+        EffectEntry.model_construct(op=None, target="explore", identity="op-none"),
+        EffectEntry(op="", target="explore", identity="op-empty"),
+    ):
+        malformed_manifest = EffectsManifest(
+            dispatch_id="d-malformed-op",
+            thread_id="t",
+            surfaces=_subagents_section([bad_entry]),
+        )
+        assert (
+            resolve_closeout_native_helper_enforcement(
+                policy_enforcement="enforced",
+                attempts=[],
+                manifest=malformed_manifest,
+            )
+            == "indeterminate"
+        )
     # (b) unrecognised subagent op on the surface
     bad_op_manifest = EffectsManifest(
         dispatch_id="d-bad-op",
