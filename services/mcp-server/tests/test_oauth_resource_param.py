@@ -235,3 +235,78 @@ def test_unknown_client_still_fails_without_resource() -> None:
             code_challenge_method="S256",
             resource=_RESOURCE,
         )
+
+
+def test_code_bound_resource_wins_over_token_mismatch() -> None:
+    svc = _service()
+    verifier, challenge = _pkce_pair()
+    auth_req = svc.validate_authorization_request(
+        response_type="code",
+        client_id="pub-client",
+        redirect_uri="https://grok.com/cb",
+        scope="mcp",
+        state=None,
+        code_challenge=challenge,
+        code_challenge_method="S256",
+        resource=_RESOURCE,
+    )
+    code = svc.issue_authorization_code(auth_req)
+    exchange_req = svc.validate_token_exchange(
+        grant_type="authorization_code",
+        code=code,
+        redirect_uri="https://grok.com/cb",
+        client_id="pub-client",
+        code_verifier=verifier,
+        client_secret=None,
+        resource="https://example.invalid/other",
+    )
+    body = svc.exchange_authorization_code(exchange_req)
+    record = svc.validate_access_token(str(body["access_token"]))
+    assert record is not None
+    assert record.resource == _RESOURCE
+
+
+def test_refresh_preserves_code_bound_resource() -> None:
+    svc = _service()
+    verifier, challenge = _pkce_pair()
+    auth_req = svc.validate_authorization_request(
+        response_type="code",
+        client_id="pub-client",
+        redirect_uri="https://grok.com/cb",
+        scope="mcp",
+        state=None,
+        code_challenge=challenge,
+        code_challenge_method="S256",
+        resource=_RESOURCE,
+    )
+    code = svc.issue_authorization_code(auth_req)
+    exchange_req = svc.validate_token_exchange(
+        grant_type="authorization_code",
+        code=code,
+        redirect_uri="https://grok.com/cb",
+        client_id="pub-client",
+        code_verifier=verifier,
+        client_secret=None,
+    )
+    body = svc.exchange_authorization_code(exchange_req)
+    refresh_req = svc.validate_refresh_exchange(
+        grant_type="refresh_token",
+        refresh_token=str(body["refresh_token"]),
+        client_id="pub-client",
+        client_secret=None,
+        resource="https://example.invalid/other",
+    )
+    rotated = svc.exchange_refresh_token(refresh_req)
+    record = svc.validate_access_token(str(rotated["access_token"]))
+    assert record is not None
+    assert record.resource == _RESOURCE
+    second_req = svc.validate_refresh_exchange(
+        grant_type="refresh_token",
+        refresh_token=str(rotated["refresh_token"]),
+        client_id="pub-client",
+        client_secret=None,
+    )
+    rotated_again = svc.exchange_refresh_token(second_req)
+    record_again = svc.validate_access_token(str(rotated_again["access_token"]))
+    assert record_again is not None
+    assert record_again.resource == _RESOURCE

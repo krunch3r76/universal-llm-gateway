@@ -82,7 +82,8 @@ def optional_oauth_resource(value: str | None) -> str | None:
 
     Whitespace-only values are treated as absent so clients that send an empty
     ``resource`` are not rejected. Multiple occurrences are not handled here —
-    callers pass the first value from the query/form (Starlette ``.get()``).
+    callers pass the value from the query/form (Starlette ``.get()``, which
+    returns the last occurrence when the key is repeated).
     """
     if value is None:
         return None
