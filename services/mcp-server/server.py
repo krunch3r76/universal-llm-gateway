@@ -33,6 +33,7 @@ from endpoint_surface import (
 from fastmcp import FastMCP
 from fs_description import build_fs_tool_description
 from fs_impl import fs_impl
+from list_cache_hints import fastmcp_list_cache_kwargs
 from mcp_events import flush, record
 from mcp_request_middleware import McpRequestEventsMiddleware
 from mcp_toolprogress import toolprogress_begin, toolprogress_end
@@ -271,7 +272,7 @@ def _build_server(
         overflow_registry: callables for rag and other demoted inline wrappers.
     """
     primary_tools = set(derive_surface_primary_tools(surface))
-    mcp: FastMCP = FastMCP(f"gateway-tools-{surface}")
+    mcp: FastMCP = FastMCP(f"gateway-tools-{surface}", **fastmcp_list_cache_kwargs())
     register_tools_for_surface(mcp, surface)
     register_cursor_bridge_tools(mcp)
     _discover_private_tools(mcp, surface=surface)
