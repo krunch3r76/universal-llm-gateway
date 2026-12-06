@@ -12,12 +12,14 @@ from implement_admission.workflow_registry import (
     CHECK_REVIEW_WORKFLOW,
     MECHANICAL_WORKFLOW,
     assert_workflow_registry_boot_conformance,
+    duty_conformance_errors,
     embed_workflow_registry_block,
     load_auto_judgment_default_model,
     load_workflow_registry,
     parse_workflow_registry,
     registry_errors,
     render_workflow_registry_block,
+    verify_duty_conformance,
     verify_workflow_registry_conformance,
     verify_workflow_registry_drift,
 )
@@ -27,6 +29,261 @@ pytestmark = pytest.mark.offline
 
 def test_live_file_conformance() -> None:
     assert verify_workflow_registry_conformance() == []
+
+
+def test_live_duty_conformance() -> None:
+    assert verify_duty_conformance() == []
+
+
+def test_duty_conformance_resolves_missing_path() -> None:
+    policy = {
+        "workflows": {
+            "mechanical_implement": {
+                "seat": "cursor-sdk",
+                "model": "cursor/composer-2.5",
+                "jobs": ["implement"],
+            }
+        },
+        "duties": {
+            "work": {
+                "mechanical": {
+                    "resolves": "workflows.ghost",
+                    "allowed": ["cursor/composer-2.5"],
+                    "denied": [],
+                }
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("resolves='workflows.ghost'" in e for e in errors)
+    assert any("not found in policy" in e for e in errors)
+
+
+def test_duty_conformance_resolved_model_not_in_allowed() -> None:
+    policy = {
+        "workflows": {
+            "investigate": {
+                "seat": "cursor-sdk",
+                "model": "cursor/grok-4.5",
+                "jobs": ["investigate"],
+            }
+        },
+        "duties": {
+            "work": {
+                "investigate": {
+                    "resolves": "workflows.investigate",
+                    "allowed": ["cursor/composer-2.5"],
+                    "denied": [],
+                }
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("not in allowed eligibility" in e for e in errors)
+
+
+def test_duty_conformance_resolved_model_denied_by_prefix() -> None:
+    policy = {
+        "impresario": {
+            "critic": {"model": "cdp/opus-5", "effort": "high"},
+            "allowed_critics": ["cdp/opus-5"],
+        },
+        "duties": {
+            "critic": {
+                "resolves": "impresario.critic",
+                "allowed_from": "impresario.allowed_critics",
+                "denied": [{"prefix": "cdp/", "reason": "blocked"}],
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("matches denied" in e for e in errors)
+
+
+def test_duty_conformance_denied_missing_reason() -> None:
+    policy = {
+        "duties": {
+            "live_checkout": {
+                "resolves": None,
+                "allowed": ["cursor/grok-4.5"],
+                "denied": [{"model": "cursor/grok-4.7"}],
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("must include a reason" in e for e in errors)
+
+
+def test_duty_conformance_invalid_knob_key() -> None:
+    policy = {
+        "duties": {
+            "live_checkout": {
+                "resolves": None,
+                "allowed": ["cursor/grok-4.5"],
+                "denied": [],
+                "knobs": {"effort": "high", "bogus": True},
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("knobs key 'bogus'" in e for e in errors)
+
+
+def test_duty_conformance_missing_allowed_and_allowed_from() -> None:
+    policy = {
+        "duties": {
+            "live_checkout": {
+                "resolves": None,
+                "denied": [],
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("must have non-empty allowed or allowed_from" in e for e in errors)
+
+
+def test_duty_conformance_resolved_model_denied_by_exact_model() -> None:
+    policy = {
+        "workflows": {
+            "auto_judgment": {
+                "seat": "cursor-sdk",
+                "model": "cursor/grok-4.5",
+                "jobs": ["answer"],
+            }
+        },
+        "duties": {
+            "work": {
+                "judgment": {
+                    "resolves": "workflows.auto_judgment",
+                    "allowed": ["cursor/grok-4.5"],
+                    "denied": [
+                        {
+                            "model": "cursor/grok-4.5",
+                            "reason": "blocked for test",
+                        }
+                    ],
+                }
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("matches denied" in e for e in errors)
+
+
+def test_duty_conformance_resolved_model_not_in_allowed_from() -> None:
+    policy = {
+        "impresario": {
+            "critic": {"model": "cdp/opus-5.5", "effort": "high"},
+            "allowed_critics": ["cursor/composer-2.5"],
+        },
+        "duties": {
+            "critic": {
+                "resolves": "impresario.critic",
+                "allowed_from": "impresario.allowed_critics",
+                "denied": [],
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("not in allowed eligibility" in e for e in errors)
+    assert any("cdp/opus-5.5" in e for e in errors)
+
+
+def test_duty_conformance_allowed_from_path_not_found() -> None:
+    policy = {
+        "duties": {
+            "critic": {
+                "resolves": None,
+                "allowed_from": "impresario.ghost_list",
+                "denied": [],
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("allowed_from='impresario.ghost_list'" in e for e in errors)
+    assert any("not found in policy" in e for e in errors)
+
+
+def test_duty_conformance_resolves_yields_no_model_string() -> None:
+    policy = {
+        "impresario": {"allowed_critics": ["cdp/opus-5.5"]},
+        "duties": {
+            "critic": {
+                "resolves": "impresario.allowed_critics",
+                "allowed": ["cdp/opus-5.5"],
+                "denied": [],
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("does not yield a model string" in e for e in errors)
+
+
+def test_duty_conformance_denied_without_model_or_prefix() -> None:
+    policy = {
+        "duties": {
+            "live_checkout": {
+                "resolves": None,
+                "allowed": ["cursor/grok-4.5"],
+                "denied": [{"reason": "orphan deny rule"}],
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("must include model or prefix" in e for e in errors)
+
+
+def test_duty_conformance_allowed_from_not_a_list() -> None:
+    policy = {
+        "impresario": {"critic": {"model": "cdp/opus-5.5", "effort": "high"}},
+        "duties": {
+            "critic": {
+                "resolves": None,
+                "allowed_from": "impresario.critic",
+                "denied": [],
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("must resolve to a list" in e for e in errors)
+
+
+def test_duty_conformance_exclude_author_family_passes() -> None:
+    policy = {
+        "duties": {
+            "reviewer": {
+                "implementation": {
+                    "resolves": None,
+                    "allowed": ["cursor/grok-4.5"],
+                    "denied": [],
+                    "constraints": {
+                        "approvals": 2,
+                        "fresh": True,
+                        "exclude_contributors": True,
+                        "exclude_author_family": "claude",
+                    },
+                }
+            }
+        },
+    }
+    assert duty_conformance_errors(policy) == []
+
+
+def test_duty_conformance_unknown_constraint_key() -> None:
+    policy = {
+        "duties": {
+            "reviewer": {
+                "plan": {
+                    "resolves": None,
+                    "allowed": ["cursor/grok-4.5"],
+                    "denied": [],
+                    "constraints": {"approvals": 1, "bogus": True},
+                }
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("constraints key 'bogus'" in e for e in errors)
 
 
 def test_load_auto_judgment_default_model_live() -> None:
