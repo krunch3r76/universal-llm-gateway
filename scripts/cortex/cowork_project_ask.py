@@ -288,7 +288,11 @@ def main(argv: list[str] | None = None) -> int:
         args.register = False
 
     if args.registration_id:
-        reg = cdp_registry.reattach(args.registration_id, holder=holder)
+        reg = cdp_registry.reattach(
+            args.registration_id,
+            holder=holder,
+            job=cdp_registry.CustodyJob.registry_cli(),
+        )
         args.cdp_url = reg.cdp_url
         _print_registration(reg)
         if args.deregister_on_exit:
@@ -320,7 +324,11 @@ def main(argv: list[str] | None = None) -> int:
                 "omit --cdp-url, or use --no-register for primary :9222"
             )
         purpose = args.purpose or args.intent or "ask"
-        reg = cdp_registry.register_lane(holder=holder, purpose=purpose)
+        reg = cdp_registry.register_lane(
+            holder=holder,
+            purpose=purpose,
+            job=cdp_registry.CustodyJob.registry_cli(),
+        )
         args.cdp_url = reg.cdp_url
         _print_registration(reg)
         if args.deregister_on_exit:
@@ -340,6 +348,8 @@ def main(argv: list[str] | None = None) -> int:
 def _print_registration(reg: cdp_registry.Registration) -> None:
     print(f"registration_id={reg.registration_id}", flush=True)
     print(f"cdp_url={reg.cdp_url}", flush=True)
+    if reg.owner_binding_id is not None:
+        print(f"owner_binding_id={reg.owner_binding_id}", flush=True)
     print(
         f"registry: port={reg.port} suffix={reg.profile_suffix} "
         f"holder={reg.holder} purpose={reg.purpose}",

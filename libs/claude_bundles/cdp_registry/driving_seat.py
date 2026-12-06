@@ -15,6 +15,7 @@ from typing import Any
 from claude_bundles import cdp_registry_events as _events
 from claude_bundles.what_is_running_view import OPERATOR_PURPOSES
 
+from .custody_write import CustodyJob
 from .models import (
     _HOST_LISTABLE_STATUSES,
     STATUS_DORMANT,
@@ -163,8 +164,13 @@ def ensure_driving_operator_seat(
     is_listening: _ListenFn | None = None,
     joined: list | None = None,
     account_id: str | None = None,
+    job: CustodyJob | None = None,
 ) -> Registration:
     """Return the open driving-operator seat for *parent_thread*.
+
+    *job* is handed to any relaunch or mint this call performs, making the
+    launched child owned by it; ``None`` launches uncustodied. Reusing a seat
+    that is already live launches nothing and changes no owner.
 
     When more than one listable host is already on the lane, keep the
     newest ``seat_bound_at`` and retire the others (``seat_closed_at``)
@@ -242,6 +248,7 @@ def ensure_driving_operator_seat(
                         holder=holder,
                         launch_chrome=launch_chrome,
                         is_listening=is_listening,
+                        job=job,
                     ),
                     account_id=account_id,
                 )
@@ -265,6 +272,7 @@ def ensure_driving_operator_seat(
                     holder=holder,
                     launch_chrome=launch_chrome,
                     is_listening=is_listening,
+                    job=job,
                 ),
                 account_id=account_id,
             )
@@ -292,6 +300,7 @@ def ensure_driving_operator_seat(
                 is_listening=is_listening,
                 joined=joined,
                 account_id=account_id,
+                job=job,
             ),
             account_id=account_id,
         )

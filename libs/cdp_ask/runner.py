@@ -149,6 +149,20 @@ def _open_tab_lane(
     )
 
 
+def _custody_job_for(req: SubmitProjectAskRequest):
+    """Return the custody job for this execution's launches, or None.
+
+    The job is the execution's Stargate execution id. A request that carries
+    none launches uncustodied, the same as any other jobless service launch.
+    """
+    from claude_bundles.cdp_registry.custody_write import CustodyJob
+
+    execution_id = resolve_stargate_execution_id(req)
+    if not execution_id:
+        return None
+    return CustodyJob("service_execution", execution_id)
+
+
 def bind_execution_lane(req: SubmitProjectAskRequest, *, holder: str):
     """Bind the Chrome host for one project-ask execution.
 
@@ -174,13 +188,16 @@ def bind_execution_lane(req: SubmitProjectAskRequest, *, holder: str):
         )
 
         pred_account: str | None = None
+        pred_job = _custody_job_for(req)
         pred_peek = store.load_active().get(pred)
         if isinstance(pred_peek, dict):
             pred_account = normalize_account_id(pred_peek.get("account_id"))
         try:
             launch_or_defer(
                 "hop_predecessor_relaunch",
-                lambda: cdp_registry.relaunch_dormant(pred, holder=holder),
+                lambda: cdp_registry.relaunch_dormant(
+                    pred, holder=holder, job=pred_job
+                ),
                 account_id=pred_account,
             )
             active = store.load_active()
@@ -210,6 +227,7 @@ def bind_execution_lane(req: SubmitProjectAskRequest, *, holder: str):
     except AccountNotSignedInError as exc:
         raise RuntimeError(f"cdp_ask account routing refused: {exc}") from exc
     joined: list = []
+    job = _custody_job_for(req)
     if purpose in OPERATOR_PURPOSES and kind != "hop" and parent:
         try:
             seat = ensure_driving_operator_seat(
@@ -219,6 +237,7 @@ def bind_execution_lane(req: SubmitProjectAskRequest, *, holder: str):
                 mission_kind=kind or "root",
                 joined=joined,
                 account_id=account_id,
+                job=job,
             )
         except OperatorSeatDeferred:
             seat = _open_tab_lane(req, holder=holder)
@@ -233,6 +252,7 @@ def bind_execution_lane(req: SubmitProjectAskRequest, *, holder: str):
                         mission_kind=req.mission_kind,
                         parent_thread=req.parent_thread,
                         account_id=account_id,
+                        job=job,
                     ),
                     account_id=account_id,
                 )

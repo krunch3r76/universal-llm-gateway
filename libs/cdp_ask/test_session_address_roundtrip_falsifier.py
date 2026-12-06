@@ -69,6 +69,7 @@ async def test_throwaway_session_url_close_reopen_continuity(
         purpose="throwaway",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert reg.bind_session_address(
         birth.registration_id,
@@ -94,6 +95,7 @@ async def test_throwaway_session_url_close_reopen_continuity(
         purpose="throwaway",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     page = MagicMock()
     page.url = THROW_URL

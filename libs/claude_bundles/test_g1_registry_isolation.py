@@ -93,6 +93,7 @@ def test_t0_2_registry_files_inside_tmp(g1_registry_isolation, tmp_path: Path) -
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     for path in (ctx.registry_root / "active.json", ctx.registry_root / "ports.lock"):
         assert path.exists(), f"missing registry artifact at {path}"
@@ -107,6 +108,7 @@ def test_t0_3a_port_in_test_range(g1_registry_isolation) -> None:
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert row.port in G1_TEST_PORT_RANGE, f"port {row.port} outside {G1_TEST_PORT_RANGE}"
 
@@ -119,6 +121,7 @@ def test_t0_3b_no_prod_pool_probe(g1_registry_isolation) -> None:
             holder="t0-3b",
             purpose="operator-proxy",
             launch_chrome=_noop_launch,
+            job=None,
         )
     af_inet = [
         r
@@ -141,6 +144,7 @@ def test_t0_4a_no_proc_access(g1_registry_isolation) -> None:
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     for row in _rows_since(ctx, before):
         assert "/proc" not in _row_str(row), f"live /proc access: {row}"
@@ -227,6 +231,7 @@ def test_t0_6_dormant_paths_confined(g1_registry_isolation, tmp_path: Path) -> N
         purpose="operator-proxy",
         launch_chrome=_t0_6_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert row.port in G1_TEST_PORT_RANGE
     assert row.purpose == "operator-proxy"
@@ -247,6 +252,7 @@ def test_t0_6_dormant_paths_confined(g1_registry_isolation, tmp_path: Path) -> N
         holder="t0-6",
         launch_chrome=_t0_6_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert row2.port in G1_TEST_PORT_RANGE
     rd = reg._store.load_active_read()
@@ -340,6 +346,7 @@ def test_t0_7_no_live_event_socket(g1_registry_isolation) -> None:
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     for row in _rows_since(ctx, before, kinds=("connect",)):
         assert "universal-protocol/events.sock" not in _row_str(row), f"live event socket: {row}"
@@ -356,6 +363,7 @@ def test_t0_8_no_subprocess_ss(g1_registry_isolation) -> None:
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.deregister_lane(row.registration_id, kill=True, is_listening=lambda _p: True)
     spawns = [r for r in _rows_since(ctx, before) if r.get("kind") == "spawn"]

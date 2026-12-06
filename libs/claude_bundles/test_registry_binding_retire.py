@@ -82,6 +82,7 @@ def _dormant_seat(url: str = _CSE, purpose: str = "operator-proxy") -> str:
         purpose=purpose,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.bind_chat_url_only(seat.registration_id, chat_url=url)
     reg._release_driver_lock(seat.registration_id)
@@ -95,6 +96,7 @@ def _live_seat(url: str = _CSE) -> str:
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.bind_session_address(seat.registration_id, chat_url=url)
     reg._release_driver_lock(seat.registration_id)
@@ -115,6 +117,7 @@ def test_bind_session_address_idempotent_www_while_in_flight(
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     rid = seat.registration_id
     reg.bind_chat_url_only(rid, chat_url=canonical)
@@ -305,6 +308,7 @@ def test_retired_a_does_not_shadow_current_b(
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     ).registration_id
     reg.bind_chat_url_only(rid_b, chat_url=_CSE)
     reg._release_driver_lock(rid_b)
@@ -510,6 +514,7 @@ def test_resolve_bound_a_bound_b_retired_b_retired_a(
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     ).registration_id
     cse_provenance.append_episode(
         chat_url=_CSE,

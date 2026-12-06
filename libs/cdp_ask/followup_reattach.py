@@ -400,7 +400,10 @@ async def _wake_dormant_seat(chat_url: str, *, holder: str) -> ReattachOutcome |
     if seat is None:
         return None
     try:
-        reg = cdp_registry.relaunch_dormant(seat.registration_id, holder=holder)
+        # No execution id reaches this wake, so the relaunch is uncustodied.
+        reg = cdp_registry.relaunch_dormant(
+            seat.registration_id, holder=holder, job=None
+        )
     except Exception as exc:
         from claude_bundles import cdp_lane
         from claude_bundles import cdp_registry_store as store
@@ -720,11 +723,13 @@ async def ensure_cse_attached(
             )
         return ReattachOutcome(ok=False, error="reattach_no_host_available")
 
+    # No execution id reaches this mint, so the host is uncustodied.
     reg = cdp_registry.register_lane(
         holder=holder,
         purpose=purpose,
         parent_thread=parent_thread,
         mission_kind=mission_kind,
+        job=None,
     )
     opened = await _navigate_new_page(reg, chat_url)
     mint_attempted = attempted_ids() + (reg.registration_id,)

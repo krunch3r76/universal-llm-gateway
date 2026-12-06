@@ -13,6 +13,7 @@ from typing import Any
 from claude_bundles import cdp_lane, cdp_lane_reaper
 from claude_bundles import cdp_registry_store as _store
 
+from . import custody_write as _custody_write
 from .custody import custody_decision
 from .models import (
     _RECLAIMABLE_STATUSES,
@@ -41,6 +42,17 @@ def _protected_registration_ids(
         for rid, row in active.items()
         if isinstance(row, dict) and _hygiene_should_retain(row)
     )
+
+
+def _kill_legacy_orphan_row(row: dict[str, Any]) -> None:
+    """Stop an orphaned row past its TTL, unless the row carries custody.
+
+    The standing pass holds no stop authority over a custody row; such a row
+    is released only by the verified-exit writer.
+    """
+    if row.get("custody") is not None:
+        return
+    cdp_lane.verified_stop(row)
 
 
 def _profile_path_from_row(row: dict[str, Any]) -> Path | None:
@@ -214,9 +226,14 @@ def _park_dead_chrome_row(
     by URL. Without a URL there is nothing to resume and it is ``released``.
     Rows whose recorded execution is still in flight park too — the driver
     sees the dead tab as a host loss and resumes through the dormant seat.
+
+    A custody row reaches here only after its exit was verified. It keeps
+    ``chrome_pid`` and its start ticks, because that recorded exit releases
+    the row only while it matches them.
     """
     updated = dict(row)
-    updated["chrome_pid"] = None
+    if updated.get("custody") is None:
+        updated["chrome_pid"] = None
     if str(row.get("chat_url") or "").strip():
         updated["status"] = "dormant"
         updated["dormant_at"] = now
@@ -388,7 +405,15 @@ def hygiene_reclaim_extended(
     is_listening: _ListenFn | None = None,
     chrome_port_for_profile: Callable[[Path], int | None] | None = None,
 ) -> HygieneReclaimResult:
-    """Reclaim released/orphaned rows and optionally sweep stale active or orphan profiles."""
+    """Reclaim released/orphaned rows and optionally sweep stale active or orphan profiles.
+
+    Order under the one owning ``ports_lock``: first the verified-exit writer
+    probes every custody row without signalling, so an owned row whose exact
+    child is already dead is recorded ``exited`` and released in this same
+    pass; then the protected set is computed; then the reapers run on the
+    unprotected rows. The orphaned-TTL reaper's ``kill_row`` never signals a
+    custody row: this pass holds no stop authority over one.
+    """
     if storage_refused("hygiene"):
         return HygieneReclaimResult(reclaimed_ports=[], removed_profiles=[])
 
@@ -404,6 +429,11 @@ def hygiene_reclaim_extended(
             expire_stale_in_flight(should_retain=_hygiene_should_retain)
     with _store.ports_lock():
         active = _store.load_active()
+        for rid, row in active.items():
+            if isinstance(row, dict) and row.get("custody") is not None:
+                _custody_write.settle_exact_exit(
+                    active, rid, stop=False, site="hygiene"
+                )
         protected = _protected_registration_ids(active)
         if include_stale_active:
             _reap_stale_active_rows(active, listen, skip_rids=protected)
@@ -415,9 +445,7 @@ def hygiene_reclaim_extended(
         cdp_lane_reaper.reap_orphaned_alive_rows(
             orphan_view,
             listen,
-            kill_row=lambda row: __import__(
-                "claude_bundles.cdp_lane", fromlist=["verified_stop"]
-            ).verified_stop(row),
+            kill_row=_kill_legacy_orphan_row,
             is_attached=lambda rid: _orphan_row_attached(rid, active, listen),
             include_ttl_reap=include_stale_active,
         )

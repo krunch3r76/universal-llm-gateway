@@ -183,6 +183,7 @@ def _borrow_seat_mismatch_setup(
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     if bind_prior:
         assert reg.bind_session_address(
@@ -221,6 +222,7 @@ def _arm_reattach_mint_lane(monkeypatch: pytest.MonkeyPatch, reg: Any) -> Any:
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     monkeypatch.setattr(
         "cdp_ask.followup_reattach.cdp_registry.register_lane",
@@ -640,6 +642,7 @@ async def test_reattach_mints_after_all_lane_binds_refuse(
         purpose="operator-proxy",
         parent_thread="22938",
         mission_kind=None,
+        job=None,
     )
 
 
@@ -749,6 +752,7 @@ async def test_reattach_skips_lane_holding_other_chat_url_mints(
         purpose=None,
         parent_thread="22938",
         mission_kind=None,
+        job=None,
     )
 
 
@@ -876,7 +880,7 @@ async def test_launch_path_registers_lane(monkeypatch: pytest.MonkeyPatch) -> No
     assert outcome.ok is True
     assert outcome.lane_created is True
     register.assert_called_once_with(
-        holder="h", purpose=None, parent_thread=None, mission_kind=None
+        holder="h", purpose=None, parent_thread=None, mission_kind=None, job=None
     )
 
 
@@ -1004,7 +1008,7 @@ async def test_orphan_only_discovery_does_not_exhaust_capacity(
     assert outcome.error != "lane_capacity_exhausted"
     assert outcome.error == "reattach_navigate_failed"
     register.assert_called_once_with(
-        holder="h", purpose=None, parent_thread=None, mission_kind=None
+        holder="h", purpose=None, parent_thread=None, mission_kind=None, job=None
     )
 
 
@@ -1494,7 +1498,7 @@ async def test_dormant_seat_is_woken_before_borrowing_another_host(
     assert outcome.relaunched is True
     assert outcome.lane_created is False
     assert outcome.registration_id == "reg-parked"
-    relaunch.assert_called_once_with("reg-parked", holder="h")
+    relaunch.assert_called_once_with("reg-parked", holder="h", job=None)
     register.assert_not_called()
 
 
@@ -1529,6 +1533,7 @@ def _seed_k44_superseded_dormant_predecessor(
         parent_thread=K44_LANE,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert reg.bind_chat_url_only(pred.registration_id, chat_url=CSE_A)
     reg.bind_driving_seat(pred.registration_id)
@@ -1539,6 +1544,7 @@ def _seed_k44_superseded_dormant_predecessor(
         parent_thread=K44_LANE,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert reg.bind_chat_url_only(succ.registration_id, chat_url=CSE_K44_SUCC)
     reg.bind_driving_seat(succ.registration_id)
@@ -1950,6 +1956,7 @@ async def test_k44_attach_never_borrows_unrelated_host(
         parent_thread="99999",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     relaunch = _k44_attach_patches(monkeypatch)
     from cdp_ask import followup_reattach as fr
@@ -2938,6 +2945,7 @@ async def test_restore_session_address_rebound_skips_stale_prior(
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     rid = host.registration_id
     assert reg.bind_session_address(rid, chat_url=CSE_TARGET_38282)
@@ -2980,12 +2988,14 @@ async def test_restore_session_address_clears_when_prior_held_elsewhere(
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     borrowed = reg.register_lane(
         holder="borrow",
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert reg.bind_session_address(other.registration_id, chat_url=CSE_PRIOR_38282)
     assert reg.bind_session_address(borrowed.registration_id, chat_url=CSE_TARGET_38282)
@@ -3023,6 +3033,7 @@ async def test_lane_busy_skips_restore_when_inflight_paste_holds_target(
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert reg.bind_session_address(
         reg_borrowed.registration_id, chat_url=CSE_TARGET_38282
@@ -3191,6 +3202,7 @@ async def test_refusal_teardown_skips_restore_when_host_rebound_before_teardown(
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert reg.bind_session_address(
         reg_borrowed.registration_id, chat_url=CSE_PRIOR_38282
@@ -3247,6 +3259,7 @@ async def test_identity_omitted_second_resolve_mismatch_restores_borrow(
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert reg.bind_session_address(borrowed.registration_id, chat_url=CSE_PRIOR_38282)
     parked = reg.register_lane(
@@ -3254,6 +3267,7 @@ async def test_identity_omitted_second_resolve_mismatch_restores_borrow(
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert reg.bind_session_address(parked.registration_id, chat_url=CSE_TARGET_38282)
     reg._release_driver_lock(parked.registration_id)
@@ -3390,6 +3404,7 @@ def _open_operator_pair(lane: str) -> tuple[Any, Any, Any]:
         parent_thread=lane,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     borrowed = reg.register_lane(
         holder="borrow-open",
@@ -3397,6 +3412,7 @@ def _open_operator_pair(lane: str) -> tuple[Any, Any, Any]:
         parent_thread=lane,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     with reg._store.ports_lock():
         active = reg._store.load_active()
@@ -3824,6 +3840,7 @@ async def test_reattach_host_on_other_lane_still_mismatches(
         parent_thread=lane,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     borrowed = reg.register_lane(
         holder="borrow-other",
@@ -3831,6 +3848,7 @@ async def test_reattach_host_on_other_lane_still_mismatches(
         parent_thread="99999",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     with reg._store.ports_lock():
         active = reg._store.load_active()
@@ -3931,6 +3949,7 @@ def _claim_chat_on_other_lane(
         parent_thread=other_lane,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert reg.bind_chat_url_only(foreign.registration_id, chat_url=chat_url)
     return foreign.registration_id
@@ -3952,6 +3971,7 @@ def _dormant_misbound_lane_pair(
         parent_thread=lane,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     minted = reg.register_lane(
         holder="reattach-mint",
@@ -3959,6 +3979,7 @@ def _dormant_misbound_lane_pair(
         parent_thread=lane,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     with reg._store.ports_lock():
         active = reg._store.load_active()
@@ -4266,6 +4287,7 @@ def test_dormant_carve_out_cas_does_not_close_live_holder(
         parent_thread=lane,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     with reg_mod._store.ports_lock():
         active = reg_mod._store.load_active()
@@ -4467,6 +4489,7 @@ def test_active_holder_still_mismatches(
         parent_thread=lane,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     req = FollowupProjectAskRequest(
         prompt_text="memo",
@@ -4497,6 +4520,7 @@ def _vacant_lane_registration(lane: str) -> tuple[Any, Any]:
         parent_thread=lane,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert reg.bind_chat_url_only(host.registration_id, chat_url=CSE_TARGET_38282)
     active = reg._store.load_active()
@@ -4752,6 +4776,7 @@ def test_commit_vacant_snapshot_null_to_other_refuses(
         parent_thread=lane,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     with reg._store.ports_lock():
         active = reg._store.load_active()

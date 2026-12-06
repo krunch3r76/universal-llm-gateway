@@ -715,6 +715,7 @@ def test_bind_unified_chat_conflict_same_uuid(
         parent_thread="12564",
         launch_chrome=lambda port, profile: 1,
         is_listening=lambda _p: False,
+        job=None,
     )
     second = reg.register_lane(
         holder="b",
@@ -723,6 +724,7 @@ def test_bind_unified_chat_conflict_same_uuid(
         parent_thread="12564",
         launch_chrome=lambda port, profile: 1,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert reg.bind_session_address(first.registration_id, chat_url=_UNIFIED_CHAT)
     with pytest.raises(ProtocolError) as exc:

@@ -192,6 +192,7 @@ def test_register_lane_records_display(
         holder="display-test",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert r.display == ":7"
     active = reg._load_active()
@@ -206,6 +207,7 @@ def test_register_lane_records_mission_lineage(isolated_registry: Path) -> None:
         parent_thread="6655",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert r.mission_kind == "hop"
     assert r.parent_thread == "6655"
@@ -221,6 +223,7 @@ def test_register_lane_rejects_unknown_mission_kind(isolated_registry: Path) -> 
             mission_kind="nested",
             launch_chrome=_noop_launch,
             is_listening=lambda _p: False,
+            job=None,
         )
 
 
@@ -233,6 +236,7 @@ def test_deregister_kill_true_on_orphaned_alive(
         holder="a",
         launch_chrome=_owned_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     chrome_pid = reg._load_active()[r.registration_id]["chrome_pid"]
     reg.deregister_lane(
@@ -268,6 +272,7 @@ def test_concurrent_register_distinct_ports(isolated_registry: Path) -> None:
                 purpose="ask",
                 launch_chrome=_noop_launch,
                 is_listening=lambda _p: False,
+                job=None,
             )
             results.append((r.port, r.profile_suffix))
             hold.wait(timeout=5)
@@ -300,6 +305,7 @@ def test_register_exhausted_fails_closed(isolated_registry: Path) -> None:
                 holder=f"h{i}",
                 launch_chrome=_noop_launch,
                 is_listening=lambda _p: False,
+                job=None,
             )
         )
     with pytest.raises(reg.RegistryExhaustedError, match="hygiene"):
@@ -307,6 +313,7 @@ def test_register_exhausted_fails_closed(isolated_registry: Path) -> None:
             holder="overflow",
             launch_chrome=_noop_launch,
             is_listening=lambda _p: False,
+            job=None,
         )
     # deregister marks released — reclaim-on-register recycles the port
     reg.deregister_lane(regs[0].registration_id)
@@ -314,6 +321,7 @@ def test_register_exhausted_fails_closed(isolated_registry: Path) -> None:
         holder="after-release",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert again.port == regs[0].port
 
@@ -323,6 +331,7 @@ def test_deregister_marks_released_not_free(isolated_registry: Path) -> None:
         holder="a",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.deregister_lane(r.registration_id, is_listening=lambda _p: False)
     active = reg._load_active()
@@ -343,6 +352,7 @@ def test_deregister_voluntary_default_kills_listener(
         holder="a",
         launch_chrome=_owned_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     chrome_pid = reg._load_active()[r.registration_id]["chrome_pid"]
     reg.deregister_lane(r.registration_id, is_listening=lambda _p: True)
@@ -362,6 +372,7 @@ def test_deregister_cse_not_found_never_kills(
         holder="a",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.deregister_lane(
         r.registration_id,
@@ -381,6 +392,7 @@ def test_list_capacity_excludes_orphaned_alive(isolated_registry: Path) -> None:
         holder="a",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.deregister_lane(
         r.registration_id,
@@ -402,6 +414,7 @@ def test_kill_false_exit_leaves_listable_retained(
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.deregister_lane(
         r.registration_id,
@@ -428,10 +441,11 @@ def test_reattach_refuses_retained_status(isolated_registry: Path) -> None:
         holder="seat-1",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.deregister_lane(r.registration_id, kill=False, reason="retained")
     with pytest.raises(reg.RegistryError, match="not active"):
-        reg.reattach(r.registration_id, holder="seat-1")
+        reg.reattach(r.registration_id, holder="seat-1", job=None)
 
 
 def test_hygiene_keeps_retained_live_not_orphaned_retry(
@@ -510,9 +524,10 @@ def test_reattach_same_holder_ok(isolated_registry: Path) -> None:
         holder="seat-1",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg._release_driver_lock(r.registration_id)
-    again = reg.reattach(r.registration_id, holder="seat-1")
+    again = reg.reattach(r.registration_id, holder="seat-1", job=None)
     assert again.port == r.port
     assert again.registration_id == r.registration_id
 
@@ -522,10 +537,11 @@ def test_reattach_foreign_holder_fails(isolated_registry: Path) -> None:
         holder="seat-1",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg._release_driver_lock(r.registration_id)
     with pytest.raises(reg.RegistryError, match="holder mismatch"):
-        reg.reattach(r.registration_id, holder="seat-2")
+        reg.reattach(r.registration_id, holder="seat-2", job=None)
 
 
 def test_second_driver_attach_fails_closed(isolated_registry: Path) -> None:
@@ -533,6 +549,7 @@ def test_second_driver_attach_fails_closed(isolated_registry: Path) -> None:
         holder="seat-1",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     # Drop local map but keep the flock fd open (peer process still holds lease).
     held_fd = reg._HELD_LOCKS.pop(r.registration_id)
@@ -768,6 +785,7 @@ def test_launch_failure_rolls_back_allocating(
             account_id="default",
             launch_chrome=boom,
             is_listening=lambda _port: False,
+            job=None,
         )
     assert raised.value is seed_error
     assert calls == [1]
@@ -826,6 +844,7 @@ def test_register_lane_mints_at_sixty_three_of_sixty_four_x_clients(
         holder="a",
         launch_chrome=capture_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert launched
     assert r.display == ":2"
@@ -844,23 +863,24 @@ def test_reattach_emits_reattached(
         holder="seat-1",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     events.clear()
     reg._release_driver_lock(r.registration_id)
-    reg.reattach(r.registration_id, holder="seat-1")
+    reg.reattach(r.registration_id, holder="seat-1", job=None)
     assert events == ["cdp.port.reattached"]
 
 
 def test_used_ports_snapshot_includes_active(isolated_registry: Path) -> None:
     r = reg.register_lane(
-        holder="a", launch_chrome=_noop_launch, is_listening=lambda _p: False
+        holder="a", launch_chrome=_noop_launch, is_listening=lambda _p: False, job=None
     )
     assert r.port in reg.used_ports_snapshot()
 
 
 def test_process_holds_driver_lock_after_register(isolated_registry: Path) -> None:
     r = reg.register_lane(
-        holder="a", launch_chrome=_noop_launch, is_listening=lambda _p: False
+        holder="a", launch_chrome=_noop_launch, is_listening=lambda _p: False, job=None
     )
     assert reg.process_holds_driver_lock(r.registration_id)
     reg._release_driver_lock(r.registration_id)
@@ -869,7 +889,7 @@ def test_process_holds_driver_lock_after_register(isolated_registry: Path) -> No
 
 def test_is_driver_lock_held_reflects_peer(isolated_registry: Path) -> None:
     r = reg.register_lane(
-        holder="a", launch_chrome=_noop_launch, is_listening=lambda _p: False
+        holder="a", launch_chrome=_noop_launch, is_listening=lambda _p: False, job=None
     )
     assert reg.is_driver_lock_held(r.registration_id)
     reg._release_driver_lock(r.registration_id)
@@ -884,6 +904,7 @@ def test_registered_lane_dicts_enriched_fields(
         purpose="ask",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     rows = cdp_orphans.registered_lane_dicts()
     assert len(rows) == 1
@@ -903,6 +924,7 @@ def test_hygiene_rmtree_released_profile(
         holder="a",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     profile = r.profile
     assert profile.exists()
@@ -1203,6 +1225,7 @@ def test_bind_session_address_survives_release(isolated_registry: Path) -> None:
         holder="a",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     url = "https://claude.ai/cowork/cse_bindTest001"
     assert reg.bind_session_address(r.registration_id, chat_url=url, execution_id="e1")
@@ -1306,6 +1329,7 @@ def test_reserve_allocating_row_cross_account_does_not_join(
         listen=lambda _port: False,
         launch=False,
         account_id="default",
+        job=None,
     )
     assert minted is True
     assert row["registration_id"] != seeded_id
@@ -1319,6 +1343,7 @@ def test_reserve_allocating_row_cross_account_does_not_join(
         listen=lambda _port: False,
         launch=False,
         account_id="account-2",
+        job=None,
     )
     assert joined is False
     assert joined_row["registration_id"] == seeded_id
@@ -1346,6 +1371,7 @@ def test_allocating_row_strips_seat_fields_and_rollback_drops_it(
             "seat_bound_at": 1.0,
             "seat_closed_at": None,
         },
+        job=None,
     )
     assert minted is True
     stored = reg._load_active()[row["registration_id"]]
@@ -1392,6 +1418,7 @@ if mode == "exit_in_launch":
         parent_thread=parent,
         launch_chrome=_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
 elif mode == "second":
     reg.register_lane(
@@ -1402,6 +1429,7 @@ elif mode == "second":
         launch_chrome=lambda port, profile: (
             profile.mkdir(parents=True, exist_ok=True) or 99001
         ),
+        job=None,
         is_listening=lambda _p: False,
     )
 """
@@ -1617,6 +1645,7 @@ def test_unheld_alive_allocating_join_raises_without_second_mint(
             listen=lambda _p: False,
             launch_fn=_noop_launch,
             joined=None,
+            job=None,
         )
     assert mint_calls == []
     assert len(reg._load_active()) == 1
@@ -1681,6 +1710,7 @@ def test_dead_holder_live_chrome_keeps_allocating_row_and_mints(
         listen=lambda p: p == port,
         launch_fn=_noop_launch,
         joined=None,
+        job=None,
     )
     assert mint_join == [False]
     assert rid in reg._load_active()

@@ -63,6 +63,7 @@ def _mint_driving(*, holder: str = "seat-test") -> Any:
         parent_thread=_LANE,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
 
 
@@ -151,6 +152,7 @@ def test_retire_predecessor_emits_lane_bound_and_released(
         parent_thread=_LANE,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     captured.clear()
     released = retire_predecessor_identity(succ.registration_id)
@@ -380,6 +382,7 @@ def test_stamp_only_hop_does_not_retire_predecessor(
         parent_thread=_LANE,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     stamp = build_seat_registration_stamp(
         successor_birth_id="birth-succ",

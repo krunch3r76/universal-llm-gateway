@@ -12,6 +12,7 @@ ceiling — is what bounds display occupancy.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import time
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,9 @@ from claude_bundles import cdp_lane
 from claude_bundles import cdp_registry_events as _events
 from claude_bundles import cdp_registry_store as _store
 
+from . import custody_write as _custody_write
+from .custody import custody_decision
+from .custody_write import CustodyJob
 from .driver_locks import (
     _release_driver_lock,
     is_driver_lock_held,
@@ -173,6 +177,13 @@ def make_dormant(
     still be a lock-free active seat that a relaunch flips before this caller
     takes the lock. That re-check is a status compare only — the lock is not
     re-entrant — and it does not kill, write, or release the driver lock.
+
+    A custody row is parked only after the verified-exit writer, called under
+    the lock after those refusals, reports its exact child ``exited``. The
+    parked row then keeps ``chrome_pid`` and its start ticks so the recorded
+    exit keeps matching and the row stays releasable. An unverified exit is
+    refused as ``custody_retained`` with nothing written. A row protected for
+    another reason is refused as ``custody_protected``.
     """
     listen = is_listening or cdp_lane.is_listening
     # Debt and lock probes run before ports.lock: both read other registry files
@@ -210,8 +221,15 @@ def make_dormant(
                 {"registration_id": registration_id, "reason": "tab_sharers"},
             )
             return None
-        from .custody import custody_decision
-
+        outcome = _custody_write.settle_exact_exit(
+            active, registration_id, stop=True, site="park"
+        )
+        if outcome == "retained":
+            _store.append_log(
+                "dormant_refused",
+                {"registration_id": registration_id, "reason": "custody_retained"},
+            )
+            return None
         if custody_decision(row).retain:
             _store.append_log(
                 "dormant_refused",
@@ -219,13 +237,14 @@ def make_dormant(
             )
             return None
         port = row.get("port")
-        if isinstance(port, int) and listen(port):
+        if outcome == "not_custody" and isinstance(port, int) and listen(port):
             __import__("claude_bundles.cdp_lane", fromlist=["verified_stop"]).verified_stop(row)
         updated = dict(row)
         updated["status"] = STATUS_DORMANT
         updated["dormant_at"] = time.time()
         updated["dormant_reason"] = reason
-        updated["chrome_pid"] = None
+        if updated.get("custody") is None:
+            updated["chrome_pid"] = None
         active[registration_id] = updated
         _store.write_active(active)
         _store.append_log("dormant", updated)
@@ -270,8 +289,22 @@ def relaunch_dormant(
     holder: str | None = None,
     launch_chrome: _LaunchFn | None = None,
     is_listening: _ListenFn | None = None,
+    job: CustodyJob | None,
 ) -> Registration:
-    """Restart a dormant seat's Chrome on a fresh port, reusing its profile."""
+    """Restart a dormant seat's Chrome on a fresh port, reusing its profile.
+
+    *job* is required and has no default. A non-None job makes the relaunched
+    child owned by it, and the returned ``Registration.owner_binding_id`` is
+    the new binding; ``None`` relaunches uncustodied and returns no binding.
+
+    Raises:
+        SeatContended: the row is not dormant, or the custody decision still
+            retains it (``depth="reserve_custody"``): its previous child has
+            no verified exit, so the ID cannot be reused.
+        RegistryError: unknown ID, or the seat was closed before or during
+            the relaunch. A custody row whose new child could not be stopped
+            stays ``active`` and owned, with that child tracked.
+    """
     row = _store.load_active().get(registration_id)
     if row is None:
         raise RegistryError(f"unknown registration_id: {registration_id!r}")
@@ -309,6 +342,7 @@ def relaunch_dormant(
         },
         expect_status="dormant",
         launch=True,
+        job=job,
     )
     launched_display = str(reserved.get("display") or "").strip()
     try:
@@ -327,6 +361,7 @@ def relaunch_dormant(
         raise
     # Display is placement; chat URL stays the identity. Reserve writes the
     # admitted display; this rewrite covers a row that still names the old one.
+    owner_binding_id = _custody_write.owner_binding_of(activated)
     _place_display(registration_id, launched_display)
     placed = _store.load_active().get(registration_id)
     if isinstance(placed, dict):
@@ -344,7 +379,7 @@ def relaunch_dormant(
         # clear seat_closed_at and close the hop that just won the seat.
         current = _store.load_active().get(registration_id) or {}
         if current.get("seat_closed_at") is not None:
-            _abandon_superseded_relaunch(registration_id, row, current.get("port"))
+            _abandon_superseded_relaunch(registration_id, row, current)
             raise RegistryError(
                 f"registration {registration_id!r} has seat_closed_at set; "
                 "refusing relaunch of a superseded seat"
@@ -352,7 +387,7 @@ def relaunch_dormant(
         bind_driving_seat(registration_id)
         bound = _store.load_active().get(registration_id) or {}
         if bound.get("seat_closed_at") is not None:
-            _abandon_superseded_relaunch(registration_id, row, bound.get("port"))
+            _abandon_superseded_relaunch(registration_id, row, bound)
             raise RegistryError(
                 f"registration {registration_id!r} has seat_closed_at set; "
                 "refusing relaunch of a superseded seat"
@@ -367,20 +402,26 @@ def relaunch_dormant(
                 chat_url=chat_url,
             )
         )
-    return reg
+    # Only the minting caller's return value carries the binding (S-2).
+    return dataclasses.replace(reg, owner_binding_id=owner_binding_id)
 
 
 def _abandon_superseded_relaunch(
     registration_id: str,
     prior: dict[str, Any],
-    port: Any,
+    current: dict[str, Any],
 ) -> None:
     """Park a relaunch the hop already closed, and drop its Chrome.
 
     Leaving the row active with the driver lock held blocks both dormancy
     (``driver_attached``) and a later claim of the same lock.
+
+    *prior* is the pre-relaunch snapshot, so a stop aimed at it can never
+    reach the relaunched child. When *current* carries custody that stop is
+    skipped; ``_restore_dormant`` settles the new child under its lock.
     """
-    if isinstance(port, int):
+    port = current.get("port")
+    if isinstance(port, int) and current.get("custody") is None:
         with contextlib.suppress(Exception):
             __import__("claude_bundles.cdp_lane", fromlist=["verified_stop"]).verified_stop(prior)
     _restore_dormant(registration_id, prior)
@@ -391,15 +432,37 @@ def _restore_dormant(registration_id: str, prior: dict[str, Any]) -> None:
 
     A close that landed after *prior* was read stays. Overwriting it would
     reopen the predecessor and drop ``superseded_by``.
+
+    When the stored row is one the custody decision retains (a relaunched,
+    owned child), the verified-exit writer settles that child first, under
+    this lock. Without a verified exit the row is not written at all: it
+    stays ``active`` and owned with its child tracked, and only the driver
+    lock is released. After a verified exit the seat-closed branch parks the
+    row keeping ``chrome_pid``, ticks and custody; the other branch restores
+    *prior* as before, and the ``custody_exited`` journal line is then the
+    record of the relaunched child's exit.
     """
     with contextlib.suppress(Exception):
         with _store.ports_lock():
             active = _store.load_active()
             current = active.get(registration_id)
-            if isinstance(current, dict) and current.get("seat_closed_at") is not None:
+            retained = (
+                isinstance(current, dict)
+                and custody_decision(current).retain
+                and _custody_write.settle_exact_exit(
+                    active, registration_id, stop=True, site="relaunch_unwind"
+                )
+                != "exited"
+            )
+            if retained:
+                pass
+            elif (
+                isinstance(current, dict) and current.get("seat_closed_at") is not None
+            ):
                 closed = dict(current)
                 closed["status"] = STATUS_DORMANT
-                closed["chrome_pid"] = None
+                if closed.get("custody") is None:
+                    closed["chrome_pid"] = None
                 active[registration_id] = closed
                 _store.write_active(active)
                 _store.append_log("dormant_relaunch_failed", closed)
@@ -441,8 +504,6 @@ def reclaim_dormant_rows(
             over_cap = index >= cap
             if age < ttl and not over_cap:
                 continue
-            from .custody import custody_decision
-
             if custody_decision(row).retain:
                 continue
             updated = dict(row)

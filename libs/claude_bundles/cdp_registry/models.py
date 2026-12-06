@@ -6,7 +6,7 @@ import json
 import os
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -588,6 +588,10 @@ class Registration:
     account_id: str | None = None
     root_starttime_ticks: int | None = None
     scope_unit: str | None = None
+    # Set only on the value returned to the caller that minted the row's
+    # custody; ``_row_to_registration`` never reads it from a row. Kept out of
+    # ``repr`` so logging a minted Registration does not disclose the bearer.
+    owner_binding_id: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)

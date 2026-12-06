@@ -36,7 +36,7 @@ def test_hop_bind_relaunch_before_register_and_stamps_hold(
         _write,
     )
 
-    def _relaunch(registration_id: str, *, holder: str) -> MagicMock:
+    def _relaunch(registration_id: str, *, holder: str, job: object) -> MagicMock:
         call_order.append("relaunch")
         assert registration_id == pred
         return MagicMock(registration_id=registration_id)
@@ -96,4 +96,4 @@ def test_relaunch_dormant_refuses_seat_closed_at(
         }
     )
     with pytest.raises(RegistryError, match="seat_closed_at"):
-        reg.relaunch_dormant(rid, holder="test")
+        reg.relaunch_dormant(rid, holder="test", job=None)

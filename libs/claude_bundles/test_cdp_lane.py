@@ -132,6 +132,7 @@ def test_cdp_display_prefers_cdp_display(
         mission_kind="root",
         parent_thread="t1",
         listen=lambda _port: False,
+        job=None,
     )
     assert minted is True
     assert row["display"] == resolved

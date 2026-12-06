@@ -55,6 +55,7 @@ def test_bind_execution_lane_operator_proxy_uses_ensure() -> None:
         mission_kind="root",
         joined=[],
         account_id="default",
+        job=None,
     )
     mint.assert_not_called()
     retire.assert_called_once_with("driving-root", parent_thread="9497")
@@ -643,6 +644,7 @@ def test_second_reentry_raises_joined_reentry_exhausted(
             launch_fn=lambda _port, _profile: 1,
             joined=None,
             reentry=True,
+            job=None,
         )
     assert reserve_calls == []
 

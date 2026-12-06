@@ -193,7 +193,12 @@ def release_dead_chat_url_holders(
     A Cowork session is the URL. A dead Chrome row is not an attachment, so it
     must not keep ``attachment.conflict`` raised for a later bind. Live rows
     and other URLs stay. Mutates *active*; caller writes it.
+
+    A row the custody decision retains is never released here: this path
+    verifies no exit. Hygiene's verified-exit probe releases it instead.
     """
+    from claude_bundles.cdp_registry.custody import custody_decision
+
     norm = claude_seat_identity_key(chat_url or "")
     if not norm:
         return []
@@ -203,6 +208,7 @@ def release_dead_chat_url_holders(
         if isinstance(row, dict)
         and row.get("status") == "orphaned_alive"
         and claude_seat_identity_key(str(row.get("chat_url") or "")) == norm
+        and not custody_decision(row).retain
     }
     if not subset:
         return []

@@ -87,6 +87,8 @@ def _mint_pool_host(*, trigger: str, account_id: str | None = None) -> dict[str,
             mission_kind=None,
             parent_thread=None,
             account_id=acct if acct != "default" else None,
+            # A pool host is shared by every tab on it; no one execution owns it.
+            job=None,
         )
         _release_driver_lock(host_reg.registration_id)
         active = _store.load_active()

@@ -68,6 +68,7 @@ def _mint(*, holder: str = "h", kind: str = "root") -> Any:
         parent_thread=_LANE,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
 
 
