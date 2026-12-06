@@ -417,9 +417,10 @@ def test_stargate_registry_matches_pipeline_url_authority() -> None:
     from tools.pipeline import STARGATE_URL
 
     cfg = relay_mod._SERVICES["stargate"]
-    assert cfg["url"] == STARGATE_URL
+    assert cfg["url"] is STARGATE_URL
     assert cfg["url"] == os.environ.get("STARGATE_URL", "http://io:9999")
     assert "token_env" not in cfg
+    assert cfg["path_prefixes"] == relay_mod._STARGATE_PATH_PREFIXES
 
 
 def test_stargate_capabilities_post_uses_pipeline_auth_and_url() -> None:
@@ -452,3 +453,106 @@ def test_stargate_capabilities_post_uses_pipeline_auth_and_url() -> None:
         json={"args": {}},
         headers=surface_headers,
     )
+
+
+_PATH_ESCAPE_CASES = [
+    "http://evil.example/x",
+    "//evil.example/x",
+    "\\evil",
+    "/\\evil",
+    "http://user@evil.example/",
+    "/http://user@evil.example/secret",
+    "/foo/../bar",
+    "/api/v1/capabilities/%2e%2e/gateways/x/disable",
+    " /turns",
+    "/turns\n",
+]
+
+
+@pytest.mark.parametrize("bad_path", _PATH_ESCAPE_CASES)
+def test_relay_refuses_path_escape_for_stargate(bad_path: str) -> None:
+    with patch("tools._local_relay.make_sync_client") as mk:
+        result = relay("stargate", "GET", bad_path)
+    mk.assert_not_called()
+    assert result.get("code") in {"relay_path_invalid", "relay_path_not_allowed"}
+
+
+@pytest.mark.parametrize("bad_path", _PATH_ESCAPE_CASES)
+def test_relay_refuses_path_escape_for_agent_bus_no_token(
+    bad_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AGENT_BUS_TOKEN", "must-not-read")
+    getenv_calls: list[tuple[Any, ...]] = []
+    real_getenv = os.getenv
+
+    def _tracking_getenv(key: str, default: str | None = None) -> str | None:
+        getenv_calls.append((key, default))
+        return real_getenv(key, default)
+
+    with (
+        patch("tools._local_relay.make_sync_client") as mk,
+        patch("tools._local_relay.os.environ.get", side_effect=_tracking_getenv),
+    ):
+        result = relay("agent-bus", "GET", bad_path)
+    mk.assert_not_called()
+    assert result.get("code") == "relay_path_invalid"
+    assert not any(call[0] == "AGENT_BUS_TOKEN" for call in getenv_calls)
+
+
+def test_agent_bus_query_string_path_still_reaches_client() -> None:
+    client = MagicMock(spec=httpx.Client)
+    response = MagicMock(spec=httpx.Response)
+    response.status_code = 200
+    response.json.return_value = {"ok": True}
+    client.request.return_value = response
+
+    with (
+        patch("tools._local_relay.make_sync_client", return_value=client),
+        patch("tools._local_relay.record"),
+    ):
+        result = relay("agent-bus", "GET", "/turns?thread=1&last=3")
+
+    assert result == {"ok": True}
+    client.request.assert_called_once()
+    assert client.request.call_args.args[1] == "/turns?thread=1&last=3"
+
+
+def test_stargate_executions_get_allowed() -> None:
+    client = MagicMock(spec=httpx.Client)
+    response = MagicMock(spec=httpx.Response)
+    response.status_code = 200
+    response.json.return_value = {"status": "running"}
+    client.request.return_value = response
+
+    with (
+        patch("tools._local_relay.make_sync_client", return_value=client),
+        patch("tools.pipeline._stargate_headers", return_value={}),
+        patch("tools._local_relay.record"),
+    ):
+        result = relay(
+            "stargate",
+            "GET",
+            "/api/v1/executions/exec-1?wait=0",
+        )
+
+    assert result == {"status": "running"}
+    client.request.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("path", "method"),
+    [
+        ("/api/v1/gateways/foo/disable", "POST"),
+        ("/api/v1/parameters/profiles/reload", "POST"),
+        ("/api/v1/parameters/profile", "DELETE"),
+        ("/api/v1/admin/active-work", "GET"),
+        ("/api/v1/capabilities/../gateways/x/disable", "POST"),
+    ],
+)
+def test_stargate_admin_paths_refused(path: str, method: str) -> None:
+    with patch("tools._local_relay.make_sync_client") as mk:
+        result = relay("stargate", method, path)
+    mk.assert_not_called()
+    assert result.get("code") in {"relay_path_invalid", "relay_path_not_allowed"}
+    if result.get("code") == "relay_path_not_allowed":
+        assert "allowed_prefixes" in result
