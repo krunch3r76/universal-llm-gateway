@@ -20,7 +20,6 @@ def _model_set_details(plan: dict) -> dict:
         "cursor/composer-2.5",
         "cursor/grok-4.5",
         "cursor/grok-4.7",
-        "cursor/claude-fable-5-2",
     ]
     return details
 

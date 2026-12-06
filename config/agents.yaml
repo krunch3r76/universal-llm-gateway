@@ -308,10 +308,16 @@ profiles:
     confirm_and_proceed: false
     addenda: []
     auto_dispatchable: true
-    # F-2: omit-model on cursor/sdk resolves to cursor/composer-2.5,
-    # cursor/grok-4.5, and cursor/grok-4.7 (CURSOR_SDK_ADMITTED_MODELS
-    # omit-path pair). cursor/claude-fable-5-2 is admitted on explicit
-    # model= pins only (not omit-model). Other explicit model= pins admit
+    # F-2: omit-model on cursor/sdk follows config/routing/route_policy.yaml
+    # workflows (e.g. mechanical_implement → cursor/composer-2.5,
+    # auto_judgment → cursor/grok-4.5); CURSOR_SDK_ADMITTED_MODELS is the
+    # omit-path allowlist gate only. cursor/fable-5-2 (and cursor/claude-fable-5-2,
+    # cursor/fable-5.2) are explicit model= pins only — never an omit-model
+    # default — for the hardest work that needs eyes on the ULG host and the
+    # grok-build harness; omit-effort defaults to high (Kaywan, 2026-12-06).
+    # cursor/grok-4.7 stays on the omit-path allowlist but is never a workflow
+    # omit default; pin it for extra-high reasoning tasks (Kaywan, 2026-12-06:
+    # all but prohibited, not a default). Other explicit model= pins admit
     # carded Other Models pool ids; CURSOR_DENIED_MODELS is an extra layer.
     # Knob trust lives on CURSOR_MODEL_CAPABILITIES, not here.
     # Knob trust per model id lives in libs/cursor_capabilities/cursor_capabilities.py.
