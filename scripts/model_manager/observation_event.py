@@ -643,6 +643,40 @@ async def emit_manage_propagation_settle_looked_empty(
 # ---------------------------------------------------------------------------
 
 
+async def emit_manage_started(payload: dict[str, Any]) -> bool:
+    """Emit ``manage.started`` once manage.sock is bound.
+
+    Returns True once the event line was written and the connection closed (not an acknowledgement that it was stored). Honors
+    ``_live_events_publish_disabled()`` (returns False). Does not raise.
+    """
+    if _live_events_publish_disabled():
+        return False
+    now = datetime.now(UTC)
+    event: dict[str, Any] = {
+        "signal": "manage.started",
+        "source": "manage",
+        "role": "observation",
+        "scope": "node",
+        "timestamp": now.isoformat(),
+        "ts_unix_ms": int(now.timestamp() * 1000),
+        "payload": payload,
+    }
+    line = json.dumps(event, default=str) + "\n"
+    try:
+        _, writer = await asyncio.wait_for(
+            asyncio.open_unix_connection(_EVENTS_SOCK),
+            timeout=2.0,
+        )
+        writer.write(line.encode())
+        await asyncio.wait_for(writer.drain(), timeout=2.0)
+        writer.close()
+        await writer.wait_closed()
+        return True
+    except Exception:
+        logger.debug("observation_event emit failed for manage.started", exc_info=True)
+        return False
+
+
 async def emit_manage_digest_tick_started() -> None:
     """Periodic digest ticker started with manage lifecycle."""
     await _emit("manage.digest.tick.started", {})
