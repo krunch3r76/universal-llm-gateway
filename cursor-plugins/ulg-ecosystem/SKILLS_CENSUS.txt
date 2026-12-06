@@ -8,6 +8,7 @@ abstraction-layering
 advisor-timing
 as-grand-impresario
 cheap-recon-before-escalation
+cdp-interface-map
 cdp-operator-proxy
 lane-act-gates
 skill-authoring-gate
