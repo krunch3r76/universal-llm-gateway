@@ -39,7 +39,7 @@ _GEN_BASELINE = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 _GEN_OURS = "cccccccc-cccc-cccc-cccc-cccccccccccc"
 _MODEL_CATALOG = "grok-4.7-high-fast"
 _MODEL_LOG = "grok-4.7"
-_MODEL_INTERLOPER = "claude-sonnet-5-5"
+_MODEL_INTERLOPER = "interloper-model-not-in-catalog"
 _MSG = "Hello molten tab send probe"
 _MSG_MID = "prefix body suffix needle territory"
 
@@ -695,6 +695,32 @@ def test_read_back_binds_new_row(tmp_path: Path) -> None:
     assert out["observed"]["match"] == "mismatch"
 
 
+def test_decorated_catalog_id_undecorated_row_is_unknown(tmp_path: Path) -> None:
+    log, ev = _turn_sent_via_log(
+        tmp_path,
+        append=(_SESSION, _GEN_NEW, _MODEL_LOG),
+        post_turn_id=_GEN_NEW,
+    )
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    assert out["ok"] is True
+    assert out["step"] == "read_back_unavailable"
+    assert out["observed"]["delivery"] == "sent_confirmed"
+    assert out["observed"]["match"] == "unknown"
+    assert out["observed"]["generation_id"] is None
+    assert out["observed"]["routed_model"] is None
+    rb = out["evidence"]["read_back"]
+    assert rb["binding_basis"] == "unconfirmed_unknown_decoration"
+    assert rb["reason"] == "unconfirmed_unknown_decoration"
+    assert rb["selector"] is None
+
+
 def test_match_when_routed_model_equals_requested(tmp_path: Path) -> None:
     log, ev = _turn_sent_via_log(
         tmp_path,
@@ -791,18 +817,28 @@ def test_exception_in_match_computation_keeps_turn_sent(
     def _boom(*_a: Any, **_k: Any) -> dict[str, Any]:
         raise RuntimeError("confirm broke")
 
+    calls = {"eval": 0, "send": 0}
+
+    def _eval(expr: str) -> dict[str, Any]:
+        calls["eval"] += 1
+        if "latestRequestId" not in expr:
+            calls["send"] += 1
+        return ev(expr)
+
     monkeypatch.setattr(mod, "confirm_routed_model", _boom)
     out = send_with_model(
         _SESSION,
         _MSG,
         _MODEL_CATALOG,
-        evaluate_js=ev,
+        evaluate_js=_eval,
         catalog=_CATALOG,
         daemon_log=log,
     )
     assert out["ok"] is True
     assert out["step"] == "read_back_unavailable"
     assert out["observed"]["match"] == "unknown"
+    assert calls["send"] == 1
+    assert calls["eval"] == 2
 
 
 def test_invalid_model_id_lists_allowed_ids() -> None:
@@ -1363,7 +1399,13 @@ def test_read_back_exception_records_error_and_basis(
     rb = out["evidence"]["read_back"]
     assert rb["reason"] == "internal_error"
     assert rb["error"]["type"] == "RuntimeError"
-    assert rb.get("baseline_generation_id") == _GEN_BASELINE
+    assert rb["baseline_generation_id"] == _GEN_BASELINE
+    assert rb["binding_basis"] is None
+    assert rb["confirm"] is None
+    assert rb["selector"] is None
+    assert set(rb.keys()) == _READ_BACK_EVIDENCE_KEYS
+    assert out["observed"]["generation_id"] is None
+    assert out["observed"]["routed_model"] is None
     json.dumps(out)
 
 
@@ -1645,6 +1687,19 @@ def test_b9_confirm_step_mapping_table(
     assert out["observed"]["match"] == match
     assert out["step"] == send_step
     assert out["ok"] is True
+    assert out["observed"]["delivery"] == "sent_confirmed"
+    assert out["end_state"]["reached"] is True
+    rb = out["evidence"]["read_back"]
+    assert rb["confirm"] is confirm
+    assert rb["binding_basis"] == confirm_step
+    if confirm_step in {"confirmed_match", "confirmed_mismatch"}:
+        assert rb["selector"] == {"generation_id": _GEN_NEW}
+        assert out["observed"]["generation_id"] == _GEN_NEW
+        assert out["observed"]["routed_model"] == _MODEL_LOG
+    else:
+        assert rb["selector"] is None
+        assert out["observed"]["generation_id"] is None
+        assert out["observed"]["routed_model"] is None
 
 
 def test_b10_mismatch_stays_ok_true(tmp_path: Path) -> None:

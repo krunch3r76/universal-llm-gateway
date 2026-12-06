@@ -2,9 +2,21 @@
 
 Nothing may require or gate on ``observed.match`` (Kaywan, 2026-12-05). A confirmed
 send (``delivery == sent_confirmed``) stays ok-true even when read-back or model
-comparison fails. Back-to-back sends, or a routing row written after the JS poll
-returns, can still bind a stale ``latest`` row — baseline generation id is the only
-guard in v1.
+comparison fails.
+
+Read-back reads the tab's ``latestRequestId`` before the turn, then calls
+``confirm_routed_model``, which joins the post-turn request id to a daemon.log routing
+row on ``generationUUID`` and ``conversationId``. A join miss reports ``unknown``.
+A false ``match`` is still possible when (a) ``latestRequestId`` equals another
+routing row's ``generationUUID`` for this conversation; (b) anything else on the
+session (another send, or a still-running earlier turn) moves ``latestRequestId``
+between the baseline read and confirm, so callers must hold the session idle and
+serialized for the whole window; (c) the routing row's ``modelId`` records the
+host's selection at dispatch rather than the model that served the turn; or (d) the
+tab's ``latestRequestId`` lags a turn, so the pre-turn read predates the previous
+turn's id and the post-turn read returns that previous turn's id. A catalog id
+carrying an effort or fast decoration that the host logs undecorated reports
+``unknown`` (``unconfirmed_unknown_decoration``), not ``mismatch``.
 
 Opens no browser connection; callers inject ``evaluate_js``. Default catalog fetch
 hits GIW; inject ``catalog=`` for offline tests.
