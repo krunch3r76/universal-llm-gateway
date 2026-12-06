@@ -128,8 +128,9 @@ def _seed_owned(
     status: str = "active",
     purpose: str = "ask",
     port: int = 9300,
+    custody: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Labeled setup: write an owned row under the real lock."""
+    """Labeled setup: write a custody row (owned by default) under the real lock."""
     row = {
         "registration_id": rid,
         "port": port,
@@ -142,7 +143,7 @@ def _seed_owned(
         "chrome_pid": pid,
         "root_starttime_ticks": ticks,
         "started_at": 1.0,
-        "custody": _custody(rid),
+        "custody": custody if custody is not None else _custody(rid),
     }
     with reg._store.ports_lock():
         active = reg._store.load_active()
@@ -300,6 +301,38 @@ def test_reattach_house_idless_skips_protected_dormant(house: House) -> None:
     assert minted["root_starttime_ticks"] == _LAUNCH_TICKS
     assert "custody" not in minted and "custody_job" not in minted
     assert custody_decision(minted).reason == "unprotected"
+
+
+def test_reattach_house_idless_skips_dormant_with_verified_exit(house: House) -> None:
+    # Labeled setup: a dormant row its owner parked after a verified exit.
+    exited = {
+        **_custody("X"),
+        "custody_state": "exited",
+        "verified_exit": {
+            "cleanup_op_id": "c-1",
+            "chrome_pid": 4308,
+            "root_starttime_ticks": 777,
+        },
+    }
+    parked = _seed_owned("X", pid=4308, status="dormant", custody=exited)
+    decision = custody_decision(parked)
+    assert (decision.retain, decision.reason) == (False, "verified_exit")
+
+    # By ID the row is refused, not woken: its browser is recorded as gone.
+    by_id = house.client.post(_URL, json={"purpose": "ask", "registration_id": "X"})
+    assert (by_id.status_code, by_id.json().get("code")) == (409, "reattach_refused")
+    assert "registration exited" in by_id.json()["message"]
+    assert house.mints == []
+    house.reattaches.clear()
+
+    # Without an ID the row is passed over and a new seat is minted.
+    resp = house.client.post(_URL, json={"purpose": "ask"})
+    body = resp.json()
+    assert resp.status_code == 200, body
+    assert body["reattached"] is False and body["registration_id"] != "X"
+    reg._release_driver_lock(body["registration_id"])
+    assert house.reattaches == [] and len(house.mints) == 1
+    assert _row("X")["status"] == "dormant" and _row("X")["custody"] == exited
 
 
 def test_reattach_house_idless_dead_child_does_not_block_mint(house: House) -> None:

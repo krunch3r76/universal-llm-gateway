@@ -194,6 +194,26 @@ def test_custody_read_discloses_no_proof_or_binding(client: TestClient) -> None:
     assert plain["custody"]["verified_exit"] is None
 
 
+def test_custody_view_of_a_stored_value_that_is_not_a_row() -> None:
+    from cdp_ask.cse_session_custody import project_custody_row
+
+    view = project_custody_row("junk", ["not", "a", "row"])
+
+    # Nothing can be decided about it, so it is shown as retained and unreadable.
+    assert view.model_dump(by_alias=True) == {
+        "registration_id": "junk",
+        "status": None,
+        "purpose": None,
+        "holder": None,
+        "chrome_pid": None,
+        "root_starttime_ticks": None,
+        "registration_readiness": None,
+        "retain": True,
+        "reason": "state_unreadable",
+        "custody": None,
+    }
+
+
 def test_custody_read_by_id_matches_list_entry(client: TestClient) -> None:
     _seed(_five_reasons())
 
