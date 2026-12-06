@@ -424,8 +424,15 @@ def load_auto_judgment_default_model(policy: dict[str, Any]) -> str:
 
 _ALLOWED_DUTY_KNOB_KEYS = frozenset({"effort", "fast"})
 _ALLOWED_DUTY_CONSTRAINT_KEYS = frozenset(
-    {"approvals", "fresh", "exclude_contributors", "exclude_author_family"}
+    {
+        "approvals",
+        "fresh",
+        "exclude_contributors",
+        "exclude_author_family",
+        "consult_only",
+    }
 )
+_ALLOWED_DUTY_COST_INTENT = "deliberate_high_cost"
 
 
 def _policy_value_at_dotted_path(policy: dict[str, Any], dotted: str) -> Any:
@@ -482,6 +489,7 @@ def _collect_duty_leaves(
         "knobs",
         "constraints",
         "note",
+        "cost_intent",
     }
     if duty_keys & node.keys():
         out.append((prefix, node))
@@ -574,12 +582,24 @@ def duty_conformance_errors(policy: dict[str, Any]) -> list[str]:
             if not isinstance(constraints, dict):
                 errors.append(f"{duty_path}.constraints must be a mapping when present")
             else:
-                for key in constraints:
+                for key, value in constraints.items():
                     if key not in _ALLOWED_DUTY_CONSTRAINT_KEYS:
                         errors.append(
                             f"{duty_path}.constraints key {key!r} not in "
                             f"{sorted(_ALLOWED_DUTY_CONSTRAINT_KEYS)!r}"
                         )
+                    elif key == "consult_only" and not isinstance(value, bool):
+                        errors.append(
+                            f"{duty_path}.constraints.consult_only must be a bool"
+                        )
+
+        cost_intent = duty.get("cost_intent")
+        if cost_intent is not None:
+            if cost_intent != _ALLOWED_DUTY_COST_INTENT:
+                errors.append(
+                    f"{duty_path}.cost_intent must be {_ALLOWED_DUTY_COST_INTENT!r}, "
+                    f"got {cost_intent!r}"
+                )
 
         resolves = duty.get("resolves")
         if resolves is None:

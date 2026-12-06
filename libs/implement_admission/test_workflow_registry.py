@@ -45,12 +45,10 @@ def test_duty_conformance_resolves_missing_path() -> None:
             }
         },
         "duties": {
-            "work": {
-                "mechanical": {
-                    "resolves": "workflows.ghost",
-                    "allowed": ["cursor/composer-2.5"],
-                    "denied": [],
-                }
+            "ripieno": {
+                "resolves": "workflows.ghost",
+                "allowed": ["cursor/composer-2.5"],
+                "denied": [],
             }
         },
     }
@@ -69,12 +67,10 @@ def test_duty_conformance_resolved_model_not_in_allowed() -> None:
             }
         },
         "duties": {
-            "work": {
-                "investigate": {
-                    "resolves": "workflows.investigate",
-                    "allowed": ["cursor/composer-2.5"],
-                    "denied": [],
-                }
+            "investigate": {
+                "resolves": "workflows.investigate",
+                "allowed": ["cursor/composer-2.5"],
+                "denied": [],
             }
         },
     }
@@ -152,17 +148,15 @@ def test_duty_conformance_resolved_model_denied_by_exact_model() -> None:
             }
         },
         "duties": {
-            "work": {
-                "judgment": {
-                    "resolves": "workflows.auto_judgment",
-                    "allowed": ["cursor/grok-4.5"],
-                    "denied": [
-                        {
-                            "model": "cursor/grok-4.5",
-                            "reason": "blocked for test",
-                        }
-                    ],
-                }
+            "concertino": {
+                "resolves": "workflows.auto_judgment",
+                "allowed": ["cursor/grok-4.5"],
+                "denied": [
+                    {
+                        "model": "cursor/grok-4.5",
+                        "reason": "blocked for test",
+                    }
+                ],
             }
         },
     }
@@ -284,6 +278,49 @@ def test_duty_conformance_unknown_constraint_key() -> None:
     }
     errors = duty_conformance_errors(policy)
     assert any("constraints key 'bogus'" in e for e in errors)
+
+
+def test_duty_conformance_consult_only_must_be_bool() -> None:
+    policy = {
+        "duties": {
+            "dramaturg": {
+                "resolves": None,
+                "allowed": ["cdp/fable-5.1"],
+                "denied": [],
+                "constraints": {"consult_only": "yes"},
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("consult_only must be a bool" in e for e in errors)
+
+
+def test_duty_conformance_cost_intent_rejects_unknown_value() -> None:
+    policy = {
+        "duties": {
+            "advisor": {
+                "resolves": None,
+                "allowed": ["anthropic/claude-sonnet-5-5"],
+                "cost_intent": "cheap",
+            }
+        },
+    }
+    errors = duty_conformance_errors(policy)
+    assert any("cost_intent must be 'deliberate_high_cost'" in e for e in errors)
+
+
+def test_duty_conformance_cost_intent_accepted() -> None:
+    policy = {
+        "duties": {
+            "advisor": {
+                "resolves": None,
+                "allowed": ["anthropic/claude-sonnet-5-5"],
+                "knobs": {"effort": "high"},
+                "cost_intent": "deliberate_high_cost",
+            }
+        },
+    }
+    assert duty_conformance_errors(policy) == []
 
 
 def test_load_auto_judgment_default_model_live() -> None:

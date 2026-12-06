@@ -220,8 +220,9 @@ workflows:
     contracts: []
 
 # Spoken duty names → who may hold the duty, and where its live default lives.
-# Nested to match this file; spoken with dots, so resolve_duty("reviewer.implementation")
-# reads duties.reviewer.implementation.
+# Flat keys match the house duty lexicon (lean-dispatch § Duty → wire), with one
+# nested exception: resolve_duty("reviewer.implementation") reads
+# duties.reviewer.implementation (review gates, not a seat name).
 #   resolves: the existing key that already decides the default. Duties add
 #     eligibility; they are not a second source for defaults. null = no key
 #     resolves this duty today.
@@ -233,26 +234,33 @@ workflows:
 #   knobs: card knob names only (effort, fast). Never a wire id.
 #   constraints: echoed by the resolver and honoured by the caller. Nothing here
 #     evaluates them.
+#   cost_intent: optional; only deliberate_high_cost (matches team_dispatch).
 #   Implementation review is independence between author and reviewer, not a bar on Claude (Kaywan 2026-12-06). exclude_author_family is situational: the resolver echoes it, the caller applies it.
 # Operator ruling 2026-12-06 (decision card "Duties in route_policy, then land").
 duties:
-  work:
-    mechanical:
-      resolves: workflows.mechanical_implement
-      allowed: [cursor/composer-2.5]
-      denied: []
-      knobs: {effort: medium}
-    judgment:
-      resolves: workflows.auto_judgment
-      allowed: [cursor/grok-4.5, cursor/composer-2.5]
-      denied:
-        - {model: cursor/grok-4.7, reason: "Operator ruling: all but prohibited, never a default."}
-        - {model: cursor/muse-wonder-1.0, reason: "Operator ruling: never assigned on any workflow."}
-    investigate:
-      resolves: workflows.investigate
-      allowed: [cursor/grok-4.5]
-      denied: []
-      knobs: {effort: high}
+  # sweeps, renames, test scaffolds, repetitive edits — mechanical, spec in hand
+  ripieno:
+    resolves: workflows.mechanical_implement
+    allowed: [cursor/composer-2.5]
+    denied: []
+    knobs: {effort: medium}
+  # bug-class sweep across a service; applying a reviewed diff pattern
+  continuo:
+    resolves: workflows.mechanical_implement
+    allowed: [cursor/composer-2.5]
+    denied: []
+  # two plausible root causes; a fix shape to choose
+  concertino:
+    resolves: workflows.auto_judgment
+    allowed: [cursor/grok-4.5, {surface: grokbot/display-14}, cursor/composer-2.5]
+    denied:
+      - {model: cursor/grok-4.7, reason: "Operator ruling: all but prohibited, never a default."}
+      - {model: cursor/muse-wonder-1.0, reason: "Operator ruling: never assigned on any workflow."}
+  investigate:
+    resolves: workflows.investigate
+    allowed: [cursor/grok-4.5]
+    denied: []
+    knobs: {effort: high}
   reviewer:
     plan:
       resolves: null
@@ -275,6 +283,19 @@ duties:
     allowed_from: impresario.allowed_critics
     denied:
       - {model: cursor/muse-wonder-1.0, reason: "Operator ruling: never assigned on any workflow."}
+  # todo:{slug} seeding, intent-to-plan, open fork, stuck leg
+  advisor:
+    resolves: null
+    allowed: [anthropic/claude-sonnet-5-5]
+    knobs: {effort: high}
+    cost_intent: deliberate_high_cost
+  # architecture-open / stack-killing consult only; never an implement leg
+  dramaturg:
+    resolves: null
+    allowed: [cdp/fable-5.1]
+    denied: []
+    knobs: {effort: high}
+    constraints: {consult_only: true}
   live_checkout:
     resolves: null
     allowed: [cursor/grok-4.5]
