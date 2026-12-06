@@ -57,7 +57,7 @@ _GATES_STRIP = """\
 4. **Harness naming** — Cursor was renamed grok-build; the two names mean the same harness; existing ids, paths and seat names that say cursor (`cursor-sdk`, `cursor/` model prefixes, `.cursor/` trees) remain valid."""
 
 _GATES_CAPABILITY_VERIFY_LINE = (
-    '3. **Capability verify (web)** — before ANY "this seat cannot run Y" claim: '
+    '5. **Capability verify (web)** — before ANY "this seat cannot run Y" claim: '
     '`tool_search("Y")` then `quality_gate`; lead seats close-verify on-seat.'
 )
 

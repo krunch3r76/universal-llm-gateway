@@ -19,7 +19,6 @@ trigger_match_terms:
 # Cursor IDE environment — kernel
 
 Full briefing (affordances, paths, tool surface, Glass internals, UDS table, topology): `cursor-environment-briefing_ws.mdc`; `orient ∨ cortex_brief ∨ continuity brief ⇒ load(it)`. Canonical: `cortex://agent-identity/cursor-environment.md`; `edit(briefing) ⇒ write(canonical) ≺ mirror(briefing rule)`, ¬ either rule alone.
-- Cursor was renamed grok-build; the two names mean the same harness; existing ids, paths and seat names that say cursor (`cursor-sdk`, `cursor/` model prefixes, `.cursor/` trees) remain valid.
 
 ## Gates
 
