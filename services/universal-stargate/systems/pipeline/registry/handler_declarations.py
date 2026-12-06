@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ValidationError
@@ -117,6 +118,17 @@ def _args_model_schema(handler_class: type) -> dict[str, Any] | None:
 
 _OPENAPI_SCHEMA_REF_TEMPLATE = "#/components/schemas/{model}"
 _COMPONENT_REF_PREFIX = "#/components/schemas/"
+_OAS_COMPONENT_SEGMENT_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
+
+
+def _oas_component_segment(segment: str) -> str:
+    """Encode a member/model segment into a legal OpenAPI 3.1 component map key."""
+    if _OAS_COMPONENT_SEGMENT_RE.fullmatch(segment):
+        return segment
+    return "enc_" + "".join(
+        ch if _OAS_COMPONENT_SEGMENT_RE.fullmatch(ch) else f"_{ord(ch):02x}"
+        for ch in segment
+    )
 
 
 class CategoryOpenApiBuildError(Exception):
@@ -129,8 +141,8 @@ class CategoryOpenApiBuildError(Exception):
 
 
 def openapi_component_key(member_id: str, model_name: str) -> str:
-    """Deterministic OpenAPI component name: ``{member_id}__{model_name}``."""
-    return f"{member_id}__{model_name}"
+    """Deterministic OpenAPI component name: ``{member_id}__{model_name}`` (OAS-safe)."""  # noqa: E501
+    return f"{_oas_component_segment(member_id)}__{_oas_component_segment(model_name)}"
 
 
 def category_openapi_href(category: str) -> str:

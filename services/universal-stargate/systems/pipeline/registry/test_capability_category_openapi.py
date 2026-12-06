@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Generic, TypeVar
@@ -34,6 +35,12 @@ _RECURSIVE_STEP = "d1_recursive_openapi_fixture_v1"
 _GENERIC_STEP = "d1_generic_openapi_fixture_v1"
 _COLLISION_STEP_A = "d1_collision_a_fixture_v1"
 _COLLISION_STEP_B = "d1_collision_b_fixture_v1"
+_CHARSET_STEP = "d1_charset_openapi_fixture_v1"
+_ENCODE_COLLISION_STEP_A = "d1_encode_collision_a_fixture_v1"
+_ENCODE_COLLISION_STEP_B = "d1_encode_collision_b_fixture_v1"
+
+_OAS_COMPONENT_KEY_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
+_DEFS_POINTER_TRAP_TEXT = "prose only: #/$defs/TrapModel is not a ref"
 
 
 class _FixtureArgs(BaseModel):
@@ -104,6 +111,33 @@ class _CollisionHandlerA:
 
 class _CollisionHandlerB:
     step_type = _COLLISION_STEP_B
+    args_model = _collision_args_model("b", str)
+    mutates = "read"
+
+
+class _TrapInner(BaseModel):
+    value: int = 1
+
+
+class _CharsetTrapArgs(BaseModel):
+    note: str = _DEFS_POINTER_TRAP_TEXT
+    inner: _TrapInner
+
+
+class _CharsetOpenApiHandler:
+    step_type = _CHARSET_STEP
+    args_model = _CharsetTrapArgs
+    mutates = "read"
+
+
+class _EncodeCollisionHandlerA:
+    step_type = _ENCODE_COLLISION_STEP_A
+    args_model = _collision_args_model("a", int)
+    mutates = "read"
+
+
+class _EncodeCollisionHandlerB:
+    step_type = _ENCODE_COLLISION_STEP_B
     args_model = _collision_args_model("b", str)
     mutates = "read"
 
@@ -499,6 +533,118 @@ def test_describe_summary_unchanged_after_document_builder(tmp_path: Path) -> No
         assert before == after
     finally:
         _unregister(_FIXTURE_STEP)
+
+
+def test_charset_member_id_oas_safe_component_keys_and_refs_resolve(
+    tmp_path: Path,
+) -> None:
+    pipeline_id = "pipe@name:with/slash"
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(domain / "charset.yaml", _declared_yaml(pipeline_id, _CHARSET_STEP))
+    try:
+        _register(_CharsetOpenApiHandler)
+        registry = _registry(root)
+        doc = build_category_openapi_document(registry.pipelines, "demo", "d")
+        schemas = doc.get("components", {}).get("schemas", {})
+        assert schemas, "expected component schemas for charset fixture"
+        for key in schemas:
+            assert _OAS_COMPONENT_KEY_RE.fullmatch(key), key
+        assert_document_refs_resolve(doc)
+        validate_href = capability_url("demo", pipeline_id, "validate")
+        op_schema = doc["paths"][validate_href]["post"]["requestBody"]["content"][
+            "application/json"
+        ]["schema"]
+        note_default = op_schema["properties"]["note"]["default"]
+        assert note_default == _DEFS_POINTER_TRAP_TEXT
+    finally:
+        _unregister(_CHARSET_STEP)
+
+
+def test_build_failure_listing_and_member_get_still_succeed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "declared.yaml",
+        _declared_yaml("declared-pipe", _FIXTURE_STEP),
+    )
+    try:
+        _register(_OpenApiFixtureHandler)
+        registry = _registry(root)
+
+        def _boom(*_args: object, **_kwargs: object) -> dict[str, Any]:
+            raise CategoryOpenApiBuildError(
+                "category_openapi_build_failed",
+                "Failed to build OpenAPI for member 'demo-pipe'",
+            )
+
+        monkeypatch.setattr(
+            capability_routes,
+            "build_category_openapi_document",
+            _boom,
+        )
+        app = FastAPI()
+        app.include_router(capability_routes.router, prefix="/api/v1")
+        app.dependency_overrides[get_proxy] = lambda: SimpleNamespace(
+            pipeline_registry=registry,
+            is_pipeline_system_ready=True,
+        )
+        app.dependency_overrides[get_auth_dependency] = lambda: {}
+        client = TestClient(app)
+
+        doc_resp = client.get("/api/v1/capabilities/demo/openapi.json")
+        assert doc_resp.status_code == 503
+        assert doc_resp.json()["error"]["code"] == "category_openapi_build_failed"
+
+        listing = client.get("/api/v1/capabilities/demo")
+        assert listing.status_code == 200
+        assert (
+            f'<{category_openapi_href("demo")}>; rel="service-desc"'
+            in listing.headers["link"]
+        )
+
+        member = client.get("/api/v1/capabilities/demo/declared-pipe")
+        assert member.status_code == 200
+        link = member.headers["link"]
+        assert 'rel="canonical"' in link
+        assert 'rel="service-desc"' in link
+        assert category_openapi_href("demo") in link
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
+def test_encoding_collision_same_component_segment_raises(
+    tmp_path: Path,
+) -> None:
+    """Ids ``a/b`` and the literal encoded segment must not merge different schemas."""
+    from systems.pipeline.registry.handler_declarations import _oas_component_segment
+
+    literal_id = _oas_component_segment("a/b")
+    assert literal_id == "enc_a_2fb"
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(domain / "slash.yaml", _declared_yaml("a/b", _ENCODE_COLLISION_STEP_A))
+    _write(
+        domain / "literal.yaml",
+        _declared_yaml(literal_id, _ENCODE_COLLISION_STEP_B),
+    )
+    try:
+        _register(_EncodeCollisionHandlerA)
+        _register(_EncodeCollisionHandlerB)
+        registry = _registry(root)
+        with pytest.raises(CategoryOpenApiBuildError) as exc_info:
+            build_category_openapi_document(registry.pipelines, "demo", "d")
+        assert exc_info.value.code == "category_openapi_build_failed"
+        assert "Conflicting component schema" in exc_info.value.message
+    finally:
+        _unregister(_ENCODE_COLLISION_STEP_A)
+        _unregister(_ENCODE_COLLISION_STEP_B)
 
 
 def test_verbatim_empty_category_document_json(tmp_path: Path) -> None:
