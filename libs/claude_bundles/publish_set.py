@@ -31,17 +31,46 @@ def mount_admits_mcp_surface(mount: str, required: McpSurface) -> bool:
     raise ValueError(f"unknown mcp_surface_required {required!r}")
 
 
-def mcp_skills_delivery_enabled(entry: object) -> bool:
-    """True only when ``mcp_skills_delivery`` is explicitly boolean ``True``.
+def _mount_short_name(mount: str) -> str:
+    if mount == _LIFE_MOUNT:
+        return "life"
+    if mount == _CODE_MOUNT:
+        return "code"
+    raise ValueError(f"unknown mount {mount!r}")
 
-    A missing attribute or ``False`` means disabled. Non-boolean values raise
-    ``TypeError`` (no delivery value-name strings).
+
+def mcp_skills_delivery_enabled(entry: object) -> bool:
+    """True when delivery is on (``True`` or a non-empty mount list).
+
+    ``False`` or a missing attribute means disabled. Invalid types raise
+    ``TypeError``.
     """
     val = getattr(entry, "mcp_skills_delivery", False)
-    if isinstance(val, bool):
-        return val
+    if val is False:
+        return False
+    if val is True:
+        return True
+    if isinstance(val, frozenset):
+        return bool(val)
     raise TypeError(
-        f"mcp_skills_delivery must be bool, got {type(val).__name__}"
+        f"mcp_skills_delivery must be bool or frozenset, got {type(val).__name__}"
+    )
+
+
+def delivery_publishes_on_mount(entry: object, mount: str) -> bool:
+    """Whether *entry* publishes on *mount* given delivery flag and surface tier."""
+    val = getattr(entry, "mcp_skills_delivery", False)
+    if val is False:
+        return False
+    required = getattr(entry, "mcp_surface_required", "none")
+    if not mount_admits_mcp_surface(mount, required):  # type: ignore[arg-type]
+        return False
+    if val is True:
+        return True
+    if isinstance(val, frozenset):
+        return _mount_short_name(mount) in val
+    raise TypeError(
+        f"mcp_skills_delivery must be bool or frozenset, got {type(val).__name__}"
     )
 
 
@@ -57,6 +86,5 @@ def publish_set(catalog: SkillCatalog, mount: str) -> frozenset[str]:
     return frozenset(
         slug
         for slug, entry in catalog.entries.items()
-        if mcp_skills_delivery_enabled(entry)
-        and mount_admits_mcp_surface(mount, entry.mcp_surface_required)
+        if delivery_publishes_on_mount(entry, mount)
     )

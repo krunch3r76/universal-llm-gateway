@@ -12,7 +12,9 @@
 #
 #   2. mcp_surface_required — runtime MCP compatibility (code ⊇ life ⊇ none).
 #
-#   3. mcp_skills_delivery — SEP-2640 publish on admitting mounts (boolean; absent ⇒ off).
+#   3. mcp_skills_delivery — SEP-2640 publish on admitting mounts (absent ⇒ off):
+#        false | true | [life, code] — true = every tier-admitted mount; a list
+#        restricts to those mounts (never wider than mcp_surface_required allows).
 #
 #   4. ecosystem plugin delivery — skill_shared ⊥ mcp_endpoint_ready:
 #        ship skill/command bodies via cursor-plugins/ulg-ecosystem census now;
@@ -87,6 +89,7 @@ skills:
     # shared_sync leaf under cdp-operator-proxy; description-gated on claude.ai.
     surface_class: shared_sync
     mcp_surface_required: life
+    mcp_skills_delivery: [code]
   skill-authoring-gate:
     # Write-time gate for skill bodies (ceiling, dated invariant → decision:, admitted shape).
     # shared_sync so the operator seat holds it; no MCP tool required to apply the gate.
@@ -166,6 +169,7 @@ skills:
     # dispatch the rest. Was cursor_only, so the castle seat could not load it.
     surface_class: shared_sync
     mcp_surface_required: life
+    mcp_skills_delivery: [code]
   corpus-cross-reference-discipline:
     surface_class: cursor_only
     mcp_surface_required: code
@@ -223,9 +227,11 @@ skills:
   dispatch-shape:
     surface_class: shared_sync
     mcp_surface_required: life
+    mcp_skills_delivery: [code]
   dispatch-report-discipline:
     surface_class: shared_sync
     mcp_surface_required: none
+    mcp_skills_delivery: [code]
   discovery-engram-opportunity-scan:
     surface_class: cursor_only
     mcp_surface_required: code
