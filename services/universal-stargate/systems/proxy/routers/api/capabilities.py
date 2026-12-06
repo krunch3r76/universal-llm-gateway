@@ -22,6 +22,8 @@ from pydantic import ValidationError
 from transport_utils import make_async_client
 from universal_logging import get_logger
 
+from capability_tree.capability_urls import capability_url
+
 from systems.pipeline.registry.capability_source import build_tree
 
 from ...dependencies import get_auth_dependency, get_proxy
@@ -386,9 +388,7 @@ async def _satellite_category_list(
     if isinstance(body, dict) and isinstance(body.get("members"), list):
         for member in body["members"]:
             if isinstance(member, dict) and member.get("name"):
-                member["href"] = (
-                    f"/api/v1/capabilities/{category.name}/{member['name']}"
-                )
+                member["href"] = capability_url(category.name, member["name"])
         rebuilt = JSONResponse(body, status_code=upstream.status_code)
         for key in ("location", "link"):
             value = upstream.headers.get(key)
@@ -533,7 +533,7 @@ async def list_capabilities(
             "name": cat.name,
             "description": cat.description,
             "implementation": cat.implementation,
-            "href": f"/api/v1/capabilities/{cat.name}",
+            "href": capability_url(cat.name),
         }
         for cat in categories
     ]
@@ -551,7 +551,7 @@ async def list_capabilities(
                     "name": name,
                     "description": descriptions.get(name, ""),
                     "implementation": "pipeline",
-                    "href": f"/api/v1/capabilities/{name}",
+                    "href": capability_url(name),
                 }
             )
     return JSONResponse({"categories": listed, "catalog_skips": skips})
@@ -597,9 +597,7 @@ async def capability_first(
             status_code=404,
         )
     category, member = owners[0]
-    return _canonical_redirect(
-        request, f"/api/v1/capabilities/{category.name}/{member}"
-    )
+    return _canonical_redirect(request, capability_url(category.name, member))
 
 
 @router.api_route(

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from capability_tree.capability_urls import capability_url_with_origin_suffix
 from transport_utils import EVENTS_QUERY_SOCK, JOBS_SOCK
 
 _UPSTREAMS = {
@@ -135,7 +136,9 @@ def map_origin(value: str, origin_prefix: str, category: str) -> str | None:
     Anything else is left for the caller to reject when it is a Location.
     """
     if value == origin_prefix or value.startswith(origin_prefix + "/"):
-        return f"/api/v1/capabilities/{category}{value[len(origin_prefix):]}"
+        return capability_url_with_origin_suffix(
+            category, value[len(origin_prefix) :]
+        )
     return None
 
 
