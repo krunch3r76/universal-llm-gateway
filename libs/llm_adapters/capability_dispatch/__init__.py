@@ -19,6 +19,7 @@ from .boundary import (
     ReasoningResolution,
     resolve_dispatch,
 )
+from .describe_anthropic import AnthropicModelRecord, describe_anthropic
 from .projection import project_knob_resolution
 from .registry import (
     VALID_REASONING_EFFORTS,
@@ -65,6 +66,8 @@ __all__ = [
     "default_reasoning_effort",
     "xai_supports_reasoning_effort",
     "openai_supports_reasoning_effort",
+    "describe_anthropic",
+    "AnthropicModelRecord",
     # serialization
     "to_wire_dict",
     # wrappers

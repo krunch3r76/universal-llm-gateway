@@ -31,9 +31,15 @@ def _dedupe_preserve_order(values: list[str]) -> list[str]:
 
 
 def _is_claude4_model(model: str) -> bool:
-    return any(
-        marker in model for marker in ("claude-sonnet-4", "claude-opus-4", "claude-4")
-    )
+    """True when the interleaved-thinking beta applies (Claude 4.x wire path).
+
+    Reads ``describe_anthropic`` so the frontier stack has one classification
+    site; the predicate still reproduces today's substring result, including no
+    interleaved beta for Claude 5 families.
+    """
+    from llm_adapters.capability_dispatch.describe_anthropic import describe_anthropic
+
+    return describe_anthropic(model).interleaved_thinking_beta is not None
 
 
 def _build_anthropic_output_format(response_format: dict[str, Any]) -> dict[str, Any]:

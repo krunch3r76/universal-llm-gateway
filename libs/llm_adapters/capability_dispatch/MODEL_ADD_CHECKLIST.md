@@ -14,7 +14,10 @@ model-add is complete.  Steps 3–5 are the live-truth gate the offline lane can
 In `registry.py`:
 
 - `_ANTHROPIC_MAX_OUTPUT_CEILINGS` entry (ceiling, ordered most-specific first) — Anthropic only.
-- `_ANTHROPIC_ADAPTIVE_FAMILIES` membership — if the model supports adaptive thinking.
+- Anthropic thinking stem in `describe_anthropic.py` (`_ADAPTIVE_STEMS` or `_BUDGET_STEMS`,
+  longest-first, boundary match; exact-only for short `claude-opus-4` / `claude-sonnet-4`
+  bases). `describe_anthropic(model).thinking_mode` must be `adaptive` or `budget` — never
+  silent unknown that still clears a ceiling substring.
 - For new non-Anthropic surfaces: verify `_PROVIDER_SURFACE` covers the provider.
 - Ensure `_build_max_output` and `_build_reasoning` produce the correct `CapabilityDispatch`
   for the new model family.
