@@ -42,3 +42,10 @@ def test_opus_5_5_aliases_fold_to_card_id() -> None:
     assert fold_cursor_bare_id("opus-5.5") == "claude-opus-5-5"
     assert canonical_cursor_bare_id("cursor/opus-5-5") == "claude-opus-5-5"
     assert canonical_cursor_bare_id("cursor/claude-opus-5-5") == "claude-opus-5-5"
+
+
+def test_fable_5_2_aliases_fold_to_card_id() -> None:
+    assert fold_cursor_bare_id("fable-5-2") == "claude-fable-5-2"
+    assert fold_cursor_bare_id("fable-5.2") == "claude-fable-5-2"
+    assert canonical_cursor_bare_id("cursor/fable-5-2") == "claude-fable-5-2"
+    assert canonical_cursor_bare_id("cursor/claude-fable-5-2") == "claude-fable-5-2"

@@ -308,8 +308,9 @@ profiles:
     confirm_and_proceed: false
     addenda: []
     auto_dispatchable: true
-    # F-2: omit-model on cursor/sdk resolves to cursor/composer-2.5 and
-    # cursor/grok-4.5 (CURSOR_SDK_ADMITTED_MODELS omit-path pair). Explicit model= pins admit
+    # F-2: omit-model on cursor/sdk resolves to cursor/composer-2.5,
+    # cursor/grok-4.5, cursor/grok-4.7, and cursor/claude-fable-5-2
+    # (CURSOR_SDK_ADMITTED_MODELS omit-path pair). Explicit model= pins admit
     # carded Other Models pool ids; CURSOR_DENIED_MODELS is an extra layer.
     # Knob trust lives on CURSOR_MODEL_CAPABILITIES, not here.
     # Knob trust per model id lives in libs/cursor_capabilities/cursor_capabilities.py.

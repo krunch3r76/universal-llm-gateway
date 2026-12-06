@@ -20,6 +20,7 @@ def _model_set_details(plan: dict) -> dict:
         "cursor/composer-2.5",
         "cursor/grok-4.5",
         "cursor/grok-4.7",
+        "cursor/claude-fable-5-2",
     ]
     return details
 
@@ -65,6 +66,21 @@ def test_stargate_admit_members() -> None:
     )
     assert plan.get("admitted") is True, plan
     assert plan.get("model") == "cursor/composer-2.5"
+
+
+@pytest.mark.offline
+def test_stargate_admit_fable_52_pair_member() -> None:
+    plan = run_full_admit(
+        {
+            "op": "generate",
+            "seat": "cursor-sdk",
+            "model": "cursor/fable-5-2",
+            "request_id": "ms-member-fable52",
+            "contract": "freeform",
+        }
+    )
+    assert plan.get("admitted") is True, plan
+    assert plan.get("model") == "cursor/fable-5-2"
 
 
 @pytest.mark.offline

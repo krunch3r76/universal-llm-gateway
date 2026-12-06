@@ -47,13 +47,14 @@ CURSOR_DENIED_MODELS: Final[frozenset[str]] = frozenset()
 
 # Cursor-sdk generate admits only these bare wire ids (pair allowlist).
 CURSOR_SDK_ADMITTED_MODELS: Final[frozenset[str]] = frozenset(
-    {"composer-2.5", "grok-4.5", "grok-4.7"}
+    {"composer-2.5", "grok-4.5", "grok-4.7", "claude-fable-5-2"}
 )
 
 CURSOR_SDK_ADMITTED_MODELS_PREFIXED: Final[tuple[str, ...]] = (
     "cursor/composer-2.5",
     "cursor/grok-4.5",
     "cursor/grok-4.7",
+    "cursor/claude-fable-5-2",
 )
 
 
@@ -631,6 +632,7 @@ CARD_TO_LIVE_MODEL_ID: Final[dict[str, str]] = {"auto": "default"}
 # Spelling aliases → CURSOR_MODEL_CAPABILITIES keys. Applied after cursor/
 # strip + lowercase. Hyphen and dotted vendor slugs both fold.
 CURSOR_BARE_ALIASES: Final[dict[str, str]] = {
+    "fable-5-2": "claude-fable-5-2",
     "fable-5.2": "claude-fable-5-2",
     "fable-5.1": "claude-fable-5-1",
     "fable-5": "claude-fable-5",
