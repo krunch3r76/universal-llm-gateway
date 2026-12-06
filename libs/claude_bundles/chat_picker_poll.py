@@ -382,6 +382,8 @@ async def close_menus_step(
             last_error = _error_text(exc)
             return _result(False)
         if _elapsed_ms(start) >= deadline_ms:
+            if not last_error:
+                last_error = "menu_close_deadline"
             return _result(False)
         if attempts > 1 and escapes < PICKER_CLOSE_MAX_ESCAPES:
             await _escape()
@@ -496,8 +498,8 @@ async def close_menus_on_failure(page, body: dict) -> dict:
     close = await close_menus_step(page)
     out = dict(body)
     out["menu_closed"] = close.ok
-    if not close.ok and close.last_error:
-        out["menu_close_error"] = close.last_error
+    if not close.ok:
+        out["menu_close_error"] = close.last_error or "menu_close_failed"
     return out
 
 

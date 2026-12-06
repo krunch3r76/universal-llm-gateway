@@ -1294,3 +1294,26 @@ async def test_picker_failure_paths_report_menu_close_result(
         assert "menu_close_error" not in result
     else:
         assert result["menu_close_error"] == _CLOSE_ERROR
+
+
+@pytest.mark.asyncio
+async def test_stuck_menu_at_close_deadline_reports_menu_close_error() -> None:
+    """B1 check 6: the real close loop hits its deadline on a menu that never closes."""
+    from claude_bundles.chat_picker_poll import close_menus_on_failure
+    from claude_bundles.project_ask import _close_menus_into
+
+    def _stuck() -> MagicMock:
+        page = _page()
+        page.evaluate = AsyncMock(return_value=7)
+        return page
+
+    result = await close_menus_on_failure(_stuck(), {"ok": False})
+    assert result["menu_closed"] is False
+    assert isinstance(result["menu_close_error"], str)
+    assert result["menu_close_error"]
+
+    close_out: dict = {}
+    await _close_menus_into(_stuck(), close_out)
+    assert close_out["menu_closed"] is False
+    assert isinstance(close_out["menu_close_error"], str)
+    assert close_out["menu_close_error"]

@@ -1026,8 +1026,8 @@ async def _close_menus_into(page: Page, close_out: dict | None) -> None:
     if close_out is None:
         return
     close_out["menu_closed"] = close.ok
-    if not close.ok and close.last_error:
-        close_out["menu_close_error"] = close.last_error
+    if not close.ok:
+        close_out["menu_close_error"] = close.last_error or "menu_close_failed"
 
 
 async def _code_surface_set_effort_from_menu(
