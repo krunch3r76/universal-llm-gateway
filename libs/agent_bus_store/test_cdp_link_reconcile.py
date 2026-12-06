@@ -23,6 +23,7 @@ from systems.frontier_consult.cdp_leg_status_route import cdp_leg_status_router
 
 from agent_bus_store.cdp_link_reconcile import (
     _PENDING_CLOSED,
+    _closed_without_delivery_body,
     reconcile_cdp_dispatch_links,
 )
 from agent_bus_store.db import (
@@ -266,6 +267,89 @@ def test_only_dead_link_stamped_on_shared_thread(bus_db) -> None:
     }
     assert by_exec["exec-dead"] == "failed"
     assert by_exec["exec-live"] is None
+
+
+def test_closed_without_delivery_body_bounds_error_text() -> None:
+    long_err = "x" * 400 + "\nAuthorization: Bearer secret-token"
+    body = _closed_without_delivery_body(
+        execution_id="exec-cap",
+        payload={"stall_stage": "model_select_failed", "error": long_err},
+    )
+    assert "model_select_failed" in body
+    assert "Bearer" not in body
+    assert len(body) < 500
+
+
+def test_closed_leg_failed_without_delivery_includes_stall_in_body(bus_db) -> None:
+    thread_id = _cdp_link(bus_db, slug="closed-fail", execution_id="exec-closed-fail")
+
+    def _closed(_eid: str) -> CdpLegProbeResult:
+        return CdpLegProbeResult(
+            WitnessVerdict.UNKNOWN,
+            "leg_closed",
+            {
+                "found": True,
+                "open": False,
+                "terminal": "failed",
+                "delivered": False,
+                "stall_stage": "model_select_failed",
+                "error": "model_not_in_ui",
+            },
+        )
+
+    with patch(
+        "agent_bus_store.cdp_link_reconcile.probe_cdp_leg_status",
+        side_effect=_closed,
+    ):
+        with patch("agent_bus_store.cdp_link_reconcile.emit_dispatch_orphaned"):
+            assert reconcile_cdp_dispatch_links() == 0
+            assert reconcile_cdp_dispatch_links() == 1
+    turns = get_turns(thread=thread_id)
+    failed = [t for t in turns if "cdp FAILED" in (t.get("subject") or "")]
+    assert len(failed) == 1
+    body = failed[0].get("body") or ""
+    assert "model_select_failed" in body
+    assert "model_not_in_ui" in body
+    assert "closed without delivery" in body
+
+
+def test_closed_leg_completed_undelivered_with_delivery_error_posts_notice(
+    bus_db,
+) -> None:
+    """B3 — completed proof + failed delivery → failed terminal + orphan body."""
+    thread_id = _cdp_link(
+        bus_db, slug="closed-deliv-fail", execution_id="exec-deliv-fail"
+    )
+
+    def _closed(_eid: str) -> CdpLegProbeResult:
+        return CdpLegProbeResult(
+            WitnessVerdict.UNKNOWN,
+            "leg_closed",
+            {
+                "found": True,
+                "open": False,
+                "terminal": "completed",
+                "delivered": False,
+                "stall_stage": "onbehalf_post_failed",
+                "error": "house_chat_turn_requires_paste_lane",
+            },
+        )
+
+    with patch(
+        "agent_bus_store.cdp_link_reconcile.probe_cdp_leg_status",
+        side_effect=_closed,
+    ):
+        with patch("agent_bus_store.cdp_link_reconcile.emit_dispatch_orphaned"):
+            assert reconcile_cdp_dispatch_links() == 0
+            assert reconcile_cdp_dispatch_links() == 1
+    detail = get_thread_with_links(thread_id)
+    assert detail["dispatch_links"][0]["terminal_status"] == "failed"
+    turns = get_turns(thread=thread_id)
+    failed = [t for t in turns if "cdp FAILED" in (t.get("subject") or "")]
+    assert len(failed) == 1
+    body = failed[0].get("body") or ""
+    assert "house_chat_turn_requires_paste_lane" in body
+    assert "onbehalf_post_failed" in body
 
 
 def test_closed_leg_completed_two_pass_no_failed_turn(bus_db) -> None:

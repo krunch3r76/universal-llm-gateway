@@ -446,6 +446,38 @@ async def test_deliver_oversized_without_archive_writes_sidecar(
 
 
 @pytest.mark.asyncio
+async def test_ok_inline_over_1500_sets_allow_long_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B3 — inline harvest posts must pass allow_long_body like pre-route base."""
+    post_kwargs: list[dict[str, object]] = []
+
+    async def fake_post(**kwargs: object) -> PostOutcome:
+        post_kwargs.append(dict(kwargs))
+        return PostOutcome(ok=True, http_status=201)
+
+    harvest = "h" * 1600
+    result = _ok_result_no_archive(body=harvest)
+
+    monkeypatch.setattr(
+        "systems.frontier_consult.cdp_generate_worker.post_cdp_turn",
+        fake_post,
+    )
+
+    ok = await deliver_cdp_result_turn(
+        result=result,
+        thread_id="5599",
+        to_agent="dispatch",
+        request_id="r-inline-allow-long",
+        body_mode="inline",
+    )
+    assert ok is True
+    assert len(post_kwargs) == 1
+    assert post_kwargs[0].get("allow_long_body") is True
+    assert len(str(post_kwargs[0]["body"])) > 1500
+
+
+@pytest.mark.asyncio
 async def test_deliver_under_limit_inline_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

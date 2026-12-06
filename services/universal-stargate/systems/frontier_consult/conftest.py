@@ -87,6 +87,20 @@ def _reset_drift_gate_state():
 
 
 @pytest.fixture(autouse=True)
+def _block_live_agent_bus_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail closed on real agent-bus HTTP; tests must mock ``make_async_client``."""
+    from systems.frontier_consult import cdp_generate_worker as cdp_worker
+
+    def _refuse_live_bus(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError(
+            "Live agent-bus HTTP blocked in tests; mock "
+            "cdp_generate_worker.make_async_client or post_cdp_turn"
+        )
+
+    monkeypatch.setattr(cdp_worker, "make_async_client", _refuse_live_bus)
+
+
+@pytest.fixture(autouse=True)
 def _stub_team_dispatch_admit_pipeline(monkeypatch: pytest.MonkeyPatch) -> None:
     from pipelines.team_dispatch_admit.v1.handlers.test_handlers import (
         run_team_dispatch_admit_for_route_tests,
