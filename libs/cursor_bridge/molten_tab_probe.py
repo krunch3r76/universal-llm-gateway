@@ -1,6 +1,6 @@
 """Diagnostic read of which model the host routed for one Cursor tab turn.
 
-Nothing may require or gate on ``probe_routed_turn`` results (Kaywan, 2025-12-05).
+Nothing may require or gate on ``probe_routed_turn`` results (Kaywan, 2026-12-05).
 Effort, fast, and turn selection by send time are not offered yet. Opens no database
 and makes no network calls; only reads the agent-host ``daemon.log`` tail.
 """
@@ -34,6 +34,24 @@ _NULL_OBSERVED: Final[dict[str, Any]] = {
     "model": None,
     "routing_row_count": None,
 }
+_FALLBACK_INTERNAL_ERROR: Final[dict[str, Any]] = {
+    "ok": False,
+    "verb": _VERB,
+    "surface": _SURFACE,
+    "step": "internal_error",
+    "requested": {"session_id": "<unrepresentable>", "turn": "<unrepresentable>"},
+    "observed": dict(_NULL_OBSERVED),
+    "end_state": {
+        "name": _END_STATE_NAME,
+        "reached": False,
+        "elapsed_ms": 0,
+        "attempts": 1,
+    },
+    "evidence": {
+        "daemon_log": dict.fromkeys(_DAEMON_LOG_KEYS, None),
+        "error": {"type": "Exception", "message": "<envelope build failed>"},
+    },
+}
 
 
 def _null_daemon_log_evidence() -> dict[str, Any]:
@@ -41,11 +59,11 @@ def _null_daemon_log_evidence() -> dict[str, Any]:
 
 
 def _safe_echo(value: Any) -> Any:
-    """Echo a request field; non-JSON values become ``repr`` without raising."""
+    """Echo a request field; non-JSON values become ``repr`` (best effort, no raise)."""
     try:
         json.dumps(value)
         return value
-    except (TypeError, ValueError):
+    except Exception:
         pass
     try:
         return repr(value)
@@ -53,8 +71,44 @@ def _safe_echo(value: Any) -> Any:
         return "<unrepresentable>"
 
 
+def _safe_exc_fields(exc: BaseException) -> tuple[str, str]:
+    try:
+        name = type(exc).__name__
+    except Exception:
+        name = "Exception"
+    try:
+        message = str(exc)
+    except Exception:
+        message = "<message unavailable>"
+    return name, message
+
+
 def _elapsed_ms_since(t0: float) -> int:
     return int((time.time() - t0) * 1000)
+
+
+class _DaemonLogProgress:
+    """Evidence fields known so far when an exception aborts the probe."""
+
+    def __init__(self) -> None:
+        self._data = _null_daemon_log_evidence()
+
+    def snapshot(self) -> dict[str, Any]:
+        return dict(self._data)
+
+    def set_path(self, path: str) -> None:
+        self._data["path"] = path
+
+    def set_tail(self, *, start_offset: int, nbytes: int) -> None:
+        self._data["tail_start_offset"] = start_offset
+        self._data["tail_bytes"] = nbytes
+
+    def set_session_row_count(self, count: int) -> None:
+        self._data["session_row_count"] = count
+
+    def set_picked_row(self, *, byte_offset: Any, line: Any) -> None:
+        self._data["byte_offset"] = byte_offset
+        self._data["line"] = line
 
 
 def _envelope(
@@ -72,7 +126,10 @@ def _envelope(
         "verb": _VERB,
         "surface": _SURFACE,
         "step": step,
-        "requested": {"session_id": session_id, "turn": _safe_echo(turn)},
+        "requested": {
+            "session_id": _safe_echo(session_id),
+            "turn": _safe_echo(turn),
+        },
         "observed": observed if ok else dict(_NULL_OBSERVED),
         "end_state": {
             "name": _END_STATE_NAME,
@@ -95,22 +152,30 @@ def _evidence_block(
 
 
 def _session_id_invalid(session_id: Any) -> bool:
-    return not isinstance(session_id, str) or not session_id.strip()
+    try:
+        if not isinstance(session_id, str):
+            return True
+        return not session_id.strip()
+    except Exception:
+        return True
 
 
 def _parse_turn_selector(turn: Any) -> tuple[str, str | None] | None:
     """Return (\"generation_id\", id) or (\"latest\", None); None when invalid."""
-    if not isinstance(turn, dict) or len(turn) != 1:
-        return None
-    key = next(iter(turn))
-    if key == "generation_id":
-        val = turn["generation_id"]
-        if not isinstance(val, str) or not val.strip():
+    try:
+        if not isinstance(turn, dict) or len(turn) != 1:
             return None
-        return ("generation_id", val.strip())
-    if key == "latest":
-        if turn["latest"] is True:
-            return ("latest", None)
+        key = next(iter(turn))
+        if key == "generation_id":
+            val = turn["generation_id"]
+            if not isinstance(val, str) or not val.strip():
+                return None
+            return ("generation_id", val.strip())
+        if key == "latest":
+            if turn["latest"] is True:
+                return ("latest", None)
+            return None
+    except Exception:
         return None
     return None
 
@@ -123,7 +188,7 @@ def _session_rows(
         payload = row.get("payload")
         if not isinstance(payload, dict):
             continue
-        if str(payload.get("conversationId") or "") != session_id:
+        if payload.get("conversationId") != session_id:
             continue
         out.append(row)
     return out
@@ -143,6 +208,7 @@ def _probe_routed_turn_body(
     *,
     daemon_log: Path | None,
     t0: float,
+    progress: _DaemonLogProgress,
 ) -> dict[str, Any]:
     def elapsed() -> int:
         return _elapsed_ms_since(t0)
@@ -182,6 +248,7 @@ def _probe_routed_turn_body(
         if daemon_log is not None
         else _default_agent_host_daemon_root() / "daemon.log"
     )
+    progress.set_path(str(log_path))
 
     if not log_path.is_file():
         return _envelope(
@@ -201,8 +268,10 @@ def _probe_routed_turn_body(
         )
 
     tail, tail_start = _read_log_tail(log_path)
+    progress.set_tail(start_offset=tail_start, nbytes=len(tail))
     routing = _routing_lines_in_tail(tail, tail_start)
     session_hits = _session_rows(routing, sid)
+    progress.set_session_row_count(len(session_hits))
     base_log_evidence = {
         "path": str(log_path),
         "tail_start_offset": tail_start,
@@ -233,7 +302,7 @@ def _probe_routed_turn_body(
             row
             for row in session_hits
             if isinstance(row.get("payload"), dict)
-            and str(row["payload"].get("generationUUID") or "") == gen
+            and row["payload"].get("generationUUID") == gen
         ]
         if not matches:
             return _envelope(
@@ -250,6 +319,9 @@ def _probe_routed_turn_body(
     assert picked is not None
     payload = picked.get("payload")
     assert isinstance(payload, dict)
+    progress.set_picked_row(
+        byte_offset=picked.get("byte_offset"), line=picked.get("line")
+    )
 
     row_evidence = {
         **base_log_evidence,
@@ -268,13 +340,13 @@ def _probe_routed_turn_body(
             evidence=_evidence_block(daemon_log=row_evidence, error=None),
         )
 
-    gen_uuid = str(payload["generationUUID"])
-    model_id = str(payload["modelId"])
+    gen_uuid = payload["generationUUID"]
+    model_id = payload["modelId"]
     routing_row_count = sum(
         1
         for row in session_hits
         if isinstance(row.get("payload"), dict)
-        and str(row["payload"].get("generationUUID") or "") == gen_uuid
+        and row["payload"].get("generationUUID") == gen_uuid
     )
 
     return _envelope(
@@ -291,31 +363,16 @@ def _probe_routed_turn_body(
     )
 
 
-def probe_routed_turn(
-    session_id: str,
-    turn: dict[str, Any],
+def _internal_error_envelope(
     *,
-    daemon_log: Path | None = None,
+    session_id: Any,
+    turn: Any,
+    t0: float,
+    progress: _DaemonLogProgress,
+    exc: BaseException,
 ) -> dict[str, Any]:
-    """Report the model the host routed for one turn (by generation id or latest)."""
-    t0 = time.time()
-    partial_log_evidence = _null_daemon_log_evidence()
     try:
-        return _probe_routed_turn_body(
-            session_id, turn, daemon_log=daemon_log, t0=t0
-        )
-    except Exception as exc:
-        log_path: str | None = None
-        try:
-            lp = (
-                daemon_log
-                if daemon_log is not None
-                else _default_agent_host_daemon_root() / "daemon.log"
-            )
-            log_path = str(lp)
-            partial_log_evidence["path"] = log_path
-        except Exception:
-            pass
+        err_type, err_msg = _safe_exc_fields(exc)
         return _envelope(
             session_id=session_id,
             turn=turn,
@@ -324,7 +381,36 @@ def probe_routed_turn(
             observed=_NULL_OBSERVED,
             elapsed_ms=_elapsed_ms_since(t0),
             evidence=_evidence_block(
-                daemon_log=partial_log_evidence,
-                error={"type": type(exc).__name__, "message": str(exc)},
+                daemon_log=progress.snapshot(),
+                error={"type": err_type, "message": err_msg},
             ),
+        )
+    except Exception:
+        return dict(_FALLBACK_INTERNAL_ERROR)
+
+
+def probe_routed_turn(
+    session_id: str,
+    turn: dict[str, Any],
+    *,
+    daemon_log: Path | None = None,
+) -> dict[str, Any]:
+    """Report the model the host routed for one turn (by generation id or latest)."""
+    t0 = time.time()
+    progress = _DaemonLogProgress()
+    try:
+        return _probe_routed_turn_body(
+            session_id,
+            turn,
+            daemon_log=daemon_log,
+            t0=t0,
+            progress=progress,
+        )
+    except Exception as exc:
+        return _internal_error_envelope(
+            session_id=session_id,
+            turn=turn,
+            t0=t0,
+            progress=progress,
+            exc=exc,
         )

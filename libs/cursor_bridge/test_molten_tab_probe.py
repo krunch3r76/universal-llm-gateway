@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import urllib.request
 from pathlib import Path
 from unittest.mock import patch
@@ -265,6 +266,8 @@ def test_internal_error_never_raises(
 ) -> None:
     import cursor_bridge.molten_tab_probe as mod
 
+    tail, start = _read_log_tail(fixture_log)
+
     def _boom(*_a: object, **_k: object) -> list[dict[str, object]]:
         raise RuntimeError("tail parse failed")
 
@@ -275,6 +278,152 @@ def test_internal_error_never_raises(
     assert out["step"] == "internal_error"
     assert out["evidence"]["error"]["type"] == "RuntimeError"
     assert "tail parse failed" in out["evidence"]["error"]["message"]
+    ev = out["evidence"]["daemon_log"]
+    assert ev["path"] == str(fixture_log)
+    assert ev["tail_start_offset"] == start
+    assert ev["tail_bytes"] == len(tail)
+    assert ev["byte_offset"] is None
+    assert ev["line"] is None
+    json.dumps(out)
+
+
+def _deeply_nested_list(depth: int) -> list[object]:
+    inner: list[object] = []
+    cur: list[object] = inner
+    for _ in range(depth):
+        nxt: list[object] = []
+        cur.append(nxt)
+        cur = nxt
+    return inner
+
+
+def test_probe_never_raises_deeply_nested_turn(fixture_log: Path) -> None:
+    out = probe_routed_turn(_SESSION, _deeply_nested_list(100_000))  # type: ignore[arg-type]
+    assert out["step"] in _NON_OK_STEPS
+    json.dumps(out)
+
+
+def test_probe_never_raises_dict_subclass_items_raises(fixture_log: Path) -> None:
+    class ItemsRaises(dict[str, object]):
+        def items(self) -> object:
+            raise RuntimeError("items broke")
+
+    out = probe_routed_turn(
+        _SESSION,
+        ItemsRaises([("latest", True)]),
+        daemon_log=fixture_log,
+    )
+    assert out["step"] == "routed_turn_read"
+    assert isinstance(out["requested"]["turn"], str)
+    json.dumps(out)
+
+
+def test_probe_never_raises_dict_subclass_iter_raises(fixture_log: Path) -> None:
+    class IterRaises(dict[str, object]):
+        def __iter__(self) -> object:
+            raise RuntimeError("iter broke")
+
+    out = probe_routed_turn(
+        _SESSION, IterRaises(latest=True), daemon_log=fixture_log
+    )
+    assert out["step"] == "invalid_turn_selector"
+    json.dumps(out)
+
+
+def test_probe_never_raises_non_serialisable_session_id(fixture_log: Path) -> None:
+    class Token:
+        def __repr__(self) -> str:
+            return "<Token>"
+
+    out = probe_routed_turn(Token(), {"latest": True}, daemon_log=fixture_log)  # type: ignore[arg-type]
+    assert out["step"] == "invalid_session_id"
+    assert out["requested"]["session_id"] == "<Token>"
+    json.dumps(out)
+
+
+def test_probe_never_raises_repr_raises_on_turn(fixture_log: Path) -> None:
+    class BadRepr:
+        def __repr__(self) -> str:
+            raise RuntimeError("repr failed")
+
+    out = probe_routed_turn(_SESSION, BadRepr(), daemon_log=fixture_log)  # type: ignore[arg-type]
+    assert out["step"] == "invalid_turn_selector"
+    assert out["requested"]["turn"] == "<unrepresentable>"
+    json.dumps(out)
+
+
+def test_probe_never_raises_exc_str_raises(
+    fixture_log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cursor_bridge.molten_tab_probe as mod
+
+    class BadStrError(RuntimeError):
+        def __str__(self) -> str:
+            raise RuntimeError("str broke")
+
+    def _boom(*_a: object, **_k: object) -> list[dict[str, object]]:
+        raise BadStrError("inner")
+
+    monkeypatch.setattr(mod, "_routing_lines_in_tail", _boom)
+    out = probe_routed_turn(
+        _SESSION, {"latest": True}, daemon_log=fixture_log
+    )
+    assert out["step"] == "internal_error"
+    assert out["evidence"]["error"]["message"] == "<message unavailable>"
+    json.dumps(out)
+
+
+def test_stored_generation_uuid_no_str_coercion(tmp_path: Path) -> None:
+    log = tmp_path / "daemon.log"
+    body = (
+        f'{{"conversationId":"{_SESSION}","generationUUID":5,"modelId":"m"}}'
+    )
+    log.write_text(f"{_ROUTING_MARKER} {body}\n", encoding="utf-8")
+    out = probe_routed_turn(_SESSION, {"generation_id": "5"}, daemon_log=log)
+    assert out["step"] == "generation_not_found"
+
+
+def test_non_ok_envelopes_json_serializable(fixture_log: Path, tmp_path: Path) -> None:
+    samples: list[dict[str, object]] = []
+    samples.append(probe_routed_turn("", {"latest": True}, daemon_log=fixture_log))
+    samples.append(
+        probe_routed_turn(_SESSION, {"bad": 1}, daemon_log=fixture_log)  # type: ignore[arg-type]
+    )
+    samples.append(
+        probe_routed_turn(
+            _SESSION,
+            {"latest": True},
+            daemon_log=tmp_path / "missing.log",
+        )
+    )
+    empty = tmp_path / "empty.log"
+    empty.write_text("x\n", encoding="utf-8")
+    samples.append(
+        probe_routed_turn(_SESSION, {"latest": True}, daemon_log=empty)
+    )
+    samples.append(
+        probe_routed_turn(
+            _SESSION,
+            {"generation_id": "00000000-0000-0000-0000-000000000000"},
+            daemon_log=fixture_log,
+        )
+    )
+    bad = tmp_path / "bad.log"
+    bad.write_text(
+        f'{_ROUTING_MARKER} {{"conversationId":"{_SESSION}","generationUUID":"g"}}'
+        "\n",
+        encoding="utf-8",
+    )
+    samples.append(probe_routed_turn(_SESSION, {"latest": True}, daemon_log=bad))
+    import cursor_bridge.molten_tab_probe as mod
+
+    with patch.object(mod, "_routing_lines_in_tail", side_effect=RuntimeError("x")):
+        samples.append(
+            probe_routed_turn(_SESSION, {"latest": True}, daemon_log=fixture_log)
+        )
+    for sample in samples:
+        assert sample.get("ok") is False
+        json.dumps(sample)
 
 
 def test_envelope_keys(fixture_log: Path, tmp_path: Path) -> None:
