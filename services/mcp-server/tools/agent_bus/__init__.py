@@ -101,6 +101,7 @@ from .threads import (
     _threads_dispatch,
     _threads_impl,
 )
+from .triage_mrtr import triage_dispatch_async
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -320,7 +321,11 @@ def register_agent_bus_tools(mcp: FastMCP) -> None:
             record("mcp.agentbus.dispatch", tool=tool)
             # Sync handlers relay over blocking httpx (wait long-polls up to
             # 320s); inline they stall every other request on the loop.
-            if inspect.iscoroutinefunction(handler):
+            if tool == "triage":
+                from fastmcp.server.dependencies import get_context
+
+                result = await triage_dispatch_async(get_context(), **parsed)
+            elif inspect.iscoroutinefunction(handler):
                 result = await handler(**parsed)
             else:
                 result = await asyncio.to_thread(handler, **parsed)
