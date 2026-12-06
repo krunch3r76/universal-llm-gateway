@@ -4381,6 +4381,7 @@ def _assemble_closeout_native_helper_harness(
     manifest: object,
     spool_rows: list[dict[str, Any]] | None = None,
     policy_enforcement: str = "enforced",
+    extra_deviations: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     from implement_admission.closeout_models import EffectsManifest
 
@@ -4470,8 +4471,88 @@ def _assemble_closeout_native_helper_harness(
         cortex_artifact_paths=[],
         gate_d_created_rels=(),
         deliverables_expected=True,
+        extra_deviations=extra_deviations,
     )
     return json.loads(delivery.body)
+
+
+def test_assemble_closeout_native_helper_guard_marker_survives_head_truncation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Guard deviations prepended at assembly must survive bus-body head truncation."""
+    from implement_admission.closeout_models import (
+        EffectEntry,
+        EffectsManifest,
+        SurfaceSection,
+    )
+
+    from services.git_integration_worker.cursor_sdk_closeout.bus_body_budget import (
+        _CLOSEOUT_FILE_HEAD,
+        finalize_closeout_body,
+    )
+    from services.git_integration_worker.cursor_sdk_subagent_capture import (
+        SUBAGENTS_SURFACE,
+    )
+
+    marker = "degraded:native_subagent_guard_not_invoked"
+    filler = tuple(
+        f"degraded:head-trunc-pad-{idx}" for idx in range(_CLOSEOUT_FILE_HEAD + 3)
+    )
+    manifest = EffectsManifest(
+        dispatch_id="d-guard-head-trunc",
+        thread_id="t-native-helper",
+        surfaces={
+            SUBAGENTS_SURFACE: SurfaceSection(
+                surface=SUBAGENTS_SURFACE,
+                source="stream",
+                entries=[
+                    EffectEntry(op="Task", target="explore", identity="tc-1"),
+                ],
+            )
+        },
+    )
+    payload = _assemble_closeout_native_helper_harness(
+        tmp_path,
+        monkeypatch,
+        dispatch_id="d-guard-head-trunc",
+        record_json={
+            "run_limits": {"native_helper_enforcement": "enforced"},
+        },
+        manifest=manifest,
+        extra_deviations=filler,
+    )
+    assert marker in payload["deviations"]
+    assert payload["deviations"].index(marker) < _CLOSEOUT_FILE_HEAD
+
+    reduction_body = finalize_closeout_body(
+        json.dumps({**payload, "summary": "x" * 9000})
+    )
+    reduced = json.loads(reduction_body)
+    assert marker in reduced["deviations"]
+
+    long_observation = "o" * 7500
+    verification = [
+        {
+            "command": "pytest -q",
+            "exit_code": 0,
+            "stdout": "x" * 500,
+            "stderr": "",
+        }
+        for _ in range(5)
+    ]
+    minimal_body = finalize_closeout_body(
+        json.dumps(
+            {
+                **payload,
+                "summary": "x" * 9000,
+                "propagation": [{"observation": long_observation, "kind": "test"}],
+                "verification": verification,
+            }
+        )
+    )
+    minimal = json.loads(minimal_body)
+    assert marker in minimal["deviations"]
 
 
 def test_assemble_closeout_native_helper_enforced_no_task_attempt(

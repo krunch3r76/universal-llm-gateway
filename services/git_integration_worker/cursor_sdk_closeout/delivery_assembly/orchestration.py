@@ -307,25 +307,21 @@ def _assemble_closeout_delivery(
         manifest=manifest,
     )
     closeout_deviations = list(deviations)
+    guard_markers: list[str] = []
     if native_helper_enforcement == "unenforced":
-        unenforced_marker = "degraded:native_subagent_guard_unenforced"
-        if unenforced_marker not in closeout_deviations:
-            closeout_deviations.append(unenforced_marker)
+        guard_markers.append("degraded:native_subagent_guard_unenforced")
     elif native_helper_enforcement == "not_invoked":
-        not_invoked_marker = "degraded:native_subagent_guard_not_invoked"
-        if not_invoked_marker not in closeout_deviations:
-            closeout_deviations.append(not_invoked_marker)
+        guard_markers.append("degraded:native_subagent_guard_not_invoked")
     elif native_helper_enforcement == "indeterminate":
-        indeterminate_marker = "degraded:native_subagent_guard_indeterminate"
-        if indeterminate_marker not in closeout_deviations:
-            closeout_deviations.append(indeterminate_marker)
+        guard_markers.append("degraded:native_subagent_guard_indeterminate")
     if (
         native_helper_enforcement_configured is not None
         and native_helper_enforcement_configured != "enforced"
     ):
-        unenforced_marker = "degraded:native_subagent_guard_unenforced"
-        if unenforced_marker not in closeout_deviations:
-            closeout_deviations.append(unenforced_marker)
+        guard_markers.append("degraded:native_subagent_guard_unenforced")
+    for marker in reversed(guard_markers):
+        if marker not in closeout_deviations:
+            closeout_deviations.insert(0, marker)
     resolved_sdk_mode = sdk_mode_for_dispatch(dispatch_id)
     body = implement_body.build_implement_closeout_body(
         dispatch_id=dispatch_id,
