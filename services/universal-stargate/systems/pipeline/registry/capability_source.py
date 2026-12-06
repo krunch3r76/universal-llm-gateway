@@ -8,7 +8,7 @@ from capability_tree.capability_urls import capability_url
 from capability_tree.members import CapabilityMember
 from capability_tree.tree import CapabilityTree
 
-from .handler_declarations import declaration_summary_fields
+from .handler_declarations import declaration_summary_fields, member_validate_href
 
 if TYPE_CHECKING:
     from ...proxy.stargate_core import StargateProxy
@@ -44,6 +44,9 @@ class PipelineRegistrySource:
                 "url": member_url,
             }
             summary.update(declaration_summary_fields(spec, member_url))
+            summary["links"] = {
+                "validate": {"href": member_validate_href(spec.category, pipeline_id)}
+            }
             out.append(
                 CapabilityMember(
                     id=pipeline_id,

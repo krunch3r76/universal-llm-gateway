@@ -171,6 +171,9 @@ def test_undeclared_member_summary_keeps_legacy_keys_and_null_declarations(
     assert summary["depends_on_surfaces"] is None
     assert summary["authority"] == canonical
     assert summary["declaration_sha256"] is None
+    assert summary["links"] == {
+        "validate": {"href": capability_url("demo", "demo-pipe", "validate")}
+    }
 
 
 def test_declared_fixture_handler_serves_schema_mutates_and_stable_hash(
@@ -327,6 +330,9 @@ def test_member_get_preserves_legacy_key_values(tmp_path: Path) -> None:
         assert body["depends_on_surfaces"] is None
         assert body["authority"] == undeclared_url
         assert body["declaration_sha256"] is None
+        assert body["links"]["validate"]["href"] == capability_url(
+            "demo", "demo-pipe", "validate"
+        )
 
         declared = client.get("/api/v1/capabilities/demo/declared-pipe")
         assert declared.status_code == 200, declared.text
@@ -350,5 +356,8 @@ def test_member_get_preserves_legacy_key_values(tmp_path: Path) -> None:
         assert declared_body["authority"] == declared_url
         assert isinstance(declared_body["declaration_sha256"], str)
         assert len(declared_body["declaration_sha256"]) == 64
+        assert declared_body["links"]["validate"]["href"] == capability_url(
+            "demo", "declared-pipe", "validate"
+        )
     finally:
         _unregister(_FIXTURE_STEP)

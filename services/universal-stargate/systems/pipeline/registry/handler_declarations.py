@@ -6,7 +6,7 @@ import hashlib
 import json
 from typing import TYPE_CHECKING, Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from universal_logging import get_logger
 
 from ..core.handlers import HandlerRegistry
@@ -110,6 +110,72 @@ def null_declaration_fields(authority: str) -> dict[str, object]:
         "authority": authority,
         "declaration_sha256": None,
     }
+
+
+_NO_SCHEMA_YET_ERROR: dict[str, Any] = {
+    "loc": [],
+    "msg": "no schema yet",
+    "type": "value_error",
+}
+
+
+def member_validate_href(category: str, member_id: str) -> str:
+    from capability_tree.capability_urls import capability_url
+
+    return capability_url(category, member_id, "validate")
+
+
+def resolve_member_declaration(
+    pipeline: PipelineSpec,
+) -> tuple[str | None, type[BaseModel] | None]:
+    """Return ``(declaration_sha256, args_model)`` for one loaded member."""
+    if len(pipeline.steps) != 1:
+        return None, None
+    handler_class = resolve_step_handler_class(pipeline)
+    if handler_class is None or not _declared_on_class(handler_class):
+        return None, None
+    payload = _declaration_payload(handler_class)
+    sha = _sha256_of(payload)
+    args_model = handler_class.__dict__.get("args_model")
+    if args_model is None or not (
+        isinstance(args_model, type) and issubclass(args_model, BaseModel)
+    ):
+        args_model = None
+    return sha, args_model
+
+
+def validate_tree_mode(pipeline: PipelineSpec) -> dict[str, Any]:
+    """GET ``{member}/validate``: check the member declaration as loaded."""
+    sha, _args_model = resolve_member_declaration(pipeline)
+    if sha is None:
+        return {
+            "valid": None,
+            "errors": [_NO_SCHEMA_YET_ERROR],
+            "declaration_sha256": None,
+        }
+    return {"valid": True, "errors": [], "declaration_sha256": sha}
+
+
+def validate_payload_mode(
+    pipeline: PipelineSpec, body: dict[str, Any]
+) -> dict[str, Any]:
+    """POST validate: ``model_validate`` candidate args without executing."""
+    sha, args_model = resolve_member_declaration(pipeline)
+    if args_model is None:
+        return {
+            "valid": None,
+            "errors": [_NO_SCHEMA_YET_ERROR],
+            "declaration_sha256": sha,
+        }
+    try:
+        args_model.model_validate(body)
+    except ValidationError as exc:
+        return {
+            "valid": False,
+            "errors": exc.errors(),
+            "declaration_sha256": sha,
+        }
+    return {"valid": True, "errors": [], "declaration_sha256": sha}
 
 
 def declaration_summary_fields(

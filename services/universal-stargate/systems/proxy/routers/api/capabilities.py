@@ -23,8 +23,12 @@ from transport_utils import make_async_client
 from universal_logging import get_logger
 
 from capability_tree.capability_urls import capability_url
-
 from systems.pipeline.registry.capability_source import build_tree
+from systems.pipeline.registry.handler_declarations import (
+    member_validate_href,
+    validate_payload_mode,
+    validate_tree_mode,
+)
 
 from ...dependencies import get_auth_dependency, get_proxy
 from ...stargate_core import StargateProxy
@@ -448,6 +452,95 @@ def _local_list(
     return JSONResponse(status_code=200, content=_member_payload(tree, registry))
 
 
+_VALIDATE_SUFFIX = "/validate"
+
+
+def _split_validate_member(member: str) -> tuple[str | None, str | None]:
+    """When ``member`` is ``{id}/validate``, return ``(id, validate_url)``."""
+    if not member.endswith(_VALIDATE_SUFFIX):
+        return None, None
+    member_id = member[: -len(_VALIDATE_SUFFIX)]
+    if not member_id or "/" in member_id or _path_has_dotdot(member_id):
+        return None, None
+    return member_id, None
+
+
+def _local_validate_get(
+    request: Request,
+    proxy: StargateProxy | None,
+    category: str,
+    member_id: str,
+) -> Response:
+    if not _local_ready(proxy):
+        return _unavailable()
+    vocabulary = proxy.pipeline_registry._category_vocabulary
+    if category not in vocabulary:
+        return _error_response(
+            404,
+            "capability_category_not_found",
+            f"Category '{category}' is not in the vocabulary.",
+        )
+    tree = build_tree(proxy)
+    member = tree.resolve(member_id)
+    if member is None:
+        return _not_found(tree, member_id)
+    if member.category != category:
+        return _canonical_redirect(
+            request, member_validate_href(member.category, member_id)
+        )
+    spec = proxy.pipeline_registry.pipelines.get(member_id)
+    if spec is None:
+        return _not_found(tree, member_id)
+    body = JSONResponse(status_code=200, content=validate_tree_mode(spec))
+    url = member_validate_href(category, member_id)
+    return _canonical_headers(body, url)
+
+
+async def _local_validate_post(
+    request: Request,
+    proxy: StargateProxy | None,
+    category: str,
+    member_id: str,
+) -> Response:
+    if not _local_ready(proxy):
+        return _unavailable()
+    vocabulary = proxy.pipeline_registry._category_vocabulary
+    if category not in vocabulary:
+        return _error_response(
+            404,
+            "capability_category_not_found",
+            f"Category '{category}' is not in the vocabulary.",
+        )
+    tree = build_tree(proxy)
+    member = tree.resolve(member_id)
+    if member is None:
+        return _not_found(tree, member_id)
+    if member.category != category:
+        return _canonical_redirect(
+            request, member_validate_href(member.category, member_id)
+        )
+    try:
+        raw = await request.json()
+    except Exception as exc:  # noqa: BLE001
+        return _error_response(
+            422,
+            "invalid_validate_body",
+            f"Request body is not valid JSON: {exc}",
+        )
+    if not isinstance(raw, dict):
+        return _error_response(
+            422,
+            "invalid_validate_body",
+            "Request body must be a JSON object.",
+        )
+    spec = proxy.pipeline_registry.pipelines.get(member_id)
+    if spec is None:
+        return _not_found(tree, member_id)
+    body = JSONResponse(status_code=200, content=validate_payload_mode(spec, raw))
+    url = member_validate_href(category, member_id)
+    return _canonical_headers(body, url)
+
+
 def _local_get(proxy: StargateProxy | None, member_id: str) -> JSONResponse:
     if not _local_ready(proxy):
         return _unavailable()
@@ -625,6 +718,14 @@ async def capability_member(
         return await _relay(request, match, member)
     if request.method == "DELETE":
         return _method_not_allowed()
+    validate_id, _ = _split_validate_member(member)
+    if validate_id is not None:
+        if request.method not in ("GET", "POST"):
+            return _method_not_allowed()
+        proxy = _proxy(request)
+        if request.method == "GET":
+            return _local_validate_get(request, proxy, category, validate_id)
+        return await _local_validate_post(request, proxy, category, validate_id)
     if "/" in member or _path_has_dotdot(member):
         return _capability_not_found(category, member)
     proxy = _proxy(request)
