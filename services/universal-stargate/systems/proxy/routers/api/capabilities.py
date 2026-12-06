@@ -25,6 +25,9 @@ from universal_logging import get_logger
 
 from systems.pipeline.registry.capability_source import build_tree
 from systems.pipeline.registry.handler_declarations import (
+    CategoryOpenApiBuildError,
+    build_category_openapi_document,
+    category_openapi_href,
     member_validate_href,
     resolve_member_declaration,
     resolve_step_handler_class,
@@ -82,9 +85,21 @@ def _unavailable() -> JSONResponse:
     )
 
 
-def _canonical_headers(response: JSONResponse, url: str) -> JSONResponse:
+def _link_header(*parts: tuple[str, str]) -> str:
+    return ", ".join(f'<{href}>; rel="{rel}"' for href, rel in parts)
+
+
+def _canonical_headers(
+    response: JSONResponse,
+    url: str,
+    *,
+    service_desc_href: str | None = None,
+) -> JSONResponse:
     response.headers["Content-Location"] = url
-    response.headers["Link"] = f'<{url}>; rel="canonical"'
+    links: list[tuple[str, str]] = [(url, "canonical")]
+    if service_desc_href is not None:
+        links.append((service_desc_href, "service-desc"))
+    response.headers["Link"] = _link_header(*links)
     return response
 
 
@@ -160,7 +175,7 @@ def _purpose_not_supported_response(purpose: str) -> JSONResponse:
 def _parse_call_body_fields(
     raw: dict[str, Any],
 ) -> tuple[str, str | None, JSONResponse | None]:
-    """Validate C1 ``purpose`` and ``idempotency_key``; return error or parsed values."""
+    """Validate C1 ``purpose`` and ``idempotency_key``."""
     purpose = _CALL_PURPOSE_DEFAULT
     if "purpose" in raw:
         raw_purpose = raw["purpose"]
@@ -367,9 +382,7 @@ async def _relay(
                     error="auth_env_unconfigured",
                 ),
             )
-            return _upstream_unavailable(
-                f"auth_env {category.auth_env} not configured"
-            )
+            return _upstream_unavailable(f"auth_env {category.auth_env} not configured")
         if token:
             headers["Authorization"] = f"Bearer {token}"
     body = await request.body()
@@ -427,9 +440,7 @@ async def _relay(
             ),
         )
         return _location_invalid(category, location)
-    content, forwarded = _rewrite_relay(
-        content, forwarded, media, category
-    )
+    content, forwarded = _rewrite_relay(content, forwarded, media, category)
     return Response(
         content=content,
         status_code=upstream.status_code,
@@ -526,10 +537,14 @@ def _local_list(
             for found_id, member in tree.by_category(category).items()
         }
         description = registry._category_vocabulary.descriptions.get(category, "")
-        return JSONResponse(
+        body = JSONResponse(
             status_code=200,
             content={"description": description, "members": members},
         )
+        body.headers["Link"] = _link_header(
+            (category_openapi_href(category), "service-desc")
+        )
+        return body
     if member_id is not None:
         member = tree.resolve(member_id)
         if member is None:
@@ -545,7 +560,11 @@ def _local_list(
                 return _skipped(row)
             return _not_found(tree, member_id)
         body = JSONResponse(status_code=200, content=member.summary)
-        return _canonical_headers(body, member.canonical_url)
+        return _canonical_headers(
+            body,
+            member.canonical_url,
+            service_desc_href=category_openapi_href(member.category),
+        )
     return JSONResponse(status_code=200, content=_member_payload(tree, registry))
 
 
@@ -565,9 +584,9 @@ def _split_validate_member(member: str) -> str | None:
 def _safe_validate_body_response(content: dict[str, Any]) -> Response:
     """Render validate JSON as UTF-8 bytes; never raise through to a 500."""
     try:
-        payload = json.dumps(
-            content, ensure_ascii=False, allow_nan=False
-        ).encode("utf-8")
+        payload = json.dumps(content, ensure_ascii=False, allow_nan=False).encode(
+            "utf-8"
+        )
     except Exception:
         logger.warning(
             "Failed to encode validate response body",
@@ -584,9 +603,9 @@ def _safe_validate_body_response(content: dict[str, Any]) -> Response:
             ],
             "declaration_sha256": content.get("declaration_sha256"),
         }
-        payload = json.dumps(
-            fallback, ensure_ascii=False, allow_nan=False
-        ).encode("utf-8")
+        payload = json.dumps(fallback, ensure_ascii=False, allow_nan=False).encode(
+            "utf-8"
+        )
     return Response(content=payload, media_type="application/json", status_code=200)
 
 
@@ -596,9 +615,7 @@ def _canonical_validate_response(response: Response, url: str) -> Response:
     return response
 
 
-def _validate_member_absent(
-    proxy: StargateProxy, tree, member_id: str
-) -> JSONResponse:
+def _validate_member_absent(proxy: StargateProxy, tree, member_id: str) -> JSONResponse:
     row = next(
         (
             skip
@@ -688,6 +705,28 @@ async def _local_validate_post(
     return _canonical_validate_response(body, url)
 
 
+def _local_openapi_document(proxy: StargateProxy | None, category: str) -> JSONResponse:
+    if not _local_ready(proxy):
+        return _unavailable()
+    vocabulary = proxy.pipeline_registry._category_vocabulary
+    if category not in vocabulary:
+        return _error_response(
+            404,
+            "capability_category_not_found",
+            f"Category '{category}' is not in the vocabulary.",
+        )
+    description = vocabulary.descriptions.get(category, "")
+    try:
+        document = build_category_openapi_document(
+            proxy.pipeline_registry.pipelines,
+            category,
+            description,
+        )
+    except CategoryOpenApiBuildError as exc:
+        return _error_response(503, exc.code, exc.message)
+    return JSONResponse(status_code=200, content=document)
+
+
 def _local_get(proxy: StargateProxy | None, member_id: str) -> JSONResponse:
     if not _local_ready(proxy):
         return _unavailable()
@@ -696,7 +735,11 @@ def _local_get(proxy: StargateProxy | None, member_id: str) -> JSONResponse:
     if member is None:
         return _not_found(tree, member_id)
     body = JSONResponse(status_code=200, content=member.summary)
-    return _canonical_headers(body, member.canonical_url)
+    return _canonical_headers(
+        body,
+        member.canonical_url,
+        service_desc_href=category_openapi_href(member.category),
+    )
 
 
 async def _local_post(
@@ -722,7 +765,9 @@ async def _local_post(
     if call_error is not None:
         return call_error
     try:
-        dispatch = DispatchRequest.model_validate(_dispatch_body_without_call_fields(raw))
+        dispatch = DispatchRequest.model_validate(
+            _dispatch_body_without_call_fields(raw)
+        )
     except ValidationError as exc:
         return _error_response(
             422, "validation_error", f"Invalid dispatch request: {exc.errors()}"
@@ -893,6 +938,10 @@ async def capability_member(
         if request.method == "GET":
             return _local_validate_get(request, proxy, category, validate_id)
         return await _local_validate_post(request, proxy, category, validate_id)
+    if member == "openapi.json":
+        if request.method != "GET":
+            return _method_not_allowed()
+        return _local_openapi_document(_proxy(request), category)
     if "/" in member or _path_has_dotdot(member):
         return _capability_not_found(category, member)
     proxy = _proxy(request)

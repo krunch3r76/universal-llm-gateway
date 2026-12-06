@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ValidationError
@@ -115,31 +116,187 @@ def _args_model_schema(handler_class: type) -> dict[str, Any] | None:
     return model_cls.model_json_schema()
 
 
-def _member_paths(
-    category: str, member_id: str, handler_class: type
-) -> dict[str, Any] | None:
+_OPENAPI_SCHEMA_REF_TEMPLATE = "#/components/schemas/{model}"
+_COMPONENT_REF_PREFIX = "#/components/schemas/"
+_OAS_COMPONENT_SEGMENT_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
+
+
+def _oas_component_segment(segment: str) -> str:
+    """Encode a member/model segment into a legal OpenAPI 3.1 component map key."""
+    if _OAS_COMPONENT_SEGMENT_RE.fullmatch(segment):
+        return segment
+    return "enc_" + "".join(
+        ch if _OAS_COMPONENT_SEGMENT_RE.fullmatch(ch) else f"_{ord(ch):02x}"
+        for ch in segment
+    )
+
+
+class CategoryOpenApiBuildError(Exception):
+    """Raised when a category OpenAPI document cannot be assembled."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def openapi_component_key(member_id: str, model_name: str) -> str:
+    """Deterministic OpenAPI component name: ``{member_id}__{model_name}`` (OAS-safe)."""  # noqa: E501
+    return f"{_oas_component_segment(member_id)}__{_oas_component_segment(model_name)}"
+
+
+def category_openapi_href(category: str) -> str:
+    from capability_tree.capability_urls import capability_url
+
+    return capability_url(category, "openapi.json")
+
+
+def _rewrite_schema_refs(node: Any, member_id: str) -> Any:
+    if isinstance(node, dict):
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            if key == "$ref" and isinstance(value, str):
+                if value.startswith(_COMPONENT_REF_PREFIX):
+                    model_name = value[len(_COMPONENT_REF_PREFIX) :]
+                    out[key] = _COMPONENT_REF_PREFIX + openapi_component_key(
+                        member_id, model_name
+                    )
+                elif value.startswith("#/$defs/"):
+                    model_name = value.removeprefix("#/$defs/")
+                    out[key] = _COMPONENT_REF_PREFIX + openapi_component_key(
+                        member_id, model_name
+                    )
+                else:
+                    out[key] = value
+            else:
+                out[key] = _rewrite_schema_refs(value, member_id)
+        return out
+    if isinstance(node, list):
+        return [_rewrite_schema_refs(item, member_id) for item in node]
+    return node
+
+
+def _member_prefixed_openapi_schemas(
+    member_id: str, model_cls: type[BaseModel]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return request-body schema and ``components.schemas`` entries for one member."""
+    raw = model_cls.model_json_schema(ref_template=_OPENAPI_SCHEMA_REF_TEMPLATE)
+    defs = raw.pop("$defs", None)
+    if not isinstance(defs, dict):
+        defs = {}
+    request_schema = _rewrite_schema_refs(raw, member_id)
+    components: dict[str, Any] = {}
+    for model_name, def_schema in defs.items():
+        key = openapi_component_key(member_id, model_name)
+        components[key] = _rewrite_schema_refs(def_schema, member_id)
+    return request_schema, components
+
+
+def _validate_operation_path_item(
+    member_id: str, request_schema: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        "post": {
+            "operationId": f"{member_id}_validate",
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": request_schema,
+                    }
+                },
+            },
+            "responses": {"200": {"description": "validation answer"}},
+        }
+    }
+
+
+def _validate_operation_request_schema(handler_class: type) -> dict[str, Any] | None:
     if "args_model" not in handler_class.__dict__:
         return None
     model_cls = handler_class.__dict__["args_model"]
     if not isinstance(model_cls, type) or not issubclass(model_cls, BaseModel):
         return None
+    return model_cls.model_json_schema()
+
+
+def _member_paths(
+    category: str, member_id: str, handler_class: type
+) -> dict[str, Any] | None:
+    request_schema = _validate_operation_request_schema(handler_class)
+    if request_schema is None:
+        return None
     validate_href = member_validate_href(category, member_id)
-    return {
-        validate_href: {
-            "post": {
-                "operationId": f"{member_id}_validate",
-                "requestBody": {
-                    "required": True,
-                    "content": {
-                        "application/json": {
-                            "schema": model_cls.model_json_schema(),
-                        }
-                    },
-                },
-                "responses": {"200": {"description": "validation answer"}},
-            }
-        }
+    return {validate_href: _validate_operation_path_item(member_id, request_schema)}
+
+
+def _member_openapi_path_item(
+    category: str,
+    member_id: str,
+    handler_class: type,
+) -> tuple[str, dict[str, Any], dict[str, Any]] | None:
+    """Validate path item with prefixed component schemas for the category document."""
+    if "args_model" not in handler_class.__dict__:
+        return None
+    model_cls = handler_class.__dict__["args_model"]
+    if not isinstance(model_cls, type) or not issubclass(model_cls, BaseModel):
+        return None
+    request_schema, components = _member_prefixed_openapi_schemas(member_id, model_cls)
+    validate_href = member_validate_href(category, member_id)
+    return (
+        validate_href,
+        _validate_operation_path_item(member_id, request_schema),
+        components,
+    )
+
+
+def build_category_openapi_document(
+    pipelines: dict[str, PipelineSpec],
+    category: str,
+    description: str,
+) -> dict[str, Any]:
+    """Build an OpenAPI 3.1 document for one local capability category."""
+    paths: dict[str, Any] = {}
+    schemas: dict[str, Any] = {}
+    for pipeline_id in sorted(pipelines):
+        spec = pipelines[pipeline_id]
+        if spec.category != category:
+            continue
+        if len(spec.steps) != 1:
+            continue
+        handler_class = resolve_step_handler_class(spec)
+        if handler_class is None:
+            continue
+        try:
+            built = _member_openapi_path_item(category, pipeline_id, handler_class)
+        except Exception as exc:
+            raise CategoryOpenApiBuildError(
+                "category_openapi_build_failed",
+                f"Failed to build OpenAPI for member {pipeline_id!r}",
+            ) from exc
+        if built is None:
+            continue
+        href, path_item, member_schemas = built
+        paths[href] = path_item
+        for key, value in member_schemas.items():
+            if key in schemas and schemas[key] != value:
+                raise CategoryOpenApiBuildError(
+                    "category_openapi_build_failed",
+                    f"Conflicting component schema for {key!r}",
+                )
+            schemas[key] = value
+    document: dict[str, Any] = {
+        "openapi": "3.1.0",
+        "info": {
+            "title": category,
+            "description": description,
+            "version": "1",
+        },
+        "paths": paths,
     }
+    if schemas:
+        document["components"] = {"schemas": schemas}
+    return document
 
 
 def _declaration_payload(handler_class: type) -> dict[str, Any]:
