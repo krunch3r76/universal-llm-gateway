@@ -160,6 +160,23 @@ def _qualify_read_inventory(payload: dict[str, Any]) -> None:
         item.setdefault("observed_authority", "derived")
 
 
+def _qualify_native_helper_attempts(payload: dict[str, Any]) -> None:
+    """Qualify ``denied`` on each native_helper_attempts row."""
+    attempts = payload.get("native_helper_attempts")
+    if not isinstance(attempts, list):
+        return
+    for item in attempts:
+        if not isinstance(item, dict):
+            continue
+        if not isinstance(item.get("denied"), bool):
+            continue
+        item.setdefault(
+            "denied_scope",
+            "the native-helper hook's decision on one Task-class attempt in this dispatch",
+        )
+        item.setdefault("denied_authority", "recorded")
+
+
 def _qualify_open_forks(payload: dict[str, Any]) -> None:
     """Qualify blocks_implement on each open_forks row.
 
@@ -319,6 +336,7 @@ def seal_closeout_payload(payload: dict[str, Any]) -> dict[str, Any]:
     _qualify_effects_movement_list(payload)
     _qualify_authority_fork(payload)
     _qualify_read_inventory(payload)
+    _qualify_native_helper_attempts(payload)
     _qualify_open_forks(payload)
     _qualify_dense_spec_valid(payload)
     _qualify_run_limits(payload)
