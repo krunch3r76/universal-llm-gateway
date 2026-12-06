@@ -117,7 +117,9 @@ _TIER_B_SPLIT_PREAMBLE = (
 _TIER_C_LEAF_PREAMBLE = (
     "LEAF EXECUTION INVARIANT: Execute the commissioned packet directly in this "
     "worktree; run narrow verification on touched tests; do NOT spawn conductors, "
-    "team_dispatch legs, or CDP consults."
+    "team_dispatch legs, or CDP consults. "
+    "Native Cursor Task subagents (explore, generalPurpose, shell, etc.) are "
+    "PROHIBITED on cursor-sdk — use bounded in-seat Grep/Read/Glob instead."
 )
 
 _BREADTH_RECON_PREAMBLE = (

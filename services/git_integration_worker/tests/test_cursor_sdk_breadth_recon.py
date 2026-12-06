@@ -53,6 +53,41 @@ def test_packet_preamble_implement_omits_breadth_recon_block() -> None:
     assert "LEAF EXECUTION INVARIANT" in preamble
 
 
+_TIER_C_TASK_PROHIBITION = (
+    "Native Cursor Task subagents (explore, generalPurpose, shell, etc.) are "
+    "PROHIBITED on cursor-sdk — use bounded in-seat Grep/Read/Glob instead."
+)
+
+
+@pytest.mark.offline
+def test_tier_c_assembled_packet_includes_task_subagent_prohibition() -> None:
+    """Tier-C leaf preamble must surface in assembled text, not only in the constant."""
+    preamble = resolve_prompt_preamble(
+        handoff_contract="implement",
+        prompt_preamble=None,
+        inferred_contract="implement",
+        lane="B",
+        lane_worktree="/tmp/lane-worktree",
+        delegation_tier="C",
+        existing_text="contract: implement\nDo the thing.\n",
+    )
+    assert _TIER_C_TASK_PROHIBITION in preamble
+    assert "BREADTH RECON — IN-SEAT / DISPATCH DEFAULT" not in preamble
+    assert "team_dispatch(seat=cursor-sdk" not in preamble
+
+
+@pytest.mark.offline
+def test_non_tier_c_still_includes_breadth_recon_not_leaf_task_line() -> None:
+    preamble = resolve_prompt_preamble(
+        handoff_contract="investigate",
+        prompt_preamble=None,
+        inferred_contract=None,
+        delegation_tier="B",
+    )
+    assert "BREADTH RECON — IN-SEAT / DISPATCH DEFAULT" in preamble
+    assert _TIER_C_TASK_PROHIBITION not in preamble
+
+
 def test_packet_preamble_none_is_freeform() -> None:
     """``contract=freeform``: no harness stack; posture slash is the judgment floor."""
     preamble = resolve_prompt_preamble(
