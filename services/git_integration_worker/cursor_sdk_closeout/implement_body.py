@@ -133,6 +133,7 @@ def build_implement_closeout_body(
     stop_cause: str | None = None,
     run_limits: dict[str, Any] | None = None,
     native_helper_enforcement: str | None = None,
+    native_helper_enforcement_configured: str | None = None,
     native_helper_attempts: list[dict[str, Any]] | None = None,
     native_helper_breach_kinds: list[str] | None = None,
 ) -> str:
@@ -493,6 +494,10 @@ def build_implement_closeout_body(
             payload["run_limits"] = run_limits
         if native_helper_enforcement is not None:
             payload["native_helper_enforcement"] = native_helper_enforcement
+        if native_helper_enforcement_configured is not None:
+            payload["native_helper_enforcement_configured"] = (
+                native_helper_enforcement_configured
+            )
         if native_helper_attempts:
             payload["native_helper_attempts"] = native_helper_attempts
         if native_helper_breach_kinds:

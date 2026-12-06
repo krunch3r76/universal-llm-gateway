@@ -12,8 +12,186 @@ from services.git_integration_worker.cursor_sdk_native_helper_policy import (
     append_native_helper_attempt,
     harvest_native_helper_attempts,
     native_helper_hook_command,
+    resolve_closeout_native_helper_enforcement,
     resolve_native_helper_policy,
 )
+
+
+def test_resolve_closeout_native_helper_enforcement_values() -> None:
+    from implement_admission.closeout_models import (
+        EffectEntry,
+        EffectsManifest,
+        SurfaceSection,
+    )
+
+    from services.git_integration_worker.cursor_sdk_subagent_capture import (
+        SUBAGENT_TASK_EFFECT_OP,
+        SUBAGENTS_SURFACE,
+    )
+
+    def _subagents_section(
+        entries: list[EffectEntry],
+    ) -> dict[str, SurfaceSection]:
+        return {
+            SUBAGENTS_SURFACE: SurfaceSection(
+                surface=SUBAGENTS_SURFACE,
+                source="stream",
+                entries=entries,
+            )
+        }
+
+    task_manifest = EffectsManifest(
+        dispatch_id="d",
+        thread_id="t",
+        surfaces=_subagents_section(
+            [
+                EffectEntry(
+                    op=SUBAGENT_TASK_EFFECT_OP,
+                    target="explore",
+                    identity="tc-1",
+                ),
+            ]
+        ),
+    )
+    empty_subagents_manifest = EffectsManifest(
+        dispatch_id="d-empty",
+        thread_id="t",
+        surfaces=_subagents_section([]),
+    )
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="unenforced",
+            attempts=[],
+            manifest=task_manifest,
+        )
+        == "unenforced"
+    )
+    # (a) manifest or subagents surface absent
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[],
+            manifest=None,
+        )
+        == "indeterminate"
+    )
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[{"kind": "explore", "denied": False}],
+            manifest=None,
+        )
+        == "indeterminate"
+    )
+    no_subagents_manifest = EffectsManifest(
+        dispatch_id="d-no-surface",
+        thread_id="t",
+        surfaces={},
+    )
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[],
+            manifest=no_subagents_manifest,
+        )
+        == "indeterminate"
+    )
+    # (b1) malformed subagent ops on the surface
+    for bad_entry in (
+        EffectEntry.model_construct(op=None, target="explore", identity="op-none"),
+        EffectEntry(op="", target="explore", identity="op-empty"),
+    ):
+        malformed_manifest = EffectsManifest(
+            dispatch_id="d-malformed-op",
+            thread_id="t",
+            surfaces=_subagents_section([bad_entry]),
+        )
+        assert (
+            resolve_closeout_native_helper_enforcement(
+                policy_enforcement="enforced",
+                attempts=[],
+                manifest=malformed_manifest,
+            )
+            == "indeterminate"
+        )
+    # (b) unrecognised subagent op on the surface
+    bad_op_manifest = EffectsManifest(
+        dispatch_id="d-bad-op",
+        thread_id="t",
+        surfaces=_subagents_section(
+            [EffectEntry(op="SubagentRun", target="explore", identity="x")]
+        ),
+    )
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[],
+            manifest=bad_op_manifest,
+        )
+        == "indeterminate"
+    )
+    # (c) spool rows without Task entries on the surface
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[{"kind": "explore", "denied": False}],
+            manifest=empty_subagents_manifest,
+        )
+        == "indeterminate"
+    )
+    # (d) fewer hook decisions than Task entries
+    two_task_manifest = EffectsManifest(
+        dispatch_id="d-two",
+        thread_id="t",
+        surfaces=_subagents_section(
+            [
+                EffectEntry(
+                    op=SUBAGENT_TASK_EFFECT_OP,
+                    target="explore",
+                    identity="tc-1",
+                ),
+                EffectEntry(
+                    op=SUBAGENT_TASK_EFFECT_OP,
+                    target="explore",
+                    identity="tc-2",
+                ),
+            ]
+        ),
+    )
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[{"kind": "explore", "denied": False}],
+            manifest=two_task_manifest,
+        )
+        == "not_invoked"
+    )
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[],
+            manifest=task_manifest,
+        )
+        == "not_invoked"
+    )
+    # (e) Task entries covered by spool decisions
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[{"kind": "explore", "denied": True}],
+            manifest=task_manifest,
+        )
+        == "enforced"
+    )
+    # (f) empty subagents surface, no spool rows
+    assert (
+        resolve_closeout_native_helper_enforcement(
+            policy_enforcement="enforced",
+            attempts=[],
+            manifest=empty_subagents_manifest,
+        )
+        == "enforced"
+    )
 
 
 def test_native_helper_hook_entry_has_no_matcher_key() -> None:
