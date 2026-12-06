@@ -1120,7 +1120,7 @@ async def test_handler_non_default_model_unaffected_by_default_resolution(
         "anthropic/claude-sonnet-4-6",
     ],
 )
-def test_resolve_default_reasoning_effort_grok43_returns_high(model: str) -> None:
+def test_resolve_default_reasoning_effort_adaptive_defaults_return_high(model: str) -> None:
     """Unit test: adaptive defaults that resolve to ``high``."""
     from .frontier_dispatch.request import resolve_default_reasoning_effort
 
