@@ -239,7 +239,13 @@ def _reconcile_closed_leg(
         )
         return False
 
-    if status == "failed" and not delivered:
+    undelivered = not delivered
+    stall = payload.get("stall_stage")
+    err = payload.get("error")
+    if undelivered and status == "completed" and (stall or err):
+        status = "failed"
+
+    if undelivered and (status == "failed" or (stall or err)):
         _post_cdp_failed_turn(
             thread_id=thread_id,
             execution_id=execution_id,

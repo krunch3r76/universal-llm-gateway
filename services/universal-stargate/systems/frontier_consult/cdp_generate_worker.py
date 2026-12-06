@@ -204,30 +204,40 @@ class PostOutcome:
     paste_lane_retry_thread_id: str | None = None
     paste_lane_redirect_attempted: bool = False
     house_paste_lane_retry_thread_id: str | None = None
+    refusal_code: str | None = None
+    refusal_message: str | None = None
 
 
 def paste_lane_422_fields_from_response_text(
     text: str,
-) -> tuple[bool, str | None]:
-    """Parse full HTTP body for K115 paste-lane refusal (before log truncation)."""
+) -> tuple[bool, str | None, str | None, str | None]:
+    """Parse full HTTP body for K115 paste-lane refusal (before log truncation).
+
+    Returns ``(is_paste_refusal, paste_lane_thread_id, code, message)``.
+    """
     if not text:
-        return False, None
+        return False, None, None, None
     try:
         envelope = json.loads(text)
     except json.JSONDecodeError:
-        return False, None
+        return False, None, None, None
+    if not isinstance(envelope, dict):
+        return False, None, None, None
     detail = envelope.get("detail")
     if not isinstance(detail, dict):
-        return False, None
+        return False, None, None, None
     from agent_bus_store.house_paste_lane_gate import PASTE_LANE_REFUSED_CODE
 
     if detail.get("code") != PASTE_LANE_REFUSED_CODE:
-        return False, None
+        return False, None, None, None
     paste_id = detail.get("paste_lane_thread_id")
-    if paste_id is None:
-        return True, None
-    paste_s = str(paste_id).strip()
-    return True, paste_s or None
+    paste_s: str | None = None
+    if paste_id is not None:
+        paste_s = str(paste_id).strip() or None
+    code = str(detail.get("code") or PASTE_LANE_REFUSED_CODE)
+    message = detail.get("message")
+    msg_s = str(message).strip() if message is not None else None
+    return True, paste_s, code, msg_s
 
 
 def parse_paste_lane_retry_thread_id(outcome: PostOutcome) -> str | None:
@@ -239,7 +249,7 @@ def parse_paste_lane_retry_thread_id(outcome: PostOutcome) -> str | None:
     raw = outcome.detail_preview
     if not raw:
         return None
-    refusal, paste_id = paste_lane_422_fields_from_response_text(raw)
+    refusal, paste_id, _code, _msg = paste_lane_422_fields_from_response_text(raw)
     if not refusal:
         return None
     return paste_id
@@ -322,10 +332,15 @@ async def post_cdp_turn(
             preview = resp.text[:300]
             paste_refusal = False
             paste_lane_id: str | None = None
+            refusal_code: str | None = None
+            refusal_message: str | None = None
             if resp.status_code == 422:
-                paste_refusal, paste_lane_id = paste_lane_422_fields_from_response_text(
-                    resp.text
-                )
+                (
+                    paste_refusal,
+                    paste_lane_id,
+                    refusal_code,
+                    refusal_message,
+                ) = paste_lane_422_fields_from_response_text(resp.text)
             logger.warning(
                 "cdp on-behalf post failed: thread=%s status=%s body=%s",
                 thread_id,
@@ -338,6 +353,8 @@ async def post_cdp_turn(
                 detail_preview=preview,
                 paste_lane_refusal=paste_refusal,
                 paste_lane_retry_thread_id=paste_lane_id,
+                refusal_code=refusal_code,
+                refusal_message=refusal_message,
             )
     except Exception as exc:  # noqa: BLE001 — delivery best-effort
         logger.warning(

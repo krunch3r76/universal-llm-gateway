@@ -1,12 +1,16 @@
-"""On-behalf delivery paste-lane 422 retry (K115 fix_hint)."""
+"""On-behalf delivery paste-lane 422 retry (K115 fix_hint) + routing invariant."""
 
 from __future__ import annotations
 
 import json
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from agent_bus_store.house_paste_lane_gate import house_paste_lane_refusal_detail
+from agent_bus_store.house_paste_lane_gate import (
+    PASTE_LANE_REFUSED_CODE,
+    house_paste_lane_refusal_detail,
+)
 from claude_bundles.cdp_model_endpoint import CdpGenerateResult
 
 from systems.frontier_consult.cdp_generate_worker import (
@@ -15,9 +19,24 @@ from systems.frontier_consult.cdp_generate_worker import (
     paste_lane_422_fields_from_response_text,
 )
 from systems.frontier_consult.cdp_onbehalf_delivery import deliver_cdp_result_turn
+from systems.frontier_consult.cdp_onbehalf_route import OnbehalfDeliveryRoute
 from systems.frontier_consult.test_cdp_generate import _ok_result
 
 pytestmark = pytest.mark.offline
+
+# f3082cc7 baseline (packet): house no-lane reposts house×3; degraded path missing
+# redirect gate; delivery_failed still hits house; B3 leg probe stuck on completed.
+
+
+def _patch_route_post(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_post: Any,
+) -> None:
+    """Patch ``post_cdp_turn`` where ``OnbehalfDeliveryRoute`` binds it."""
+    monkeypatch.setattr(
+        "systems.frontier_consult.cdp_onbehalf_route.post_cdp_turn",
+        fake_post,
+    )
 
 
 def _paste_lane_422_preview(*, paste_lane_thread_id: str | None) -> str:
@@ -45,24 +64,60 @@ def _outcome_like_post_cdp_turn(*, status: int, body: str) -> PostOutcome:
     preview = body[:300]
     paste_refusal = False
     paste_lane_id: str | None = None
+    refusal_code: str | None = None
+    refusal_message: str | None = None
     if status == 422:
-        paste_refusal, paste_lane_id = paste_lane_422_fields_from_response_text(body)
+        (
+            paste_refusal,
+            paste_lane_id,
+            refusal_code,
+            refusal_message,
+        ) = paste_lane_422_fields_from_response_text(body)
     return PostOutcome(
         ok=False,
         http_status=status,
         detail_preview=preview,
         paste_lane_refusal=paste_refusal,
         paste_lane_retry_thread_id=paste_lane_id,
+        refusal_code=refusal_code,
+        refusal_message=refusal_message,
     )
+
+
+def _install_post_recording(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[str, str]]:
+    """Record ``(thread_id, body_kind)`` for each routed HTTP post (not blocked)."""
+    calls: list[tuple[str, str]] = []
+    _orig = OnbehalfDeliveryRoute.post
+
+    async def _recording_post(
+        self: OnbehalfDeliveryRoute,
+        *,
+        body_kind: str,
+        **kwargs: Any,
+    ) -> PostOutcome:
+        prior = set(self._attempts.keys())
+        out = await _orig(self, body_kind=body_kind, **kwargs)
+        added = [key for key in self._attempts if key not in prior]
+        if added:
+            calls.extend(added)
+        elif self.house_refused and self.paste_lane_id is None:
+            calls.append((self.house_thread_id, f"blocked:{body_kind}"))
+        return out
+
+    monkeypatch.setattr(OnbehalfDeliveryRoute, "post", _recording_post)
+    return calls
 
 
 def test_production_shaped_refusal_longer_than_preview_cap() -> None:
     """Regression B1: refusal JSON must not rely on ``detail_preview`` alone."""
     full = _production_paste_lane_422_response_text()
     assert len(full) > 300
-    refusal, paste_id = paste_lane_422_fields_from_response_text(full)
+    refusal, paste_id, code, _msg = paste_lane_422_fields_from_response_text(full)
     assert refusal is True
     assert paste_id == "26135"
+    assert code == PASTE_LANE_REFUSED_CODE
 
     truncated_only = PostOutcome(ok=False, http_status=422, detail_preview=full[:300])
     assert parse_paste_lane_retry_thread_id(truncated_only) is None
@@ -123,7 +178,7 @@ async def test_deliver_retries_once_to_paste_lane_thread(
     from systems.frontier_consult import cdp_onbehalf_delivery as delivery
     from systems.frontier_consult.cdp_onbehalf_delivery import SidecarResult
 
-    threads: list[str] = []
+    calls = _install_post_recording(monkeypatch)
 
     async def fake_sidecar(**_kwargs: object) -> SidecarResult:
         return SidecarResult(
@@ -134,21 +189,16 @@ async def test_deliver_retries_once_to_paste_lane_thread(
 
     async def fake_post(**kwargs: object) -> PostOutcome:
         tid = str(kwargs.get("thread_id"))
-        threads.append(tid)
         if tid == "25831":
-            return PostOutcome(
-                ok=False,
-                http_status=422,
-                detail_preview=_paste_lane_422_preview(paste_lane_thread_id="26135"),
+            return _outcome_like_post_cdp_turn(
+                status=422,
+                body=_paste_lane_422_preview(paste_lane_thread_id="26135"),
             )
         assert tid == "26135"
         return PostOutcome(ok=True, http_status=201)
 
     monkeypatch.setattr(delivery, "write_cdp_harvest_sidecar", fake_sidecar)
-    monkeypatch.setattr(
-        "systems.frontier_consult.cdp_generate_worker.post_cdp_turn",
-        fake_post,
-    )
+    _patch_route_post(monkeypatch, fake_post)
     monkeypatch.setattr(delivery.asyncio, "sleep", AsyncMock())
 
     ok = await deliver_cdp_result_turn(
@@ -158,7 +208,7 @@ async def test_deliver_retries_once_to_paste_lane_thread(
         request_id="req-paste-retry",
     )
     assert ok is True
-    assert threads == ["25831", "26135"]
+    assert calls == [("25831", "compact"), ("26135", "compact")]
 
 
 @pytest.mark.asyncio
@@ -214,37 +264,10 @@ async def test_deliver_production_shaped_house_422_redirects_to_paste(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     full = _production_paste_lane_422_response_text()
-    from systems.frontier_consult import cdp_generate_worker as worker
     from systems.frontier_consult import cdp_onbehalf_delivery as delivery
     from systems.frontier_consult.cdp_onbehalf_delivery import SidecarResult
 
-    threads: list[str] = []
-
-    class _Resp:
-        def __init__(self, status_code: int, text: str = "ok") -> None:
-            self.status_code = status_code
-            self.text = text
-
-    class _Client:
-        async def patch(self, _path: str, json: dict, headers: dict) -> _Resp:
-            del json, headers
-            return _Resp(200)
-
-        async def post(self, _path: str, json: dict, headers: dict) -> _Resp:
-            del headers
-            tid = str(json["thread"])
-            threads.append(tid)
-            if tid == "25831":
-                return _Resp(422, full)
-            assert tid == "26135"
-            return _Resp(201)
-
-    class _CM:
-        async def __aenter__(self) -> _Client:
-            return _Client()
-
-        async def __aexit__(self, *_args: object) -> None:
-            return None
+    calls = _install_post_recording(monkeypatch)
 
     async def fake_sidecar(**_kwargs: object) -> SidecarResult:
         return SidecarResult(
@@ -253,9 +276,16 @@ async def test_deliver_production_shaped_house_422_redirects_to_paste(
             body_chars=12,
         )
 
-    monkeypatch.setenv("AGENT_BUS_TOKEN", "test-token")
     monkeypatch.setattr(delivery, "write_cdp_harvest_sidecar", fake_sidecar)
-    monkeypatch.setattr(worker, "make_async_client", lambda *_a, **_k: _CM())
+
+    async def fake_post(**kwargs: object) -> PostOutcome:
+        tid = str(kwargs.get("thread_id"))
+        if tid == "25831":
+            return _outcome_like_post_cdp_turn(status=422, body=full)
+        assert tid == "26135"
+        return PostOutcome(ok=True, http_status=201)
+
+    _patch_route_post(monkeypatch, fake_post)
     monkeypatch.setattr(delivery.asyncio, "sleep", AsyncMock())
 
     ok = await deliver_cdp_result_turn(
@@ -265,7 +295,7 @@ async def test_deliver_production_shaped_house_422_redirects_to_paste(
         request_id="req-prod-shape",
     )
     assert ok is True
-    assert threads == ["25831", "26135"]
+    assert calls == [("25831", "compact"), ("26135", "compact")]
 
 
 @pytest.mark.asyncio
@@ -275,7 +305,7 @@ async def test_failure_post_path_uses_production_shaped_paste_retry(
     full = _production_paste_lane_422_response_text()
     from systems.frontier_consult import cdp_onbehalf_delivery as delivery
 
-    threads: list[str] = []
+    calls = _install_post_recording(monkeypatch)
     fail_result = CdpGenerateResult(
         ok=False,
         body="",
@@ -289,16 +319,12 @@ async def test_failure_post_path_uses_production_shaped_paste_retry(
 
     async def fake_post(**kwargs: object) -> PostOutcome:
         tid = str(kwargs.get("thread_id"))
-        threads.append(tid)
         if tid == "25831":
             return _outcome_like_post_cdp_turn(status=422, body=full)
         assert tid == "26135"
         return PostOutcome(ok=True, http_status=201)
 
-    monkeypatch.setattr(
-        "systems.frontier_consult.cdp_generate_worker.post_cdp_turn",
-        fake_post,
-    )
+    _patch_route_post(monkeypatch, fake_post)
     monkeypatch.setattr(delivery.asyncio, "sleep", AsyncMock())
 
     ok = await deliver_cdp_result_turn(
@@ -308,7 +334,7 @@ async def test_failure_post_path_uses_production_shaped_paste_retry(
         request_id="req-fail-post",
     )
     assert ok is True
-    assert threads == ["25831", "26135"]
+    assert calls == [("25831", "result"), ("26135", "result")]
 
 
 @pytest.mark.asyncio
@@ -317,17 +343,13 @@ async def test_non_422_does_not_hit_paste_lane(
 ) -> None:
     from systems.frontier_consult import cdp_onbehalf_delivery as delivery
 
-    threads: list[str] = []
+    calls = _install_post_recording(monkeypatch)
     sleep = AsyncMock()
 
-    async def fake_post(**kwargs: object) -> PostOutcome:
-        threads.append(str(kwargs.get("thread_id")))
+    async def fake_post(**_kwargs: object) -> PostOutcome:
         return PostOutcome(ok=False, http_status=503, detail_preview="down")
 
-    monkeypatch.setattr(
-        "systems.frontier_consult.cdp_generate_worker.post_cdp_turn",
-        fake_post,
-    )
+    _patch_route_post(monkeypatch, fake_post)
     monkeypatch.setattr(delivery.asyncio, "sleep", sleep)
 
     fail_result = CdpGenerateResult(
@@ -346,8 +368,8 @@ async def test_non_422_does_not_hit_paste_lane(
         request_id="req-503",
     )
     assert ok is False
-    assert "26135" not in threads
-    assert threads == ["25831", "25831", "25831"]
+    assert "26135" not in [c[0] for c in calls]
+    assert calls == [("25831", "result"), ("25831", "delivery_failed")]
     assert sleep.await_count == 1
 
 
@@ -360,7 +382,7 @@ async def test_outer_sleep_retry_skipped_after_paste_redirect(
     from systems.frontier_consult import cdp_onbehalf_delivery as delivery
     from systems.frontier_consult.cdp_onbehalf_delivery import SidecarResult
 
-    threads: list[str] = []
+    calls = _install_post_recording(monkeypatch)
     sleep = AsyncMock()
 
     async def fake_sidecar(**_kwargs: object) -> SidecarResult:
@@ -372,16 +394,12 @@ async def test_outer_sleep_retry_skipped_after_paste_redirect(
 
     async def fake_post(**kwargs: object) -> PostOutcome:
         tid = str(kwargs.get("thread_id"))
-        threads.append(tid)
         if tid == "25831":
             return _outcome_like_post_cdp_turn(status=422, body=full)
         return PostOutcome(ok=False, http_status=503, detail_preview="paste down")
 
     monkeypatch.setattr(delivery, "write_cdp_harvest_sidecar", fake_sidecar)
-    monkeypatch.setattr(
-        "systems.frontier_consult.cdp_generate_worker.post_cdp_turn",
-        fake_post,
-    )
+    _patch_route_post(monkeypatch, fake_post)
     monkeypatch.setattr(delivery.asyncio, "sleep", sleep)
 
     ok = await deliver_cdp_result_turn(
@@ -391,5 +409,194 @@ async def test_outer_sleep_retry_skipped_after_paste_redirect(
         request_id="req-no-double-paste",
     )
     assert ok is False
-    assert threads == ["25831", "26135", "26135"]
+    assert calls == [
+        ("25831", "compact"),
+        ("26135", "compact"),
+        ("26135", "delivery_failed"),
+    ]
     sleep.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_house_422_no_lane_single_post_and_visible_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from systems.frontier_consult import cdp_onbehalf_delivery as delivery
+
+    calls = _install_post_recording(monkeypatch)
+    published: list[dict[str, object]] = []
+
+    def _capture_publish(_cls: object, **kwargs: object) -> None:
+        published.append(dict(kwargs))
+
+    async def fake_sidecar(**_kwargs: object) -> None:
+        return None
+
+    body422 = _paste_lane_422_preview(paste_lane_thread_id=None)
+
+    async def fake_post(**kwargs: object) -> PostOutcome:
+        tid = str(kwargs.get("thread_id"))
+        assert tid == "25831"
+        return _outcome_like_post_cdp_turn(status=422, body=body422)
+
+    monkeypatch.setattr(delivery, "write_cdp_harvest_sidecar", fake_sidecar)
+    _patch_route_post(monkeypatch, fake_post)
+    monkeypatch.setattr(
+        "systems.frontier_consult.cdp_events.publish_cdp_kwargs",
+        _capture_publish,
+    )
+    monkeypatch.setattr(delivery.asyncio, "sleep", AsyncMock())
+
+    long_harvest = "x" * 850
+    result = _ok_result()
+    result = CdpGenerateResult(
+        ok=result.ok,
+        body=long_harvest,
+        execution_id=result.execution_id,
+        satellite_execution_id=result.satellite_execution_id,
+        prompt_uri=result.prompt_uri,
+        picker_model=result.picker_model,
+        archive_uri=result.archive_uri,
+        content_proof_uri=result.content_proof_uri,
+        content_proof_sha256=result.content_proof_sha256,
+    )
+
+    ok = await deliver_cdp_result_turn(
+        result=result,
+        thread_id="25831",
+        to_agent="dispatch",
+        request_id="req-no-lane",
+    )
+    assert ok is False
+    assert calls == [("25831", "degraded_full")]
+    assert published
+    err = str(published[0].get("error") or "")
+    assert PASTE_LANE_REFUSED_CODE in err
+
+
+@pytest.mark.asyncio
+async def test_degraded_path_house_422_paste_503_bounded_then_delivery_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from systems.frontier_consult import cdp_onbehalf_delivery as delivery
+
+    calls = _install_post_recording(monkeypatch)
+    full = _production_paste_lane_422_response_text()
+
+    async def fake_sidecar(**_kwargs: object) -> None:
+        return None
+
+    async def fake_post(**kwargs: object) -> PostOutcome:
+        tid = str(kwargs.get("thread_id"))
+        if tid == "25831":
+            return _outcome_like_post_cdp_turn(status=422, body=full)
+        return PostOutcome(ok=False, http_status=503, detail_preview="paste down")
+
+    long_harvest = "y" * 926
+    result = _ok_result()
+    result = CdpGenerateResult(
+        ok=result.ok,
+        body=long_harvest,
+        execution_id=result.execution_id,
+        satellite_execution_id=result.satellite_execution_id,
+        prompt_uri=result.prompt_uri,
+        picker_model=result.picker_model,
+        archive_uri=result.archive_uri,
+        content_proof_uri=result.content_proof_uri,
+        content_proof_sha256=result.content_proof_sha256,
+    )
+
+    monkeypatch.setattr(delivery, "write_cdp_harvest_sidecar", fake_sidecar)
+    _patch_route_post(monkeypatch, fake_post)
+    monkeypatch.setattr(delivery.asyncio, "sleep", AsyncMock())
+
+    ok = await deliver_cdp_result_turn(
+        result=result,
+        thread_id="25831",
+        to_agent="dispatch",
+        request_id="req-degraded-503",
+    )
+    assert ok is False
+    assert calls == [
+        ("25831", "degraded_full"),
+        ("26135", "degraded_full"),
+        ("26135", "degraded_bounded"),
+        ("26135", "delivery_failed"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_delivery_failed_after_refusal_posts_paste_lane_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    full = _production_paste_lane_422_response_text()
+    from systems.frontier_consult import cdp_onbehalf_delivery as delivery
+    from systems.frontier_consult.cdp_onbehalf_delivery import SidecarResult
+
+    calls = _install_post_recording(monkeypatch)
+
+    async def fake_sidecar(**_kwargs: object) -> SidecarResult:
+        return SidecarResult(
+            uri="cortex://notes/sidecar.md",
+            sha256="a" * 64,
+            body_chars=12,
+        )
+
+    async def fake_post(**kwargs: object) -> PostOutcome:
+        tid = str(kwargs.get("thread_id"))
+        subject = str(kwargs.get("subject") or "")
+        if tid == "25831":
+            return _outcome_like_post_cdp_turn(status=422, body=full)
+        assert tid == "26135"
+        if subject.startswith("cdp DELIVERY FAILED"):
+            return PostOutcome(ok=True, http_status=201)
+        return PostOutcome(ok=False, http_status=503, detail_preview="down")
+
+    monkeypatch.setattr(delivery, "write_cdp_harvest_sidecar", fake_sidecar)
+    _patch_route_post(monkeypatch, fake_post)
+    monkeypatch.setattr(delivery.asyncio, "sleep", AsyncMock())
+
+    ok = await deliver_cdp_result_turn(
+        result=_ok_result(),
+        thread_id="25831",
+        to_agent="dispatch",
+        request_id="req-fail-on-paste",
+    )
+    assert ok is True
+    assert calls[0] == ("25831", "compact")
+    assert calls[-1] == ("26135", "delivery_failed")
+    assert "25831" not in [c[0] for c in calls[1:] if c[1] != "blocked:delivery_failed"]
+
+
+@pytest.mark.asyncio
+async def test_non_house_thread_unchanged_by_paste_routing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-house threads keep 503 retries on the same thread (no paste redirect)."""
+    from systems.frontier_consult import cdp_onbehalf_delivery as delivery
+
+    calls = _install_post_recording(monkeypatch)
+
+    async def fake_post(**kwargs: object) -> PostOutcome:
+        return PostOutcome(ok=False, http_status=503, detail_preview="down")
+
+    fail_result = CdpGenerateResult(
+        ok=False,
+        body="plain failure",
+        execution_id="exec-other-thread",
+        satellite_execution_id=None,
+        prompt_uri="cortex://p.md",
+        picker_model="opus",
+        error="down",
+    )
+    _patch_route_post(monkeypatch, fake_post)
+    monkeypatch.setattr(delivery.asyncio, "sleep", AsyncMock())
+
+    ok = await deliver_cdp_result_turn(
+        result=fail_result,
+        thread_id="88001",
+        to_agent="dispatch",
+        request_id="req-non-house",
+    )
+    assert ok is False
+    assert all(tid == "88001" for tid, _kind in calls)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 from bus_compact_pointer import (
@@ -16,6 +16,8 @@ from bus_compact_pointer import (
 from claude_bundles.cdp_model_endpoint import CdpGenerateResult
 from services.git_integration_worker.cursor_sdk_closeout_harvest import _fenced_spans
 from universal_logging import get_logger
+
+from .cdp_onbehalf_route import OnbehalfDeliveryRoute, _retryable_transport_or_5xx
 
 logger = get_logger(__name__)
 
@@ -332,86 +334,27 @@ async def build_cdp_success_delivery_body(
     return None
 
 
-async def _post_cdp_turn_resilient(
+def _delivery_failure_error(
+    route: OnbehalfDeliveryRoute,
+    outcome: Any,
     *,
-    thread_id: str,
-    to_agent: str,
-    subject: str,
-    body: str,
-    request_id: str,
-    pointer_turn: int,
-    post_extra: dict[str, Any] | None = None,
-) -> Any:
-    """Post once; on paste-lane 422 re-send once to ``paste_lane_thread_id``."""
-    from .cdp_generate_worker import parse_paste_lane_retry_thread_id, post_cdp_turn
-
-    extra = post_extra or {}
-    outcome = await post_cdp_turn(
-        thread_id=thread_id,
-        to_agent=to_agent,
-        subject=subject,
-        body=body,
-        request_id=request_id,
-        pointer_turn=pointer_turn,
-        **extra,
-    )
-    if outcome.ok:
-        return outcome
-    paste_lane_id = parse_paste_lane_retry_thread_id(outcome)
-    if paste_lane_id is None:
-        return outcome
-    paste_outcome = await post_cdp_turn(
-        thread_id=paste_lane_id,
-        to_agent=to_agent,
-        subject=subject,
-        body=body,
-        request_id=request_id,
-        pointer_turn=pointer_turn,
-        **extra,
-    )
-    return replace(
-        paste_outcome,
-        paste_lane_redirect_attempted=True,
-        house_paste_lane_retry_thread_id=paste_lane_id,
-    )
-
-
-async def _post_delivery_failed_turn(
-    *,
-    thread_id: str,
-    to_agent: str,
-    fail_subject: str,
-    fail_body: str,
-    request_id: str,
-    pointer_turn: int,
-    last_outcome: Any,
-) -> Any:
-    """Post DELIVERY FAILED without a second house→paste round after redirect."""
-    from .cdp_generate_worker import post_cdp_turn
-
-    paste_hint = last_outcome.house_paste_lane_retry_thread_id
-    if last_outcome.paste_lane_redirect_attempted and paste_hint:
-        return await post_cdp_turn(
-            thread_id=paste_hint,
-            to_agent=to_agent,
-            subject=fail_subject,
-            body=fail_body,
-            request_id=request_id,
-            pointer_turn=pointer_turn,
-        )
-    return await _post_cdp_turn_resilient(
-        thread_id=thread_id,
-        to_agent=to_agent,
-        subject=fail_subject,
-        body=fail_body,
-        request_id=request_id,
-        pointer_turn=pointer_turn,
-    )
+    fallback_stall: str,
+) -> str:
+    code = route.refusal_code or getattr(outcome, "refusal_code", None)
+    msg = route.refusal_message or getattr(outcome, "refusal_message", None)
+    if code and msg:
+        return f"{code}: {msg}"
+    if code:
+        return str(code)
+    preview = getattr(outcome, "detail_preview", None)
+    if preview:
+        return str(preview)
+    return fallback_stall
 
 
 async def _post_degraded_ok_body(
+    route: OnbehalfDeliveryRoute,
     *,
-    thread_id: str,
     to_agent: str,
     subject: str,
     full_body: str,
@@ -420,8 +363,8 @@ async def _post_degraded_ok_body(
     enable_bounded_fallback: bool = True,
 ):
     """Post degraded ok=True body; bus auto-spill handles bodies > brief limit."""
-    primary = await _post_cdp_turn_resilient(
-        thread_id=thread_id,
+    primary = await route.post(
+        body_kind="degraded_full",
         to_agent=to_agent,
         subject=subject,
         body=full_body,
@@ -430,9 +373,11 @@ async def _post_degraded_ok_body(
     )
     if primary.ok or not enable_bounded_fallback:
         return primary
+    if route.house_closed() and route.paste_lane_id is None:
+        return primary
     bounded = _bounded_degraded_fallback(full_body)
-    return await _post_cdp_turn_resilient(
-        thread_id=thread_id,
+    return await route.post(
+        body_kind="degraded_bounded",
         to_agent=to_agent,
         subject=subject,
         body=bounded,
@@ -461,7 +406,26 @@ async def deliver_cdp_result_turn(
         format_onbehalf_delivery_failed_body,
     )
 
+    route = OnbehalfDeliveryRoute(house_thread_id=thread_id)
+    last_outcome: Any = None
     subject = cdp_result_subject(result)
+
+    def _emit_delivery_failed(outcome: Any) -> None:
+        err = _delivery_failure_error(
+            route, outcome, fallback_stall=ONBEHALF_POST_FAILED_STALL
+        )
+        publish_cdp_kwargs(
+            CdpGenerateDeliveryFailed,
+            request_id=request_id,
+            execution_id=result.execution_id,
+            thread_id=thread_id,
+            stall_stage=ONBEHALF_POST_FAILED_STALL,
+            http_status=outcome.http_status,
+            detail_preview=outcome.detail_preview,
+            error=err,
+            archive_uri=result.archive_uri,
+        )
+
     if result.ok:
         metadata = format_cdp_result_body(result)
         body = await build_cdp_success_delivery_body(
@@ -474,7 +438,7 @@ async def deliver_cdp_result_turn(
         )
         if body is not None and degraded_sidecar_delivery_body(body):
             last_outcome = await _post_degraded_ok_body(
-                thread_id=thread_id,
+                route,
                 to_agent=to_agent,
                 subject=subject,
                 full_body=body,
@@ -484,59 +448,77 @@ async def deliver_cdp_result_turn(
             )
             if last_outcome.ok:
                 return True
-            await asyncio.sleep(_POST_RETRY_SLEEP_S)
-            last_outcome = await _post_degraded_ok_body(
-                thread_id=thread_id,
+            if not route.house_closed() and _retryable_transport_or_5xx(last_outcome):
+                await asyncio.sleep(_POST_RETRY_SLEEP_S)
+                last_outcome = await _post_degraded_ok_body(
+                    route,
+                    to_agent=to_agent,
+                    subject=subject,
+                    full_body=body,
+                    request_id=request_id,
+                    pointer_turn=pointer_turn,
+                    enable_bounded_fallback=False,
+                )
+                if last_outcome.ok:
+                    return True
+            body = None
+        elif body is not None:
+            last_outcome = await route.post(
+                body_kind="compact",
                 to_agent=to_agent,
                 subject=subject,
-                full_body=body,
+                body=body,
                 request_id=request_id,
                 pointer_turn=pointer_turn,
-                enable_bounded_fallback=False,
             )
             if last_outcome.ok:
                 return True
-            body = None
-        if body is None:
-            fail_subject = f"cdp DELIVERY FAILED — {result.execution_id[:8]}"
-            fail_body = format_onbehalf_delivery_failed_body(result)
-            final = await _post_delivery_failed_turn(
-                thread_id=thread_id,
-                to_agent=to_agent,
-                fail_subject=fail_subject,
-                fail_body=fail_body,
-                request_id=request_id,
-                pointer_turn=pointer_turn,
-                last_outcome=last_outcome,
-            )
-            if not final.ok:
-                logger.critical(
-                    "cdp on-behalf DELIVERY FAILED post also failed "
-                    "(bus unreachable residual): thread=%s execution_id=%s "
-                    "stall_stage=%s request_id=%s",
-                    thread_id,
-                    result.execution_id,
-                    ONBEHALF_POST_FAILED_STALL,
-                    request_id,
-                )
-                publish_cdp_kwargs(
-                    CdpGenerateDeliveryFailed,
+            if not route.house_closed() and _retryable_transport_or_5xx(last_outcome):
+                await asyncio.sleep(_POST_RETRY_SLEEP_S)
+                last_outcome = await route.post(
+                    body_kind="compact",
+                    to_agent=to_agent,
+                    subject=subject,
+                    body=body,
                     request_id=request_id,
-                    execution_id=result.execution_id,
-                    thread_id=thread_id,
-                    stall_stage=ONBEHALF_POST_FAILED_STALL,
-                    http_status=final.http_status,
-                    detail_preview=final.detail_preview,
+                    pointer_turn=pointer_turn,
                 )
-            return final.ok
-    else:
-        body = format_cdp_result_body(result)
+                if last_outcome.ok:
+                    return True
+        if last_outcome is not None and last_outcome.ok:
+            return True
+        if route.house_closed() and route.paste_lane_id is None:
+            _emit_delivery_failed(last_outcome or route._blocked_outcome())
+            return False
+        fail_subject = f"cdp DELIVERY FAILED — {result.execution_id[:8]}"
+        fail_body = format_onbehalf_delivery_failed_body(result)
+        final = await route.post(
+            body_kind="delivery_failed",
+            to_agent=to_agent,
+            subject=fail_subject,
+            body=fail_body,
+            request_id=request_id,
+            pointer_turn=pointer_turn,
+        )
+        if not final.ok:
+            logger.critical(
+                "cdp on-behalf DELIVERY FAILED post also failed "
+                "(bus unreachable residual): thread=%s execution_id=%s "
+                "stall_stage=%s request_id=%s",
+                thread_id,
+                result.execution_id,
+                ONBEHALF_POST_FAILED_STALL,
+                request_id,
+            )
+            _emit_delivery_failed(final)
+        return final.ok
 
+    body = format_cdp_result_body(result)
     compact_pointer = "sidecar_ref:" in body
     allow_long = not compact_pointer and len(body) > 1500
     post_extra = {"allow_long_body": True} if allow_long else {}
-    last_outcome = await _post_cdp_turn_resilient(
-        thread_id=thread_id,
+    last_outcome = await route.post(
+        body_kind="result",
         to_agent=to_agent,
         subject=subject,
         body=body,
@@ -546,10 +528,13 @@ async def deliver_cdp_result_turn(
     )
     if last_outcome.ok:
         return True
-    if not last_outcome.paste_lane_redirect_attempted:
+    if route.house_closed() and route.paste_lane_id is None:
+        _emit_delivery_failed(last_outcome)
+        return False
+    if not route.house_closed() and _retryable_transport_or_5xx(last_outcome):
         await asyncio.sleep(_POST_RETRY_SLEEP_S)
-        last_outcome = await _post_cdp_turn_resilient(
-            thread_id=thread_id,
+        last_outcome = await route.post(
+            body_kind="result",
             to_agent=to_agent,
             subject=subject,
             body=body,
@@ -561,16 +546,14 @@ async def deliver_cdp_result_turn(
             return True
     fail_subject = f"cdp DELIVERY FAILED — {result.execution_id[:8]}"
     fail_body = format_onbehalf_delivery_failed_body(result)
-    final = await _post_delivery_failed_turn(
-        thread_id=thread_id,
+    final = await route.post(
+        body_kind="delivery_failed",
         to_agent=to_agent,
-        fail_subject=fail_subject,
-        fail_body=fail_body,
+        subject=fail_subject,
+        body=fail_body,
         request_id=request_id,
         pointer_turn=pointer_turn,
-        last_outcome=last_outcome,
     )
-    last_outcome = final
     if not final.ok:
         logger.critical(
             "cdp on-behalf DELIVERY FAILED post also failed "
@@ -581,14 +564,5 @@ async def deliver_cdp_result_turn(
             ONBEHALF_POST_FAILED_STALL,
             request_id,
         )
-        publish_cdp_kwargs(
-            CdpGenerateDeliveryFailed,
-            request_id=request_id,
-            execution_id=result.execution_id,
-            thread_id=thread_id,
-            stall_stage=ONBEHALF_POST_FAILED_STALL,
-            http_status=last_outcome.http_status,
-            detail_preview=last_outcome.detail_preview,
-            archive_uri=result.archive_uri,
-        )
+        _emit_delivery_failed(final)
     return final.ok

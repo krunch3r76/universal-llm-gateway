@@ -355,6 +355,7 @@ def CdpGenerateDeliveryFailed(  # noqa: N802
     http_status: int | None = None,
     detail_preview: str | None = None,
     archive_uri: str | None = None,
+    error: str | None = None,
 ) -> Event:
     """On-behalf bus delivery failed after harvest or failure body."""
     payload: dict[str, Any] = {
@@ -369,6 +370,8 @@ def CdpGenerateDeliveryFailed(  # noqa: N802
         payload["detail_preview"] = detail_preview
     if archive_uri is not None:
         payload["archive_uri"] = archive_uri
+    if error is not None:
+        payload["error"] = error
     return Event(
         signal="cdp.generate.delivery_failed",
         payload=payload,

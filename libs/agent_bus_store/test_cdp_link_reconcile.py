@@ -313,6 +313,45 @@ def test_closed_leg_failed_without_delivery_includes_stall_in_body(bus_db) -> No
     assert "closed without delivery" in body
 
 
+def test_closed_leg_completed_undelivered_with_delivery_error_posts_notice(
+    bus_db,
+) -> None:
+    """B3 — completed proof + failed delivery → failed terminal + orphan body."""
+    thread_id = _cdp_link(
+        bus_db, slug="closed-deliv-fail", execution_id="exec-deliv-fail"
+    )
+
+    def _closed(_eid: str) -> CdpLegProbeResult:
+        return CdpLegProbeResult(
+            WitnessVerdict.UNKNOWN,
+            "leg_closed",
+            {
+                "found": True,
+                "open": False,
+                "terminal": "completed",
+                "delivered": False,
+                "stall_stage": "onbehalf_post_failed",
+                "error": "house_chat_turn_requires_paste_lane",
+            },
+        )
+
+    with patch(
+        "agent_bus_store.cdp_link_reconcile.probe_cdp_leg_status",
+        side_effect=_closed,
+    ):
+        with patch("agent_bus_store.cdp_link_reconcile.emit_dispatch_orphaned"):
+            assert reconcile_cdp_dispatch_links() == 0
+            assert reconcile_cdp_dispatch_links() == 1
+    detail = get_thread_with_links(thread_id)
+    assert detail["dispatch_links"][0]["terminal_status"] == "failed"
+    turns = get_turns(thread=thread_id)
+    failed = [t for t in turns if "cdp FAILED" in (t.get("subject") or "")]
+    assert len(failed) == 1
+    body = failed[0].get("body") or ""
+    assert "house_chat_turn_requires_paste_lane" in body
+    assert "onbehalf_post_failed" in body
+
+
 def test_closed_leg_completed_two_pass_no_failed_turn(bus_db) -> None:
     thread_id = _cdp_link(bus_db, slug="closed-ok", execution_id="exec-closed-ok")
 

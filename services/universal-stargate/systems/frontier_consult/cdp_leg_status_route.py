@@ -48,6 +48,38 @@ def terminal_status_for_execution(
     return None
 
 
+def delivery_failed_detail_for_execution(
+    execution_id: str,
+) -> tuple[str | None, str | None]:
+    """``stall_stage`` and ``error`` from ``cdp.generate.delivery_failed``."""
+    result = query_event_service(
+        "signal-events",
+        {
+            "signal": "cdp.generate.delivery_failed",
+            "execution_id": execution_id,
+            "limit": 5,
+        },
+    )
+    for row in result.get("rows") or []:
+        if not isinstance(row, dict):
+            continue
+        payload = row.get("payload")
+        if isinstance(payload, str) or not isinstance(payload, dict):
+            continue
+        if (
+            payload.get("execution_id") != execution_id
+            and row.get("execution_id") != execution_id
+        ):
+            continue
+        stall = payload.get("stall_stage")
+        err = payload.get("error") or payload.get("detail_preview")
+        return (
+            str(stall) if stall is not None else None,
+            str(err) if err is not None else None,
+        )
+    return None, None
+
+
 def stalled_detail_for_execution(
     execution_id: str,
 ) -> tuple[str | None, str | None]:
@@ -85,9 +117,15 @@ def build_leg_status_payload(execution_id: str) -> dict[str, Any]:
         return {"found": False}
     is_open = not leg.proof_emitted and not leg.abandoned
     terminal = None if is_open else terminal_status_for_execution(execution_id)
-    stall_stage, error = (
-        (None, None) if is_open else stalled_detail_for_execution(execution_id)
-    )
+    stall_stage: str | None = None
+    error: str | None = None
+    if not is_open:
+        if leg.proof_emitted and not leg.delivered:
+            stall_stage, error = delivery_failed_detail_for_execution(execution_id)
+            if stall_stage or error:
+                terminal = "failed"
+        if stall_stage is None and error is None:
+            stall_stage, error = stalled_detail_for_execution(execution_id)
     return {
         "found": True,
         "open": is_open,
