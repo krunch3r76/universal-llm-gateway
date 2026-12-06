@@ -126,13 +126,13 @@ def _classify_thinking(normalized: str) -> ThinkingMode:
     return "unknown"
 
 
-def _interleaved_beta_for(normalized: str) -> str | None:
+def _interleaved_beta_for(model: str) -> str | None:
     """Reproduce today's ``_is_claude4_model`` wire result without moving the beta literal."""
     # Lazy import: adapter imports helpers which call describe; avoid cycle at import.
     from llm_adapters.anthropic.adapter import _ANTHROPIC_BETA_INTERLEAVED
 
     if any(
-        marker in normalized
+        marker in model
         for marker in ("claude-sonnet-4", "claude-opus-4", "claude-4")
     ):
         return _ANTHROPIC_BETA_INTERLEAVED
@@ -157,7 +157,7 @@ def describe_anthropic(model: str) -> AnthropicModelRecord:
         thinking_mode=mode,
         effort_default=effort_default,
         known=known,
-        interleaved_thinking_beta=_interleaved_beta_for(wire_id),
+        interleaved_thinking_beta=_interleaved_beta_for(str(model)),
         server_tool_version_map=dict(_ANTHROPIC_SERVER_TOOL_VERSION_MAP),
         skills_code_execution_tool=dict(_CODE_EXEC_TOOL),
         agentic_mcp_tools=frozenset(ANTHROPIC_AGENTIC_MCP_TOOLS),
