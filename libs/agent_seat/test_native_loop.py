@@ -111,6 +111,7 @@ async def test_native_loop_terminal_response_no_tools(
     assert result.provider == "anthropic"
     assert result.finish_reason == "end_turn"
     assert result.block_reason is None
+    assert result.error is None
     assert send.calls[0][0] == "/api/v1/providers/anthropic/messages"
 
 
@@ -154,6 +155,10 @@ async def test_native_loop_anthropic_refusal_turn_one_sets_block_reason(
     assert "block_reason=anthropic_refusal" in result.content
     assert "stop_details=" in result.content
     assert "cyber" in result.content
+    assert result.error is not None
+    assert result.error.code == "anthropic_refusal"
+    assert result.error.retryable is False
+    assert result.error.provider == "anthropic"
 
 
 @pytest.mark.asyncio
@@ -192,6 +197,10 @@ async def test_native_loop_anthropic_refusal_null_stop_details_fields(
     assert '"category": null' in result.content
     assert '"explanation": null' in result.content
     assert "partial" not in result.content
+    assert result.error is not None
+    assert result.error.code == "anthropic_refusal"
+    assert result.error.retryable is False
+    assert result.error.provider == "anthropic"
 
 
 @pytest.mark.asyncio
@@ -230,6 +239,7 @@ async def test_native_loop_non_anthropic_refusal_finish_reason_not_remapped(
     assert result.block_reason is None
     assert result.content == "provider refusal text"
     assert "anthropic_refusal" not in result.content
+    assert result.error is None
 
 
 @pytest.mark.asyncio
@@ -275,6 +285,10 @@ async def test_native_loop_anthropic_refusal_after_tool_round(
     assert len(send.calls) == 2
     assert "should not surface as the answer" not in result.content
     assert "block_reason=anthropic_refusal" in result.content
+    assert result.error is not None
+    assert result.error.code == "anthropic_refusal"
+    assert result.error.retryable is False
+    assert result.error.provider == "anthropic"
 
 
 @pytest.mark.asyncio
@@ -787,6 +801,10 @@ async def test_synthesis_round_anthropic_refusal_sets_block_reason(
     # 3 tool turns (7+3 each) + synth refusal (10+5) must all be in usage_acc.
     assert result.usage.get("input_tokens") == 31
     assert result.usage.get("output_tokens") == 14
+    assert result.error is not None
+    assert result.error.code == "anthropic_refusal"
+    assert result.error.retryable is False
+    assert result.error.provider == "anthropic"
 
 
 @pytest.mark.asyncio

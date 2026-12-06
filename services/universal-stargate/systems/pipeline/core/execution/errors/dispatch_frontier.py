@@ -2,8 +2,8 @@
 
 Structured errors raised by ``frontier_dispatch_v1`` and its admission checks:
 unknown pipeline options, agent/seat model mismatches, capability-dispatch
-knob rejections (G9) and catalog-misses (G13), empty completions, and
-tool-loop exhaustion. Each carries a stable ``code`` consumed by
+knob rejections (G9) and catalog-misses (G13), empty completions, native
+refusals, and tool-loop exhaustion. Each carries a stable ``code`` consumed by
 ``_normalize_pipeline_exception`` so terminal states map to structured envelopes
 rather than collapsing to ``pipeline_execution_failed``, and serializes via
 ``to_dict()`` for API responses.
@@ -149,6 +149,54 @@ class EmptyCompletionError(PipelineError):
             "provider": self.provider,
             "turns_used": self.turns_used,
             "finish_reason": self.finish_reason,
+        }
+
+
+@dataclass
+class FrontierDispatchRefusedError(PipelineError):
+    """Raised when the native loop returns a typed refusal (``result.error``).
+
+    Maps ``NativeLoopError`` into the pipeline failure envelope so a refused
+    Anthropic call fails the step instead of completing with a notice as
+    content. ``retryable`` stays at the base default ``False``.
+    """
+
+    execution_id: str
+    agent: str | None
+    model: str
+    provider: str
+    turns_used: int
+    tool_calls_made: int
+    finish_reason: str | None
+    block_reason: str | None
+    code: str
+    stop_details: dict | None = None
+
+    def __str__(self) -> str:
+        who = f" agent={self.agent!r}" if self.agent else ""
+        return (
+            f"Frontier dispatch refused: code={self.code!r} model={self.model!r} "
+            f"provider={self.provider!r} turns_used={self.turns_used}"
+            f"{who} finish_reason={self.finish_reason!r} "
+            f"block_reason={self.block_reason!r} "
+            f"execution_id={self.execution_id}. "
+            "Terminal state converted to failed."
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "error_type": "FrontierDispatchRefusedError",
+            "code": self.code,
+            "retryable": self.retryable,
+            "execution_id": self.execution_id,
+            "agent": self.agent,
+            "model": self.model,
+            "provider": self.provider,
+            "turns_used": self.turns_used,
+            "tool_calls_made": self.tool_calls_made,
+            "finish_reason": self.finish_reason,
+            "block_reason": self.block_reason,
+            "stop_details": self.stop_details,
         }
 
 

@@ -19,7 +19,7 @@ Public surface (stable):
 ``build_subagent_preamble(agent)`` — Cortex-contribution guidance
 
 ``run_native_tool_loop(...)`` — transport-agnostic native tool loop
-``NativeLoopResult`` / ``NativeToolCall`` — dataclasses
+``NativeLoopResult`` / ``NativeToolCall`` / ``NativeLoopError`` — dataclasses
 ``NATIVE_PATHS``            — provider → native endpoint path map
 
 ``execute_tool(name, args)`` — async dispatcher for in-process tools only (C2)
@@ -32,6 +32,7 @@ from agent_seat.executor import execute_tool
 from agent_seat.hydration import AgentMeta, HydrationBundle, hydrate_agent
 from agent_seat.native_loop import (
     NATIVE_PATHS,
+    NativeLoopError,
     NativeLoopResult,
     NativeToolCall,
     run_native_tool_loop,
@@ -80,6 +81,7 @@ __all__ = [
     "HydrationBundle",
     "AgentMeta",
     "NATIVE_PATHS",
+    "NativeLoopError",
     "NativeLoopResult",
     "NativeToolCall",
     "RoleProfile",

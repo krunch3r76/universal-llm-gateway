@@ -4,9 +4,9 @@ Builds the streaming closures, emits ``PipelineFrontierDispatchStarted``, runs
 the bounded native tool loop, and emits the terminal events
 (``Exhausted`` / ``Completed`` / ``EmptyCompletion``) with the exact branch
 order and empty-content sub-routing of the monolith. Raises
-``FrontierDispatchExhaustedError`` or ``EmptyCompletionError`` on empty terminal
-content. Returns a :class:`LoopOutcome` for the completion phase when terminal
-content is non-empty.
+``FrontierDispatchExhaustedError``, ``FrontierDispatchRefusedError``, or
+``EmptyCompletionError`` on terminal failure. Returns a :class:`LoopOutcome`
+for the completion phase when terminal content is non-empty and unrefused.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from ...events.dispatch import (
 from ...execution.errors import (
     EmptyCompletionError,
     FrontierDispatchExhaustedError,
+    FrontierDispatchRefusedError,
 )
 from .streaming import (
     REMOTE_MCP_OVERALL_TIMEOUT_S,
@@ -219,11 +220,27 @@ async def run_dispatch_loop(
     finish_reason = getattr(result, "finish_reason", None)
     block_reason = getattr(result, "block_reason", None)
     exhaustion_summary = getattr(result, "exhaustion_summary", None)
+    loop_error = getattr(result, "error", None)
     if isinstance(exhaustion_summary, dict):
         exhaustion_summary = {
             **exhaustion_summary,
             "execution_id": context.execution_id,
         }
+
+    def _raise_refused() -> None:
+        raise FrontierDispatchRefusedError(
+            execution_id=context.execution_id,
+            agent=agent,
+            model=model,
+            provider=result.provider,
+            turns_used=result.turns_used,
+            tool_calls_made=result.tool_calls_made,
+            finish_reason=finish_reason,
+            block_reason=block_reason,
+            code=loop_error.code,
+            stop_details=loop_error.stop_details,
+        )
+
     if result.exhausted:
         publish(
             PipelineFrontierDispatchExhausted(
@@ -240,6 +257,11 @@ async def run_dispatch_loop(
                 exhaustion_summary=exhaustion_summary,
             )
         )
+        # Typed refusal on the synthesis/exhausted path: Exhausted is published
+        # first (observability), then fail before the empty-content check so the
+        # notice is never returned as a successful LoopOutcome.
+        if loop_error is not None:
+            _raise_refused()
         if not (result.content or "").strip():
             raise FrontierDispatchExhaustedError(
                 execution_id=context.execution_id,
@@ -253,6 +275,10 @@ async def run_dispatch_loop(
                 exhaustion_summary=exhaustion_summary,
             )
     else:
+        # Typed refusal on the in-loop path: fail before Completed so the step
+        # is not reported as a successful completion with the notice as content.
+        if loop_error is not None:
+            _raise_refused()
         completed_kwargs: dict[str, Any] = {
             "agent": agent,
             "execution_id": context.execution_id,

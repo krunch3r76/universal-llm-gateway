@@ -75,6 +75,23 @@ class NativeToolCall:
     elapsed_ms: float
 
 
+@dataclass(frozen=True)
+class NativeLoopError:
+    """Typed terminal error attached to a :class:`NativeLoopResult`.
+
+    Callers branch on ``result.error is not None`` before treating
+    ``result.content`` as a successful answer. ``retryable=False`` means the
+    condition is not transient; pipeline retry policy may still ignore this
+    flag (see RetryPolicy.should_retry).
+    """
+
+    code: str
+    retryable: bool
+    provider: str
+    message: str
+    stop_details: dict | None = None
+
+
 @dataclass(slots=True)
 class NativeLoopResult:
     """Terminal state of a native tool loop.
@@ -106,6 +123,10 @@ class NativeLoopResult:
     in-budget turn). When True, ``content`` came from the synthesis
     round; otherwise ``content`` came from the last in-loop turn.
     Refusal on the synthesis round does not set this True."""
+    error: NativeLoopError | None = None
+    """``error is None`` does not mean success; in this increment the
+    credit-cap terminal (``finish_reason=\"credit_cap\"``) and empty or
+    exhausted results still return ``error=None``."""
 
     @property
     def tool_calls_made(self) -> int:
@@ -151,6 +172,13 @@ def _anthropic_refusal_loop_result(
         block_reason="anthropic_refusal",
         provider=provider,
         raw=raw if isinstance(raw, dict) else None,
+        error=NativeLoopError(
+            code="anthropic_refusal",
+            retryable=False,
+            provider=provider,
+            message=notice,
+            stop_details=stop_details if isinstance(stop_details, dict) else None,
+        ),
     )
 
 

@@ -13,8 +13,8 @@ public import path is unchanged — import the names below from
 - ``timeout`` — ``StepTimeoutError`` / ``HandlerTimeoutError`` (retryable).
 - ``dispatch_frontier`` — ``UnknownPipelineOptionsError`` /
   ``AgentModelMismatchError`` / ``EmptyCompletionError`` /
-  ``FrontierDispatchExhaustedError`` (each carries a stable ``code`` for
-  ``_normalize_pipeline_exception``).
+  ``FrontierDispatchRefusedError`` / ``FrontierDispatchExhaustedError``
+  (each carries a stable ``code`` for ``_normalize_pipeline_exception``).
 - ``map_reduce`` — ``MapPartialFailureError`` (lazy ``IterationStatus``).
 - ``concurrency`` — ``ConcurrencyLockTimeoutError``.
 """
@@ -32,6 +32,7 @@ from .dispatch_frontier import (
     ClientSideMcpHttpRefusedError,
     EmptyCompletionError,
     FrontierDispatchExhaustedError,
+    FrontierDispatchRefusedError,
     UnknownPipelineOptionsError,
 )
 from .map_reduce import MapPartialFailureError
@@ -53,6 +54,7 @@ __all__ = [
     "ClientSideMcpHttpRefusedError",
     "CapabilityCatalogMissError",
     "EmptyCompletionError",
+    "FrontierDispatchRefusedError",
     "FrontierDispatchExhaustedError",
     "MapPartialFailureError",
     "ConcurrencyLockTimeoutError",
