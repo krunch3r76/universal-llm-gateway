@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import threading
 import time
 from concurrent.futures import TimeoutError as FuturesTimeoutError
@@ -410,3 +411,44 @@ def test_relay_capacity_exhaustion_emits_failed_and_returns_error() -> None:
     assert elapsed < 0.5
     failed_events = [p for s, p in recorded if s == "mcp.local.api.failed"]
     assert any(event["error"] == "relay_capacity_exhausted" for event in failed_events)
+
+
+def test_stargate_registry_matches_pipeline_url_authority() -> None:
+    from tools.pipeline import STARGATE_URL
+
+    cfg = relay_mod._SERVICES["stargate"]
+    assert cfg["url"] == STARGATE_URL
+    assert cfg["url"] == os.environ.get("STARGATE_URL", "http://io:9999")
+    assert "token_env" not in cfg
+
+
+def test_stargate_capabilities_post_uses_pipeline_auth_and_url() -> None:
+    client = MagicMock(spec=httpx.Client)
+    response = MagicMock(spec=httpx.Response)
+    response.status_code = 202
+    response.json.return_value = {"run_id": "run-1"}
+    client.request.return_value = response
+
+    surface_headers = {"X-ULG-Surface": "vortex-code"}
+
+    with (
+        patch("tools._local_relay.make_sync_client", return_value=client) as mk,
+        patch("tools.pipeline._stargate_headers", return_value=surface_headers),
+        patch("tools._local_relay.record"),
+    ):
+        result = relay(
+            "stargate",
+            "POST",
+            "/api/v1/capabilities/jobs/example",
+            body={"args": {}},
+        )
+
+    assert result == {"run_id": "run-1"}
+    mk.assert_called_once()
+    assert mk.call_args.args[0] == os.environ.get("STARGATE_URL", "http://io:9999")
+    client.request.assert_called_once_with(
+        "POST",
+        "/api/v1/capabilities/jobs/example",
+        json={"args": {}},
+        headers=surface_headers,
+    )

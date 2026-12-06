@@ -24,6 +24,9 @@ from transport_utils import (
 
 logger = logging.getLogger(__name__)
 
+# Same resolution as ``tools.pipeline.STARGATE_URL`` (mcp container → host Stargate).
+STARGATE_RELAY_URL = os.environ.get("STARGATE_URL", "http://io:9999")
+
 _REQUEST_TIMEOUT = 30.0
 # Tip fetch is index-tail (a:37201); when agent-bus wedges, burning the full
 # 30s budget on last=N starves the life seat (a:38194). Fail fast. Env override
@@ -60,6 +63,9 @@ _SERVICES: dict[str, dict[str, str]] = {
     },
     "email-bridge": {
         "url": DEFAULT_EMAIL_BRIDGE_URL,
+    },
+    "stargate": {
+        "url": STARGATE_RELAY_URL,
     },
 }
 
@@ -328,6 +334,27 @@ def _request_with_wall_clock(
     return payload
 
 
+def _request_headers(
+    service: str,
+    svc_config: dict[str, str],
+    token: str | None,
+) -> dict[str, str]:
+    """Build outbound headers for a relay target.
+
+    Stargate uses the same surface header as ``tools.pipeline`` (no bearer env).
+    """
+    token_env = svc_config.get("token_env", "")
+    bearer = token or (os.environ.get(token_env, "") if token_env else "")
+    headers: dict[str, str] = {}
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+    if service == "stargate":
+        from tools.pipeline import _stargate_headers
+
+        headers = {**_stargate_headers(), **headers}
+    return headers
+
+
 def relay(
     service: str,
     method: str,
@@ -359,11 +386,7 @@ def relay(
     service_url = svc_config["url"]
     request_timeout = resolve_timeout(service, method, path)
 
-    token_env = svc_config.get("token_env", "")
-    bearer = token or (os.environ.get(token_env, "") if token_env else "")
-    headers: dict[str, str] = {}
-    if bearer:
-        headers["Authorization"] = f"Bearer {bearer}"
+    headers = _request_headers(service, svc_config, token)
 
     def _record_failed(
         *,
