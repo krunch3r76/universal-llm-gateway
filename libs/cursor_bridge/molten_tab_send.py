@@ -7,16 +7,20 @@ comparison fails.
 Read-back reads the tab's ``latestRequestId`` before the turn, then calls
 ``confirm_routed_model``, which joins the post-turn request id to a daemon.log routing
 row on ``generationUUID`` and ``conversationId``. A join miss reports ``unknown``.
-A false ``match`` is still possible when (a) ``latestRequestId`` equals another
+Neither ``match`` nor ``mismatch`` is proof: either can be false, and the reported
+``generation_id`` and ``routed_model`` can belong to another turn, or name a model
+other than the one that served this turn, when (a) ``latestRequestId`` equals another
 routing row's ``generationUUID`` for this conversation; (b) anything else on the
 session (another send, or a still-running earlier turn) moves ``latestRequestId``
 between the baseline read and confirm, so callers must hold the session idle and
 serialized for the whole window; (c) the routing row's ``modelId`` records the
 host's selection at dispatch rather than the model that served the turn; or (d) the
 tab's ``latestRequestId`` lags a turn, so the pre-turn read predates the previous
-turn's id and the post-turn read returns that previous turn's id. A catalog id
-carrying an effort or fast decoration that the host logs undecorated reports
-``unknown`` (``unconfirmed_unknown_decoration``), not ``mismatch``.
+turn's id and the post-turn read returns that previous turn's id. While the confirm
+module's ``_PRODUCTION_SUFFIX_TABLE`` is empty, a requested id ending in one of its
+``_DECORATION_TAIL_MARKERS`` that is not equal to the row's ``modelId`` reports
+``unknown`` (``unconfirmed_unknown_decoration``), never ``mismatch``, whatever model
+the row names; any other requested id is compared literally.
 
 Opens no browser connection; callers inject ``evaluate_js``. Default catalog fetch
 hits GIW; inject ``catalog=`` for offline tests.
