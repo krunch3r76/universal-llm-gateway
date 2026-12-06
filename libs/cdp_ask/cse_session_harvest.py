@@ -36,7 +36,13 @@ from cdp_ask.execution_store import ExecutionStore
 from cdp_ask.followup_resolve import discover_candidates
 
 _DETACH_SWALLOW = frozenset(
-    {"attachment.not_attached", "seat.open_on_detach", "standdown.missing"}
+    {
+        "attachment.not_attached",
+        "seat.open_on_detach",
+        "standdown.missing",
+        # A custody row whose exit is not verified stays attached and tracked.
+        "registration_paused",
+    }
 )
 
 

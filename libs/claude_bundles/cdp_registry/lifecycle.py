@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import os
 import time
 import uuid
@@ -17,7 +18,10 @@ from claude_bundles import cdp_registry_events as _events
 from claude_bundles import cdp_registry_store as _store
 from claude_bundles.what_is_running_view import OPERATOR_PURPOSES
 
+from . import custody_write as _custody_write
 from .attachment_journal import has_standdown_token
+from .custody import RegistrationPaused, custody_decision
+from .custody_write import CustodyJob
 from .driver_locks import (
     _claim_driver_lock,
     _release_driver_lock,
@@ -110,11 +114,29 @@ def _mint_ids(taken_suffixes: set[str]) -> tuple[str, str]:
 
 
 def _rollback_allocating(registration_id: str) -> None:
+    """Drop a reserved row after a failed launch, settling custody first (D2).
+
+    A failure after activation's ``write_active`` (for example its journal
+    append) leaves a published custody row with a live child. Such a row is
+    popped only once the verified-exit writer reports ``exited``. Otherwise
+    it stays exactly as stored, with its child tracked: no pop, no write and
+    no profile reclaim. The driver lock is released either way and the
+    caller re-raises its original exception.
+    """
     row_snapshot: dict | None = None
     with _store.ports_lock():
         active = _store.load_active()
-        row = active.pop(registration_id, None)
-        if row is not None:
+        row = active.get(registration_id)
+        retained = (
+            isinstance(row, dict)
+            and custody_decision(row).retain
+            and _custody_write.settle_exact_exit(
+                active, registration_id, stop=True, site="rollback"
+            )
+            != "exited"
+        )
+        if row is not None and not retained:
+            active.pop(registration_id, None)
             row_snapshot = dict(row)
             _store.write_active(active)
             _store.append_log(
@@ -231,7 +253,11 @@ def _reclaim_stranded_allocating_rows(listen: _ListenFn) -> None:
 def _supersede_stale_account_row(
     active: dict[str, Any], profile_suffix: str, listen: _ListenFn
 ) -> None:
-    """Drop a non-live row holding *profile_suffix* when Chrome is not live."""
+    """Drop a non-live row holding *profile_suffix* when Chrome is not live.
+
+    A row the custody decision retains is never dropped here (D4): this check
+    reads no start ticks, so it cannot verify that the row's child exited.
+    """
     stale_statuses = {"released", "orphaned_retry", STATUS_DORMANT}
     to_drop: list[str] = []
     for rid, row in active.items():
@@ -240,6 +266,8 @@ def _supersede_stale_account_row(
         if str(row.get("profile_suffix") or "") != profile_suffix:
             continue
         if row.get("status") not in stale_statuses:
+            continue
+        if custody_decision(row).retain:
             continue
         profile = Path(str(row.get("profile") or cdp_lane.profile_for(profile_suffix)))
         if cdp_lane.chrome_port_for_profile(profile) is not None:
@@ -266,6 +294,7 @@ def reserve_allocating_row(
     launch: bool = True,
     join: bool = True,
     account_id: str | None = None,
+    job: CustodyJob | None,
 ) -> tuple[dict[str, Any], bool]:
     """Reserve a port under ``ports.lock``, or join an in-flight allocating row.
 
@@ -277,6 +306,15 @@ def reserve_allocating_row(
     Passing *registration_id* / *profile_suffix* reuses an existing identity —
     the dormant relaunch path keeps its profile and CSE binding through
     ``carry``. *expect_status* compare-and-set runs before any claim or write.
+
+    *job* is required and has no default. A non-None job is stored on the
+    reserved row as ``custody_job``; activation turns it into the row's owner
+    record. ``None`` reserves an uncustodied row. A joining caller gets the
+    row its minter reserved and stores nothing.
+
+    Reusing an ID whose stored row the custody decision retains raises
+    ``SeatContended`` (``depth="reserve_custody"``) before any claim or write:
+    the rebuild below would otherwise drop that row's custody.
     """
     if storage_refused("reserve_allocating_row"):
         raise StorageUnavailable(
@@ -349,6 +387,16 @@ def reserve_allocating_row(
             if target is not None:
                 return target, False
         _expect_status_ok(active)
+        if prior_for_resolve is not None and custody_decision(prior_for_resolve).retain:
+            raise SeatContended(
+                f"registration {registration_id!r} is held by custody; "
+                "refusing reuse before its verified exit",
+                retryable=True,
+                data={
+                    "depth": "reserve_custody",
+                    "registration_id": registration_id,
+                },
+            )
         exclude = _used_ports(active) | _peer_lane_ports()
         port = select_free_registry_port(listen, exclude=exclude)
         norm_account = resolve_reserve_account_id(
@@ -394,6 +442,8 @@ def reserve_allocating_row(
             "started_at": time.time(),
             "account_id": norm_account,
         }
+        if job is not None:
+            row["custody_job"] = job.to_row()
         # Carry must not mint a seat. Keys already on the stored row stay,
         # so a close that landed before this write is not dropped.
         for seat_key in (
@@ -424,7 +474,14 @@ def reserve_allocating_row(
 def activate_allocating_row(
     registration_id: str, chrome_pid: int | None, *, log_event: str = "register"
 ) -> dict[str, Any]:
-    """Flip a reserved row to ``active`` once Chrome answers on its port."""
+    """Flip a reserved row to ``active`` once Chrome answers on its port.
+
+    The same ``write_active`` that publishes ``active``, the pid and its start
+    ticks also writes the owner record (W1) when the row carries a
+    ``custody_job`` and names an exact child. ``custody_job`` is consumed
+    here, so a published row never carries it. The record rides the existing
+    ``register`` / ``relaunch`` journal line; no transition kind is added.
+    """
     with _store.ports_lock():
         active = _store.load_active()
         current = active.get(registration_id)
@@ -438,6 +495,10 @@ def activate_allocating_row(
         ).launch_identity(chrome_pid)
         current["root_starttime_ticks"] = ident.get("root_starttime_ticks")
         current["scope_unit"] = ident.get("scope_unit")
+        custody = _custody_write.owned_custody_for_activation(current)
+        current.pop("custody_job", None)
+        if custody is not None:
+            current["custody"] = custody
         active[registration_id] = current
         _store.write_active(active)
         _store.append_log(log_event, current)
@@ -490,7 +551,10 @@ def _finish_reserved_launch(
         raise
     reg = _row_to_registration(row)
     _events.emit(_events.cdp_port_registered(reg))
-    return reg
+    # Only the minting caller's return value carries the binding (S-2).
+    return dataclasses.replace(
+        reg, owner_binding_id=_custody_write.owner_binding_of(row)
+    )
 
 
 def _mint_after_join(
@@ -503,6 +567,7 @@ def _mint_after_join(
     launch_fn: _LaunchFn,
     join: bool,
     account_id: str | None = None,
+    job: CustodyJob | None,
 ) -> Registration:
     """One reserve re-entry. ``join=False`` is the stranded-row mint only."""
     row, minted = reserve_allocating_row(
@@ -514,6 +579,7 @@ def _mint_after_join(
         launch=True,
         join=join,
         account_id=account_id,
+        job=job,
     )
     if not minted:
         return _wait_for_joined_row(
@@ -526,6 +592,7 @@ def _mint_after_join(
             launch_fn=launch_fn,
             joined=None,
             account_id=account_id,
+            job=job,
         )
     return _finish_reserved_launch(row, launch=True, launch_fn=launch_fn)
 
@@ -546,6 +613,7 @@ def _wait_for_joined_row(
     joined: list | None,
     reentry: bool = False,
     account_id: str | None = None,
+    job: CustodyJob | None,
 ) -> Registration:
     """Poll until the joined row leaves ``allocating``.
 
@@ -599,6 +667,7 @@ def _wait_for_joined_row(
                     launch_fn=launch_fn,
                     join=False,
                     account_id=account_id,
+                    job=job,
                 )
             if current.get("status") != "allocating":
                 continue
@@ -614,6 +683,7 @@ def _wait_for_joined_row(
                     launch_fn=launch_fn,
                     join=False,
                     account_id=account_id,
+                    job=job,
                 )
             now = time.monotonic()
             if unheld_alive_since is None:
@@ -634,6 +704,7 @@ def _wait_for_joined_row(
             launch=True,
             join=True,
             account_id=account_id,
+            job=job,
         )
         if minted:
             return _finish_reserved_launch(re_row, launch=True, launch_fn=launch_fn)
@@ -648,6 +719,7 @@ def _wait_for_joined_row(
             joined=joined,
             reentry=True,
             account_id=account_id,
+            job=job,
         )
 
 
@@ -664,6 +736,7 @@ def register_lane(
     account_id: str | None = None,
     shed_is_listening: _ListenFn | None = None,
     is_busy: Callable[[str], bool] | None = None,
+    job: CustodyJob | None,
 ) -> Registration:
     """Reserve port under lock, launch Chrome outside lock, then flip active (F1).
 
@@ -678,6 +751,13 @@ def register_lane(
 
     ``mission_kind`` ∈ {root, hop, side, parallel} tags Chrome-host lineage;
     ``parent_thread`` is the bus private-request lane (not SDK ``nest_under``).
+
+    *job* is required and has no default: a service caller passes its
+    execution as ``CustodyJob("service_execution", execution_id)``, a CLI
+    passes ``CustodyJob.registry_cli()``, and a launch with no job passes
+    ``None`` and stays uncustodied. When this caller minted a row with a job
+    and an exact child, the returned ``Registration.owner_binding_id`` is set;
+    a joining caller and a jobless mint get ``None``.
     """
     if storage_refused("register_lane"):
         raise StorageUnavailable(
@@ -701,6 +781,7 @@ def register_lane(
         launch=launch,
         join=True,
         account_id=account_id,
+        job=job,
     )
     if not minted:
         return _wait_for_joined_row(
@@ -713,6 +794,7 @@ def register_lane(
             launch_fn=launch_fn,
             joined=joined,
             account_id=account_id,
+            job=job,
         )
     from browser_governance.contract import admission_preflight_mode
 
@@ -733,12 +815,18 @@ def register_lane(
     )
 
 
-def reattach(registration_id: str, *, holder: str) -> Registration:
+def reattach(
+    registration_id: str, *, holder: str, job: CustodyJob | None
+) -> Registration:
     """Reattach the same holder while claiming its driver lock under ports.lock.
 
     ``holder_pid`` moves to the reattaching process: after a cdp_ask recycle the
     row otherwise keeps the dead predecessor pid, and any reader keying on
     holder liveness would judge a driven row abandoned (a:36948 / 36963).
+
+    *job* is required and has no default. It is used only when the row is
+    dormant and this call relaunches it: the relaunched child is owned by
+    *job*, or uncustodied when *job* is ``None``. An active row is unchanged.
     """
     if not holder or not str(holder).strip():
         raise RegistryError("holder is required")
@@ -778,7 +866,7 @@ def reattach(registration_id: str, *, holder: str) -> Registration:
     if relaunch_from_dormant:
         from .dormant import relaunch_dormant
 
-        return relaunch_dormant(registration_id, holder=holder)
+        return relaunch_dormant(registration_id, holder=holder, job=job)
     _events.emit(_events.cdp_port_reattached(reg))
     return reg
 
@@ -799,6 +887,14 @@ def deregister_lane(
 
     Explicit ``kill=True`` still kills residual Chrome on ``orphaned_alive`` /
     ``retained`` (and on already-``released`` rows) — mission cull must not no-op.
+
+    A custody row is stopped only through the verified-exit writer, called
+    under ``ports_lock`` after every refusal guard and with no listen gate.
+    Unless that writer reports the exact child ``exited``, a ``kill=True``
+    call writes nothing and returns: the row keeps its status and its owner
+    record, and the child stays tracked. For a custody row the tab-sharer
+    refusal applies whether or not the port listens. ``kill=False`` paths and
+    rows without custody are unchanged.
     """
     listen = is_listening or cdp_lane.is_listening
     error_release = keep_alive_reason is not None or reason in {
@@ -836,11 +932,17 @@ def deregister_lane(
                     )
                     _release_driver_lock(registration_id)
                     return
-                port = int(row["port"])
-                if listen(port):
-                    __import__(
-                        "claude_bundles.cdp_lane", fromlist=["verified_stop"]
-                    ).verified_stop(row)
+                outcome = _custody_write.settle_exact_exit(
+                    active, registration_id, stop=True, site="deregister"
+                )
+                if outcome == "exited":
+                    _store.write_active(active)
+                elif outcome == "not_custody":
+                    port = int(row["port"])
+                    if listen(port):
+                        __import__(
+                            "claude_bundles.cdp_lane", fromlist=["verified_stop"]
+                        ).verified_stop(row)
             _release_driver_lock(registration_id)
             return
         if status == STATUS_DORMANT:
@@ -853,7 +955,9 @@ def deregister_lane(
             return
 
         port = int(row["port"])
-        if kill and listen(port):
+        has_custody = row.get("custody") is not None
+        # A custody row has no listen gate: its child is stopped by identity.
+        if kill and (has_custody or listen(port)):
             from .tab_rows import live_tab_rows_for_host
 
             live_tabs = live_tab_rows_for_host(active, registration_id)
@@ -881,9 +985,16 @@ def deregister_lane(
                 _store.write_active(active)
                 _release_driver_lock(registration_id)
                 return
-            __import__(
-                "claude_bundles.cdp_lane", fromlist=["verified_stop"]
-            ).verified_stop(row)
+            outcome = _custody_write.settle_exact_exit(
+                active, registration_id, stop=True, site="deregister"
+            )
+            if outcome == "retained":
+                _release_driver_lock(registration_id)
+                return
+            if outcome == "not_custody":
+                __import__(
+                    "claude_bundles.cdp_lane", fromlist=["verified_stop"]
+                ).verified_stop(row)
 
         row = dict(row)
         if error_release:
@@ -930,6 +1041,19 @@ def detach(registration_id: str, *, reason: str) -> dict[str, Any]:
 
     A tab row owns no Chrome, so its port's listener and its host's profile
     are left alone.
+
+    A custody row is reclaimed, logged and popped only after the verified-exit
+    writer reports its exact child ``exited``. That writer runs under
+    ``ports_lock`` after the unknown-row, open-seat and stand-down guards, with
+    no listen gate. When another row shares the port it only probes; otherwise
+    it stops the child. In the result, ``listener_killed`` is then true when a
+    stop was permitted, as it is for a legacy row whose stop was attempted.
+
+    Raises:
+        ProtocolError: ``attachment.not_attached``, ``seat.open_on_detach`` or
+            ``standdown.missing``; nothing was signalled.
+        RegistrationPaused: the custody row's exit was not verified. Raised
+            before any reclaim, log line or pop; the row is unchanged.
     """
     rid = (registration_id or "").strip()
     if not rid:
@@ -993,7 +1117,18 @@ def detach(registration_id: str, *, reason: str) -> dict[str, Any]:
             return False
 
         is_tab = row_copy.get("status") == STATUS_TAB
-        if (
+        if row.get("custody") is not None:
+            may_stop = not _another_row_shares_port()
+            outcome = _custody_write.settle_exact_exit(
+                active, rid, stop=may_stop, site="detach"
+            )
+            if outcome != "exited":
+                raise RegistrationPaused(
+                    registration_id=rid, reason=custody_decision(row).reason
+                )
+            listener_killed = may_stop
+            row_copy = dict(row)
+        elif (
             not is_tab
             and isinstance(port, int)
             and listen(port)
@@ -1060,7 +1195,9 @@ def prune_superseded_lane_hosts(parent_thread: str | None = None) -> list[str]:
     append ``standdown_pasted``. ``fold_attachment_journal`` runs after that
     lock is released because the fold takes the same non-reentrant flock.
     Phase 2 seals each evicted row to tape and detaches it outside the lock.
-    A live port whose tape seal fails is left attached. Returns detached ids.
+    A live port whose tape seal fails is left attached. A custody row whose
+    exit is not verified pauses its own detach and stays attached; the loop
+    continues to the next row. Returns detached ids.
     """
     import asyncio
 
@@ -1166,6 +1303,7 @@ def prune_superseded_lane_hosts(parent_thread: str | None = None) -> list[str]:
                 "attachment.not_attached",
                 "seat.open_on_detach",
                 "standdown.missing",
+                "registration_paused",
             }:
                 continue
             raise

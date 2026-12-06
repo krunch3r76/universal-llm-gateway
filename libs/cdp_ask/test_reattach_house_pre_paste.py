@@ -53,6 +53,7 @@ def _dormant_submit_holder(purpose: str = "ask") -> Any:
         purpose=purpose,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.bind_session_address(
         row.registration_id,

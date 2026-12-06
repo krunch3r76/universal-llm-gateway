@@ -84,6 +84,7 @@ def test_ensure_does_not_reuse_listable_hop(isolated_registry: Path) -> None:
         parent_thread="9497",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     driving = _ensure()
     assert driving.registration_id != hop.registration_id
@@ -168,6 +169,7 @@ def test_ensure_collapses_ambiguous_listable_rows_to_one_successor(
         parent_thread="9497",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     active = reg._store.load_active()
     active[first.registration_id]["seat_bound_at"] = 50.0
@@ -203,6 +205,7 @@ def test_hop_bind_retires_stale_registry_rows(
         parent_thread="9497",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.register_lane(
         holder="stale-b",
@@ -211,6 +214,7 @@ def test_hop_bind_retires_stale_registry_rows(
         parent_thread="9497",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     seat = bind_execution_lane(
         SubmitProjectAskRequest(
@@ -249,6 +253,7 @@ def test_relaunch_closed_predecessor_refuses_and_leaves_pointer(
         parent_thread="9497",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.bind_driving_seat(hop.registration_id)
     pred = reg.register_lane(
@@ -258,6 +263,7 @@ def test_relaunch_closed_predecessor_refuses_and_leaves_pointer(
         parent_thread="9497",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     active = reg._store.load_active()
     active[pred.registration_id]["status"] = "dormant"
@@ -272,6 +278,7 @@ def test_relaunch_closed_predecessor_refuses_and_leaves_pointer(
             pred.registration_id,
             launch_chrome=_noop_launch,
             is_listening=lambda _p: False,
+            job=None,
         )
 
     after_active = reg._store.load_active()
@@ -293,6 +300,7 @@ def test_relaunch_failure_keeps_close_landed_during_launch(
         parent_thread="9497",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.bind_driving_seat(hop.registration_id)
     pred = reg.register_lane(
@@ -302,6 +310,7 @@ def test_relaunch_failure_keeps_close_landed_during_launch(
         parent_thread="9497",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     active = reg._store.load_active()
     active[pred.registration_id]["status"] = "dormant"
@@ -322,6 +331,7 @@ def test_relaunch_failure_keeps_close_landed_during_launch(
             pred.registration_id,
             launch_chrome=close_then_fail,
             is_listening=lambda _p: False,
+            job=None,
         )
 
     after = reg._store.load_active()
@@ -347,6 +357,7 @@ def test_relaunch_success_after_close_parks_chrome_and_drops_lock(
         parent_thread="9497",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.bind_driving_seat(hop.registration_id)
     pred = reg.register_lane(
@@ -356,6 +367,7 @@ def test_relaunch_success_after_close_parks_chrome_and_drops_lock(
         parent_thread="9497",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     active = reg._store.load_active()
     active[pred.registration_id]["status"] = "dormant"
@@ -378,6 +390,7 @@ def test_relaunch_success_after_close_parks_chrome_and_drops_lock(
             pred.registration_id,
             launch_chrome=close_then_start,
             is_listening=lambda _p: False,
+            job=None,
         )
 
     after = reg._store.load_active()

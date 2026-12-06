@@ -52,7 +52,7 @@ def test_require_registry_tag_purpose_rejects_operator_proxy() -> None:
 def test_set_registration_purpose_accepts_houseless(
     isolated_registry: Path,
 ) -> None:
-    host = reg.register_lane(holder="mailbox", purpose="ask", launch=False)
+    host = reg.register_lane(holder="mailbox", purpose="ask", launch=False, job=None)
     out = set_registration_purpose(host.registration_id, "houseless")
     assert out.purpose == "houseless"
     row = reg._store.load_active()[host.registration_id]
@@ -62,7 +62,7 @@ def test_set_registration_purpose_accepts_houseless(
 def test_set_registration_purpose_rejects_non_listable_status(
     isolated_registry: Path,
 ) -> None:
-    host = reg.register_lane(holder="mailbox", purpose="ask", launch=False)
+    host = reg.register_lane(holder="mailbox", purpose="ask", launch=False, job=None)
     reg_id = host.registration_id
     reg._store.write_active(
         {
@@ -80,7 +80,7 @@ def test_set_registration_purpose_rejects_non_listable_status(
 def test_set_registration_purpose_rejects_prior_operator_purpose(
     isolated_registry: Path,
 ) -> None:
-    host = reg.register_lane(holder="mailbox", purpose="ask", launch=False)
+    host = reg.register_lane(holder="mailbox", purpose="ask", launch=False, job=None)
     reg_id = host.registration_id
     reg._store.write_active(
         {
@@ -98,7 +98,7 @@ def test_set_registration_purpose_rejects_prior_operator_purpose(
 def test_set_registration_purpose_rejects_seated_row(
     isolated_registry: Path,
 ) -> None:
-    minted = reg.register_lane(holder="seat", purpose="ask", launch=False)
+    minted = reg.register_lane(holder="seat", purpose="ask", launch=False, job=None)
     reg._store.write_active(
         {
             **reg._store.load_active(),
@@ -178,7 +178,7 @@ def test_houseless_bind_claims_bus_mailbox_lane_thread(
     detail = create_thread(thread_id=None, slug="hl-prov-mailbox", tags=["mailbox"])
     assert detail is not None
     mailbox = str(detail["id"])
-    host = reg.register_lane(holder="cdp-tab-pool", purpose="tab_host", launch=False)
+    host = reg.register_lane(holder="cdp-tab-pool", purpose="tab_host", launch=False, job=None)
     tab_id = uuid.uuid4().hex
     with reg._store.ports_lock():
         active = reg._store.load_active()
@@ -230,4 +230,5 @@ def test_register_lane_houseless_rejects_parent_thread(
             purpose="houseless",
             parent_thread="22760",
             launch=False,
+            job=None,
         )

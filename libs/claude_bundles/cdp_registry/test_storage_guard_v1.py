@@ -65,6 +65,7 @@ def test_v1_2_register_lane_refused_when_storage_sentinel_absent(
             purpose="ask",
             launch_chrome=lambda *_: recorded.append(1),
             is_listening=lambda _p: False,
+            job=None,
         )
     assert not recorded
     assert load_active() == before
@@ -89,6 +90,7 @@ def test_v1_3_reserve_allocating_row_refused_when_storage_sentinel_absent(
             parent_thread=None,
             listen=lambda _p: False,
             launch=False,
+            job=None,
         )
     assert load_active() == before
     assert _storage_callers(emitted) == ["reserve_allocating_row"]
@@ -116,6 +118,7 @@ def test_v1_3b_relaunch_dormant_refused_when_storage_sentinel_absent(
         purpose="operator-proxy",
         launch_chrome=_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.bind_session_address(seat.registration_id, chat_url="https://claude.ai/cowork/cse_v1_3b")
     reg._release_driver_lock(seat.registration_id)
@@ -130,6 +133,7 @@ def test_v1_3b_relaunch_dormant_refused_when_storage_sentinel_absent(
             seat.registration_id,
             launch_chrome=_launch,
             is_listening=lambda _p: False,
+            job=None,
         )
     assert len(launches) == 1
     assert load_active() == before
@@ -142,5 +146,5 @@ def test_v1_5_storage_guard_off_is_base_behaviour(g1_registry_isolation, monkeyp
     from claude_bundles.cdp_registry import hygiene as reg
     from claude_bundles.cdp_registry import lifecycle
 
-    lifecycle.register_lane(holder="pin1", purpose="ask", is_listening=lambda _p: False, launch=False)
+    lifecycle.register_lane(holder="pin1", purpose="ask", is_listening=lambda _p: False, launch=False, job=None)
     reg.hygiene_reclaim_extended(is_listening=lambda _p: False, empty_trash=False)

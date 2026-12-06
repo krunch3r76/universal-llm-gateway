@@ -31,6 +31,8 @@ _LAZY_ATTRS: dict[str, tuple[str, str]] = {
     "_release_driver_lock": (".driver_locks", "_release_driver_lock"),
     "is_driver_lock_held": (".driver_locks", "is_driver_lock_held"),
     "process_holds_driver_lock": (".driver_locks", "process_holds_driver_lock"),
+    # custody writers
+    "CustodyJob": (".custody_write", "CustodyJob"),
     # hygiene
     "RECLAIM_TRASH_DIR": (".hygiene", "RECLAIM_TRASH_DIR"),
     "_profile_path_from_row": (".hygiene", "_profile_path_from_row"),

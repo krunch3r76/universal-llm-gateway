@@ -80,6 +80,7 @@ def _mint(holder: str, *, kind: str = "hop", parent: str | None = _LANE) -> Any:
         parent_thread=parent,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
 
 

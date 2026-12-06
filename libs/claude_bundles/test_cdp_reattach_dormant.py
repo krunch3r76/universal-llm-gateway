@@ -53,6 +53,7 @@ def _seat(chat_url: str) -> Any:
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.bind_session_address(reg_row.registration_id, chat_url=chat_url)
     reg._release_driver_lock(reg_row.registration_id)
@@ -71,7 +72,7 @@ def test_reattach_dormant_same_holder_relaunches_active(
     assert reg.make_dormant(seat.registration_id, is_listening=lambda _p: False)
     monkeypatch.setattr(reg.cdp_lane, "_launch_chrome", _noop_launch)
 
-    again = reg.reattach(seat.registration_id, holder="reattach-dormant-test")
+    again = reg.reattach(seat.registration_id, holder="reattach-dormant-test", job=None)
     assert again.registration_id == seat.registration_id
     row = _row(seat.registration_id)
     assert row["status"] == "active"
@@ -94,7 +95,7 @@ def test_reattach_dormant_holder_mismatch_does_not_relaunch(
     monkeypatch.setattr(reg.cdp_lane, "_launch_chrome", _tracked_launch)
 
     with pytest.raises(reg.RegistryError, match="holder mismatch"):
-        reg.reattach(seat.registration_id, holder="foreign-holder")
+        reg.reattach(seat.registration_id, holder="foreign-holder", job=None)
 
     assert _row(seat.registration_id)["status"] == "dormant"
     assert launches == []

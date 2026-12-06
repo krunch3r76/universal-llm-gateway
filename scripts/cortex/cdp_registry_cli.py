@@ -117,9 +117,12 @@ def main(argv: list[str] | None = None) -> int:
             mission_kind=args.mission_kind,
             parent_thread=args.parent_thread,
             launch=not args.no_launch,
+            job=cdp_registry.CustodyJob.registry_cli(),
         )
         print(f"registration_id={reg.registration_id}")
         print(f"cdp_url={reg.cdp_url}")
+        if reg.owner_binding_id is not None:
+            print(f"owner_binding_id={reg.owner_binding_id}")
         print(f"port={reg.port}")
         print(f"profile_suffix={reg.profile_suffix}")
         print(f"profile={reg.profile}")

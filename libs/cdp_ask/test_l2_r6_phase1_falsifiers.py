@@ -130,6 +130,7 @@ async def test_f2_www_upper_chat_no_identity_mismatch(
         purpose="operator-proxy",
         launch_chrome=lambda *_a, **_k: None,
         is_listening=lambda _p: False,
+        job=None,
     )
     rid = host.registration_id
     reg.bind_chat_url_only(rid, chat_url=_CANON_CHAT)

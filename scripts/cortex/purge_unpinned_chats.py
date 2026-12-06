@@ -200,19 +200,31 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.registration_id:
-            reg = cdp_registry.reattach(args.registration_id, holder=holder)
+            reg = cdp_registry.reattach(
+                args.registration_id,
+                holder=holder,
+                job=cdp_registry.CustodyJob.registry_cli(),
+            )
             cdp_url = reg.cdp_url
             reg_id = reg.registration_id
             print(f"registration_id={reg.registration_id}", flush=True)
             print(f"cdp_url={cdp_url}", flush=True)
+            if reg.owner_binding_id is not None:
+                print(f"owner_binding_id={reg.owner_binding_id}", flush=True)
         elif args.register:
             if args.cdp_url:
                 parser.error("raw --cdp-url forbidden with --register")
-            reg = cdp_registry.register_lane(holder=holder, purpose="purge")
+            reg = cdp_registry.register_lane(
+                holder=holder,
+                purpose="purge",
+                job=cdp_registry.CustodyJob.registry_cli(),
+            )
             cdp_url = reg.cdp_url
             reg_id = reg.registration_id
             print(f"registration_id={reg.registration_id}", flush=True)
             print(f"cdp_url={cdp_url}", flush=True)
+            if reg.owner_binding_id is not None:
+                print(f"owner_binding_id={reg.owner_binding_id}", flush=True)
         else:
             if not cdp_url:
                 parser.error("--no-register requires --cdp-url or --registration-id")

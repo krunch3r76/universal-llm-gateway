@@ -34,6 +34,7 @@ def _seat(purpose: str = "operator-proxy", chat_url: str | None = None) -> Any:
         purpose=purpose,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     if chat_url:
         reg.bind_session_address(reg_row.registration_id, chat_url=chat_url)
@@ -88,6 +89,7 @@ def test_make_dormant_refuses_while_driver_attached(isolated_registry: Path) -> 
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     seat = reg_row
     reg.bind_session_address(seat.registration_id, chat_url="https://cse_locked")
@@ -132,6 +134,7 @@ def test_relaunch_dormant_reuses_profile_and_binding(isolated_registry: Path) ->
         seat.registration_id,
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert woken.registration_id == seat.registration_id
     assert woken.profile_suffix == seat.profile_suffix
@@ -153,6 +156,7 @@ def test_relaunch_failure_returns_the_seat_to_dormant(isolated_registry: Path) -
             seat.registration_id,
             launch_chrome=_boom,
             is_listening=lambda _p: False,
+            job=None,
         )
     row = _row(seat.registration_id)
     assert row["status"] == "dormant"
@@ -492,6 +496,7 @@ def test_drain_protects_process_driver_lock_without_cse_page(
         purpose="ask",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert _row(seat.registration_id)["status"] == "active"
     assert not str(_row(seat.registration_id).get("chat_url") or "").strip()
@@ -830,6 +835,7 @@ def test_dormant_double_relaunch_one_proceeds(
                 seat.registration_id,
                 launch_chrome=_noop_launch,
                 is_listening=lambda _port: False,
+                job=None,
             )
             outcomes.append(("ok", woken.registration_id))
         except Exception as exc:
@@ -883,6 +889,7 @@ def test_make_dormant_refuses_allocating_row_during_relaunch(
         seat.registration_id,
         launch_chrome=launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert during["refused"] is None
     assert during["status"] == "allocating"
@@ -952,6 +959,7 @@ def test_make_dormant_parks_active_row_held_by_this_process(
         purpose="operator-proxy",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg.bind_session_address(seat.registration_id, chat_url=url)
     assert reg.process_holds_driver_lock(seat.registration_id)
@@ -980,6 +988,7 @@ def test_relaunch_pre_lock_not_dormant_raises_seat_contended(
             seat.registration_id,
             launch_chrome=_noop_launch,
             is_listening=lambda _p: False,
+            job=None,
         )
     exc = excinfo.value
     assert exc.retryable is True
@@ -1005,6 +1014,7 @@ def test_reserve_allocating_row_strips_seat_keys_from_carry(
             "seat_bound_at": 99.0,
             "seat_closed_at": None,
         },
+        job=None,
     )
     assert minted
     assert "seat_lane" not in row
@@ -1044,6 +1054,7 @@ def test_relaunch_dormant_default_on_colon_three_moves_to_colon_two(
         seat.registration_id,
         launch_chrome=_noop_launch,
         is_listening=lambda _port: False,
+        job=None,
     )
     assert _row(seat.registration_id)["display"] == ":2"
     assert relaunched.display == ":2"
@@ -1081,6 +1092,7 @@ def test_relaunch_dormant_prior_row_account_agrees_with_display(
         seat.registration_id,
         launch_chrome=_noop_launch,
         is_listening=lambda _port: False,
+        job=None,
     )
     stored = _row(seat.registration_id)
     assert stored["account_id"] == "account-2"
@@ -1118,6 +1130,7 @@ def test_relaunch_dormant_account_two_stays_on_colon_four(
         seat.registration_id,
         launch_chrome=_noop_launch,
         is_listening=lambda _port: False,
+        job=None,
     )
     assert _row(seat.registration_id)["display"] == ":4"
     assert relaunched.display == ":4"

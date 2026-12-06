@@ -61,6 +61,7 @@ def _seat(*, purpose: str = "ask", chat_url: str | None = CHAT) -> Any:
         purpose=purpose,
         launch_chrome=_noop_launch,
         is_listening=lambda _port: False,
+        job=None,
     )
     if chat_url:
         reg.bind_session_address(seat.registration_id, chat_url=chat_url)

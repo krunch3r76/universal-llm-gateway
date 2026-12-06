@@ -275,6 +275,7 @@ def test_abort_cleanup_non_owner_emits_detached_not_kill(
         purpose="ask",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg._release_driver_lock(r.registration_id)
     active = reg._load_active()
@@ -305,6 +306,7 @@ def test_abort_cleanup_orphan_reap_noop_on_port_reassign(
         purpose="ask",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     reg._release_driver_lock(r.registration_id)
     killed: list[str] = []
@@ -330,6 +332,7 @@ def test_abort_cleanup_owner_still_kills(
         purpose="ask",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     killed: list[str] = []
     monkeypatch.setattr(
@@ -355,6 +358,7 @@ def test_registration_owns_port_rejects_reassigned(
         holder="a",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert abort.registration_owns_port(r.registration_id, r.port)
     active = reg._load_active()

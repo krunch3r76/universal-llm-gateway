@@ -236,6 +236,7 @@ def test_dormant_relaunch_unsigned_account_raises_and_keeps_account_id(
             holder="cdp-tab-pool",
             launch_chrome=lambda _port, _profile: 1,
             is_listening=lambda _p: False,
+            job=None,
         )
 
     stored = json.loads((isolated_registry / "active.json").read_text(encoding="utf-8"))

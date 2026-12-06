@@ -407,6 +407,7 @@ def test_project_holder_non_enum_return_never_raises(
         parent_thread="88901",
         launch_chrome=lambda port, profile: 1,
         is_listening=lambda _p: False,
+        job=None,
     )
     rid = seat.registration_id
 

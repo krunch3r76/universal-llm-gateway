@@ -129,6 +129,7 @@ def test_restore_session_address_spelling_only_restores_canonical(
         purpose="operator-proxy",
         launch_chrome=lambda *_a, **_k: None,
         is_listening=lambda _p: False,
+        job=None,
     )
     rid = host.registration_id
     with reg._store.ports_lock():
@@ -162,6 +163,7 @@ async def test_ensure_cse_attached_does_not_skip_owner_with_www_stored(
         purpose="operator-proxy",
         launch_chrome=lambda *_a, **_k: None,
         is_listening=lambda _p: False,
+        job=None,
     )
     with reg._store.ports_lock():
         active = reg._store.load_active()
@@ -227,6 +229,7 @@ async def test_paste_verify_accepts_www_page_for_canonical_target(
         purpose="operator-proxy",
         launch_chrome=lambda *_a, **_k: None,
         is_listening=lambda _p: False,
+        job=None,
     )
     rid = "reg-pv"
     with reg._store.ports_lock():
@@ -298,6 +301,7 @@ async def test_reattach_teardown_skips_borrow_restore_when_inflight_match(
         purpose="operator-proxy",
         launch_chrome=lambda *_a, **_k: None,
         is_listening=lambda _p: False,
+        job=None,
     )
     rid = host.registration_id
     reg.bind_chat_url_only(rid, chat_url=_CSE)

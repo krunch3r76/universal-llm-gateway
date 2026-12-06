@@ -186,18 +186,21 @@ async def test_harvest_changes_no_registration_row(
             holder="free-host",
             launch_chrome=_noop_launch,
             is_listening=lambda _p: False,
+            job=None,
         )
     elif case_id == "dormant_seat":
         reg.register_lane(
             holder="free-host",
             launch_chrome=_noop_launch,
             is_listening=lambda _p: False,
+            job=None,
         )
         parked = reg.register_lane(
             holder="holder-parked",
             purpose="operator-proxy",
             launch_chrome=_noop_launch,
             is_listening=lambda _p: False,
+            job=None,
         )
         assert reg.bind_session_address(parked.registration_id, chat_url=U)
         reg._release_driver_lock(parked.registration_id)
@@ -210,6 +213,7 @@ async def test_harvest_changes_no_registration_row(
             holder="occupied-host",
             launch_chrome=_noop_launch,
             is_listening=lambda _p: False,
+            job=None,
         )
         assert reg.bind_session_address(host.registration_id, chat_url=OTHER_U)
         minted_released = 1
@@ -251,6 +255,7 @@ async def test_poll_recovery_changes_no_registration_row(
         holder="free-host",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     before_active = _active_snapshot()
     before_events = _registry_events(isolated_registry)
@@ -298,6 +303,7 @@ async def test_poll_recovery_label_read_failure_still_tears_down(
             holder="free-host",
             launch_chrome=_noop_launch,
             is_listening=lambda _p: False,
+            job=None,
         )
         minted_released = None
     else:
@@ -305,6 +311,7 @@ async def test_poll_recovery_label_read_failure_still_tears_down(
             holder="occupied-host",
             launch_chrome=_noop_launch,
             is_listening=lambda _p: False,
+            job=None,
         )
         assert reg.bind_session_address(host.registration_id, chat_url=OTHER_U)
         minted_released = 1
@@ -376,6 +383,7 @@ async def test_default_attach_still_binds_where_harvest_does_not(
         holder="free-host",
         launch_chrome=_noop_launch,
         is_listening=lambda _p: False,
+        job=None,
     )
     host_id = host.registration_id
     snap = copy.deepcopy(reg._store.load_active()[host_id])

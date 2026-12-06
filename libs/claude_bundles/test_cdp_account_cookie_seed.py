@@ -140,6 +140,7 @@ def test_register_lane_non_default_account_uses_persistent_suffix_and_retains_on
         account_id="account-2",
         launch=False,
         is_listening=lambda _p: False,
+        job=None,
     )
     assert r.profile_suffix == "account-2"
     assert r.account_id == "account-2"
@@ -295,6 +296,7 @@ def test_register_lane_profile_suffix_live_collision(
         account_id="account-2",
         launch=False,
         is_listening=lambda _p: False,
+        job=None,
     )
     with pytest.raises(RegistryError, match="already reserved"):
         reg.register_lane(
@@ -303,4 +305,5 @@ def test_register_lane_profile_suffix_live_collision(
             account_id="account-2",
             launch=False,
             is_listening=lambda _p: False,
+            job=None,
         )

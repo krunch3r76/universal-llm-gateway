@@ -822,16 +822,19 @@ def create_app(*, store: ExecutionStore | None = None) -> FastAPI:
                     continue
                 row_holder = str(row.get("holder") or "").strip() or submit_holder
                 reg_id = str(row.get("registration_id") or "")
-                seat = cdp_registry.reattach(reg_id, holder=row_holder)
+                # No execution owns this wake: the seat stays uncustodied (S-3).
+                seat = cdp_registry.reattach(reg_id, holder=row_holder, job=None)
                 return 200, {
                     "ok": True,
                     "registration_id": seat.registration_id,
                     "cdp_url": seat.cdp_url,
                     "reattached": True,
                 }
+            # No execution owns this mint: the seat stays uncustodied (S-3).
             minted = cdp_registry.register_lane(
                 holder=submit_holder,
                 purpose=purpose,
+                job=None,
             )
             return 200, {
                 "ok": True,

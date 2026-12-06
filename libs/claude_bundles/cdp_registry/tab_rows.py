@@ -342,6 +342,8 @@ def open_tab_row_for_ask(
                 mission_kind=None,
                 parent_thread=None,
                 account_id=resolved_account,
+                # A pool host is shared by every tab on it; no one execution owns it.
+                job=None,
             )
             minted = True
             _release_driver_lock(host_reg.registration_id)
