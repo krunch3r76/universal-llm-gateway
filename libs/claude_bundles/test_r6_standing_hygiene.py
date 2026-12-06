@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import copy
 import json
 import multiprocessing
@@ -11,6 +10,7 @@ import signal
 import subprocess
 import threading
 import time
+import types
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -44,6 +44,24 @@ pytestmark = pytest.mark.offline
 
 _NOW = 1_700_000_000.0
 _PROFILE_MARKER = b"hygiene-profile-marker"
+
+# Real signal and reap syscalls, bound at import. Collection imports this module
+# before any fixture runs, so these are the kernel entry points and not the
+# recorders that the autouse ``cdp_lane_signal_recorder`` fixture (conftest.py)
+# installs over ``os.kill`` / ``os.killpg`` for the length of each test.
+# ``Popen.kill`` and ``Process.kill`` look ``os.kill`` up at call time, so inside
+# a test they send nothing; only these saved references reach a child.
+_REAL_KILL = os.kill
+_REAL_WAITPID = os.waitpid
+if not isinstance(_REAL_KILL, types.BuiltinFunctionType) or not isinstance(
+    _REAL_WAITPID, types.BuiltinFunctionType
+):
+    raise RuntimeError(
+        "test_r6_standing_hygiene was imported while os.kill or os.waitpid was "
+        "patched; supervised children could not be stopped or reaped"
+    )
+# Reaping a SIGKILLed child takes milliseconds. Reaching this bound is a failure.
+_REAP_TIMEOUT_S = 10.0
 
 
 def _custody(**overrides: Any) -> dict[str, Any]:
@@ -185,13 +203,27 @@ def _spawn_sleep_child() -> subprocess.Popen[str]:
     )
 
 
-def _stop_child(child: subprocess.Popen[str]) -> None:
-    if child.poll() is not None:
-        return
-    with contextlib.suppress(ProcessLookupError):
-        os.kill(child.pid, signal.SIGKILL)
-    with contextlib.suppress(subprocess.TimeoutExpired):
-        child.wait(timeout=2)
+def _stop_child(*children: subprocess.Popen[str]) -> None:
+    """SIGKILL each supervised child and witness its exit through ``wait``.
+
+    The signal goes through the real ``os.kill`` saved at import, because the
+    autouse recorder swallows ``os.kill`` inside a test. A child that ``poll``
+    reports running has not been reaped, so its pid is still ours and cannot
+    have been reused. Every running child is signalled before any is waited on,
+    so a failure on one never leaves another running. A child that does not
+    exit, or exits for any reason other than this SIGKILL, fails the test.
+    """
+    running = [child for child in children if child.poll() is None]
+    for child in running:
+        _REAL_KILL(child.pid, signal.SIGKILL)
+    assert os.waitpid is _REAL_WAITPID, "os.waitpid is patched; exit cannot be witnessed"
+    for child in running:
+        child.wait(timeout=_REAP_TIMEOUT_S)
+        assert child.returncode == -signal.SIGKILL, (
+            f"child {child.pid} was not reaped by SIGKILL: returncode={child.returncode}"
+        )
+    for child in children:
+        assert child.returncode is not None, f"child {child.pid} was not reaped"
 
 
 def _protected_host_row(
@@ -706,8 +738,7 @@ def test_post_drain_reapers_preserve_exact_child(
             ]
             assert stale_lines
     finally:
-        _stop_child(child_prot)
-        _stop_child(child_ctrl)
+        _stop_child(child_prot, child_ctrl)
 
 
 def test_standing_drain_preserves_protected_rows(
