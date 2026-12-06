@@ -205,6 +205,12 @@ def _code_surface_check_effort(
     return sealed_ask_default_effort(menu_family)
 
 
+def _code_surface_label_unreadable(label: str | None) -> bool:
+    """True when a /code label is empty or the compose ``unknown`` sentinel."""
+    text = (label or "").strip()
+    return not text or text.lower() == "unknown"
+
+
 def _assert_code_surface_model_before_send(
     requested: str, model_info: dict[str, Any]
 ) -> None:
@@ -1457,10 +1463,27 @@ async def _apply_code_surface_model_picker(
                 effort_body = await close_menus_on_failure(page, effort_body)
             return await _code_surface_failure_evidence(page, effort_body, effort_poll)
     # Menus are closed. Read the control's aria-label back and report the
-    # parsed ``Model: {family} {effort}``; it is not a gate here (the pre-send
-    # ``_assert_code_surface_model_before_send`` still fails closed).
+    # parsed ``Model: {family} {effort}``. An unreadable (empty or ``unknown``)
+    # readback fails closed here, since the pre-send assert defers on it; a
+    # readable mismatch is reported and fails at
+    # ``_assert_code_surface_model_before_send``.
     verdict = await poll_label(page, read=_read_label, accept=_label_ok)
     readback_label = verdict.label or await _code_surface_chip(page)
+    if not verdict.ok and _code_surface_label_unreadable(readback_label):
+        return await _code_surface_failure_evidence(
+            page,
+            await close_menus_on_failure(
+                page,
+                {
+                    "ok": False,
+                    "step": "code_surface_model_pick_unverified",
+                    "requested": verify_req,
+                    "before": before,
+                    "after": readback_label,
+                },
+            ),
+            verdict.poll,
+        )
     return {
         "ok": True,
         "step": "code_surface_model_picked",
@@ -1675,6 +1698,21 @@ async def project_ask_on_page(
                 delete_after=None,
                 error=f"model select failed: {model_info}",
             )
+        if model_info.get("step") == "code_surface_page_model":
+            try:
+                _assert_code_surface_model_before_send(model, model_info)
+            except RuntimeError as exc:
+                return ProjectAskResult(
+                    ok=False,
+                    body="",
+                    url=page.url,
+                    project_uuid=project_uuid,
+                    project_url=dest,
+                    model=model_info,
+                    body_len=0,
+                    delete_after=None,
+                    error=str(exc),
+                )
         probe = ReplyAnchor(anchor_marker(prompt))
         anchor = probe.after(
             await harvest_assistant(page, min_msg_chars=10, anchor=probe)

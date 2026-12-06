@@ -1221,6 +1221,22 @@ async def _b1_code_effort_menu_failed(close: AsyncMock) -> dict:
     )
 
 
+async def _b1_code_verdict_unverified(close: AsyncMock) -> dict:
+    # Mechanical pick and effort succeed; the final readback is unreadable.
+    return await _run_code(
+        _code_patches(
+            close,
+            rows=["Sonnet 5.5"],
+            labels=[
+                _label(True, "Model: Sonnet 5.5 High"),
+                _label(False, ""),
+            ],
+            set_effort=AsyncMock(return_value=(True, None)),
+        ),
+        "sonnet-5.5-medium",
+    )
+
+
 async def _b1_chat_effort_settle(close: AsyncMock) -> dict:
     with (
         patch("claude_bundles.chat_picker_poll.close_menus_step", new=close),
@@ -1265,12 +1281,14 @@ async def _b1_chat_effort_settle(close: AsyncMock) -> dict:
         (_b1_code_not_in_menu, "code_surface_model_not_in_menu"),
         (_b1_code_pick_unverified, "code_surface_model_pick_unverified"),
         (_b1_code_effort_menu_failed, "code_surface_effort_menu_failed"),
+        (_b1_code_verdict_unverified, "code_surface_model_pick_unverified"),
         (_b1_chat_effort_settle, "select_no_attest"),
     ],
     ids=[
         "code_not_in_menu",
         "code_pick_unverified",
         "code_effort_menu_failed",
+        "code_verdict_unverified",
         "chat_effort_settle_not_ok",
     ],
 )
@@ -1289,6 +1307,83 @@ async def test_picker_failure_paths_report_menu_close_result(
         assert "menu_close_error" not in result
     else:
         assert result["menu_close_error"] == _CLOSE_ERROR
+
+
+@pytest.mark.parametrize("readback", ["", "unknown"], ids=["empty", "unknown"])
+@pytest.mark.asyncio
+async def test_code_surface_unreadable_readback_fails_pick_closed(
+    readback: str,
+) -> None:
+    """B4: an unreadable label after a mechanical pick fails closed at the pick."""
+    close = _fake_close(True)
+    result = await _run_code(
+        _code_patches(
+            close,
+            rows=["Sonnet 5.5"],
+            labels=[
+                _label(True, "Model: Sonnet 5.5 High"),
+                _label(False, readback),
+            ],
+            set_effort=AsyncMock(return_value=(True, None)),
+        ),
+        "sonnet-5.5-medium",
+    )
+    assert result["ok"] is False
+    assert result["step"] == "code_surface_model_pick_unverified"
+    assert result["after"] == readback
+
+
+@pytest.mark.asyncio
+async def test_code_surface_stale_readable_label_fails_closed_at_assert() -> None:
+    """B3: a readable stale label passes the pick, then fails the pre-send assert."""
+    from claude_bundles.project_ask import _assert_code_surface_model_before_send
+
+    close = _fake_close(True)
+    pick = await _run_code(
+        _code_patches(
+            close,
+            rows=["Sonnet 5.5"],
+            labels=[
+                _label(True, "Model: Sonnet 5.5 High"),
+                _label(False, "Model: Sonnet 5.5 High"),
+            ],
+            set_effort=AsyncMock(return_value=(True, None)),
+        ),
+        "sonnet-5.5-medium",
+    )
+    assert pick["ok"] is True
+    assert pick["readback_ok"] is False
+    label = pick["current_model"]
+    with pytest.raises(RuntimeError, match="model attestation mismatch"):
+        _assert_code_surface_model_before_send(
+            "sonnet-5.5-medium",
+            {
+                "step": "code_surface_page_model",
+                "model_ran": label,
+                "current_model": label,
+            },
+        )
+
+
+@pytest.mark.asyncio
+async def test_code_surface_matching_readback_passes_pick() -> None:
+    """B4: a readable, matching label still passes the pick."""
+    close = _fake_close(True)
+    result = await _run_code(
+        _code_patches(
+            close,
+            rows=["Sonnet 5.5"],
+            labels=[
+                _label(True, "Model: Sonnet 5.5 Medium"),
+                _label(True, "Model: Sonnet 5.5 Medium"),
+            ],
+            set_effort=AsyncMock(return_value=(True, None)),
+        ),
+        "sonnet-5.5-medium",
+    )
+    assert result["ok"] is True
+    assert result["step"] == "code_surface_model_picked"
+    assert result["readback_ok"] is True
 
 
 @pytest.mark.asyncio

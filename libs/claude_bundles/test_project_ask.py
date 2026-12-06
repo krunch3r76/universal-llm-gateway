@@ -546,6 +546,54 @@ async def test_project_ask_on_page_harvest_incomplete_preserves_body() -> None:
     assert "timed out incomplete" in (result.error or "")
 
 
+@pytest.mark.parametrize("field", ["current_model", "model_ran"])
+@pytest.mark.asyncio
+async def test_project_ask_on_page_code_model_mismatch_fails_before_send_prompt(
+    field: str,
+) -> None:
+    """B2: /code mismatch on the on_page entry fails before send_prompt."""
+    page = AsyncMock()
+    page.url = "https://claude.ai/code"
+    model_info = {
+        "ok": True,
+        "step": "code_surface_page_model",
+        field: "Model: Opus 5.5 Medium",
+    }
+    send_prompt = AsyncMock()
+    wait_reply = AsyncMock()
+
+    with (
+        patch(
+            "claude_bundles.project_ask._compose_model_selected",
+            new=AsyncMock(return_value=model_info),
+        ),
+        patch(
+            "claude_bundles.project_ask.harvest_assistant",
+            new=AsyncMock(return_value={"count": 0}),
+        ),
+        patch("claude_bundles.project_ask.send_prompt", new=send_prompt),
+        patch("claude_bundles.project_ask.wait_assistant_reply", new=wait_reply),
+    ):
+        result = await project_ask_on_page(
+            page,
+            "diagnose only",
+            project_uuid="019f6917-2ab2-772c-a1ec-f88434b08e32",
+            model="sonnet-5-5",
+            delete_after=False,
+            claude_surface="code",
+        )
+
+    send_prompt.assert_not_awaited()
+    wait_reply.assert_not_awaited()
+    assert result.ok is False
+    assert result.body == ""
+    assert result.body_len == 0
+    assert result.delete_after is None
+    assert result.model == model_info
+    assert "model attestation mismatch" in (result.error or "")
+    assert "sonnet-5.5" in (result.error or "")
+
+
 @pytest.mark.asyncio
 async def test_send_prompt_induction_fires_for_review_floor() -> None:
     """Marked review prompt submits Use-lines and the packet in one message."""
@@ -1135,7 +1183,8 @@ async def test_compose_model_selected_code_page_url_guard(
 
 @pytest.mark.asyncio
 async def test_post_submit_attest_miss_still_harvests_archives_and_deletes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """T-R1: attest miss after submit → ok harvest, archive, delete — no receipt terminal."""
     from claude_bundles.cowork_skill_delivery import SkillDeliveryError
@@ -1174,7 +1223,9 @@ async def test_post_submit_attest_miss_still_harvests_archives_and_deletes(
         ),
         patch(
             "claude_bundles.skill_induction_panel.wait_for_induction_panel",
-            new=AsyncMock(return_value=type("P", (), {"skills": ["reasoning-posture"]})()),
+            new=AsyncMock(
+                return_value=type("P", (), {"skills": ["reasoning-posture"]})()
+            ),
         ),
         patch(
             "claude_bundles.cowork_skill_delivery.attest_delivery_channels",
