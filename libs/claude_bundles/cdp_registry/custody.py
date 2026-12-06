@@ -119,7 +119,7 @@ def _valid_schema1_custody(
     if not _valid_nullable_proof_fields(custody):
         return False
     state = custody["custody_state"]
-    if state not in _CUSTODY_STATES:
+    if not isinstance(state, str) or state not in _CUSTODY_STATES:
         return False
     return True
 
@@ -148,6 +148,9 @@ def _verified_exit_matches(
     return exit_pid == row_pid and exit_ticks == row_ticks
 
 
+_MISSING_READINESS = object()
+
+
 def custody_decision(row: Mapping[str, Any]) -> CustodyDecision:
     """Evaluate C0 protection for one registry row (pure, no I/O).
 
@@ -156,7 +159,9 @@ def custody_decision(row: Mapping[str, Any]) -> CustodyDecision:
     """
     registration_id = _registration_id_from_row(row)
     readiness = row.get("registration_readiness", _MISSING_READINESS)
-    readiness_unknown = readiness is not _MISSING_READINESS and readiness not in _READINESS_VALUES
+    readiness_unknown = readiness is not _MISSING_READINESS and (
+        not isinstance(readiness, str) or readiness not in _READINESS_VALUES
+    )
 
     custody = row.get("custody")
 
@@ -174,7 +179,7 @@ def custody_decision(row: Mapping[str, Any]) -> CustodyDecision:
             return CustodyDecision(False, "verified_exit", registration_id)
         return CustodyDecision(True, "exit_unverified", registration_id)
 
-    if readiness in ("pending", "paused"):
+    if isinstance(readiness, str) and readiness in ("pending", "paused"):
         return CustodyDecision(True, "registration_unresolved", registration_id)
 
     if custody is not None and _valid_schema1_custody(custody, registration_id):
@@ -187,16 +192,13 @@ def custody_decision(row: Mapping[str, Any]) -> CustodyDecision:
     return CustodyDecision(False, "unprotected", registration_id)
 
 
-_MISSING_READINESS = object()
-
-
-class RegistrationPaused(ProtocolError):  # noqa: N818 — spec-bound V6 pause name (Q3)
+class RegistrationPaused(ProtocolError):  # noqa: N818
     """Typed 409 refusal when a registry row is protected by C0 (ruling Q3)."""
 
     def __init__(self, *, registration_id: str, reason: str) -> None:
-        if not registration_id:
-            raise ValueError("registration_id must be non-empty")
-        if reason not in _RETAIN_REASONS:
+        if not isinstance(registration_id, str) or not registration_id:
+            raise ValueError("registration_id must be a non-empty string")
+        if not isinstance(reason, str) or reason not in _RETAIN_REASONS:
             raise ValueError(f"reason must be a retain reason, got {reason!r}")
         retryable = reason in _RETRYABLE_REASONS
         super().__init__(

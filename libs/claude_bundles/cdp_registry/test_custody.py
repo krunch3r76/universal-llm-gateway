@@ -88,7 +88,23 @@ def _decide(row: dict[str, Any]) -> CustodyDecision:
             _row(custody=_custody(custody_state="bogus")),
             (True, "state_unreadable", "r-1"),
         ),
+        (
+            _row(custody=_custody(custody_state=["owned"])),
+            (True, "state_unreadable", "r-1"),
+        ),
+        (
+            _row(custody=_custody(custody_state={})),
+            (True, "state_unreadable", "r-1"),
+        ),
         (_row(registration_readiness="stale"), (True, "state_unreadable", "r-1")),
+        (
+            _row(registration_readiness=["ready"]),
+            (True, "state_unreadable", "r-1"),
+        ),
+        (
+            _row(registration_readiness={}),
+            (True, "state_unreadable", "r-1"),
+        ),
         (
             _row(registration_readiness="paused"),
             (True, "registration_unresolved", "r-1"),
@@ -99,7 +115,7 @@ def _decide(row: dict[str, Any]) -> CustodyDecision:
         ),
         ({}, (False, "unprotected", None)),
         (
-            _row(host_registration_id="tab-1"),
+            {"registration_id": "r-1", "host_registration_id": "tab-1"},
             (False, "unprotected", "r-1"),
         ),
         # Rule 6 / 7 combinations
