@@ -468,7 +468,12 @@ def verified_stop(
     proc_root: Path | None = None,
     signal_child: Callable[[int], None] | None = None,
 ) -> str:
-    """Stop Chrome only when row identity matches live process; else refuse."""
+    """Stop Chrome when row identity matches live process; else refuse.
+
+    Returns ``legacy`` (port kill, null ticks), ``refused`` (identity/signal guard),
+    or ``stopped`` (TERM then KILL via ``owned_process_group``). Scoped
+    ``cdp-host-*`` rows use the same group stop as other verified rows.
+    """
     import logging
     import os
 
@@ -506,9 +511,6 @@ def verified_stop(
             row.get("registration_id"),
         )
         return "refused"
-    scope = row.get("scope_unit") or live.get("scope_unit") or ""
-    if scope.startswith("cdp-host-"):
-        return "signals_only"
     killer = _resolve_signal_child(signal_child)
     try:
         killer(int(pid))
