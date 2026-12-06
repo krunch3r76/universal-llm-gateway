@@ -15,14 +15,31 @@ from cursor_bridge.molten_hop_model import validate_hop_model_effort
 from cursor_bridge.molten_tab_probe import probe_routed_turn
 from cursor_bridge.molten_tab_send import (
     _append_routing_line,
+    map_send_outcome_from_confirm,
     send_with_model,
+)
+
+_READ_BACK_EVIDENCE_KEYS = frozenset(
+    {
+        "selector",
+        "baseline_generation_id",
+        "binding_basis",
+        "probe_step",
+        "probe_evidence",
+        "reason",
+        "error",
+        "confirm",
+    }
 )
 
 _SESSION = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
 _GEN_OLD = "11111111-1111-1111-1111-111111111111"
 _GEN_NEW = "22222222-2222-2222-2222-222222222222"
+_GEN_BASELINE = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+_GEN_OURS = "cccccccc-cccc-cccc-cccc-cccccccccccc"
 _MODEL_CATALOG = "grok-4.7-high-fast"
 _MODEL_LOG = "grok-4.7"
+_MODEL_INTERLOPER = "claude-sonnet-5-5"
 _MSG = "Hello molten tab send probe"
 _MSG_MID = "prefix body suffix needle territory"
 
@@ -92,6 +109,49 @@ def _ok_eval(
     return _eval
 
 
+def _wrap_latest_request_id(
+    inner: Any,
+    *,
+    baseline_id: Any = _GEN_BASELINE,
+    post_turn_id: Any = _GEN_NEW,
+) -> Any:
+    """Dispatch ``latestRequestId`` JS before/after send; other expressions to ``inner``."""
+    lri_calls = {"n": 0}
+
+    def _eval(expr: str) -> dict[str, Any]:
+        if "latestRequestId" in expr:
+            lri_calls["n"] += 1
+            if lri_calls["n"] == 1:
+                if isinstance(baseline_id, dict):
+                    return baseline_id
+                if baseline_id is None:
+                    return {"ok": False, "reason": "no_baseline"}
+                return {"ok": True, "requestId": baseline_id}
+            if isinstance(post_turn_id, dict):
+                return post_turn_id
+            if post_turn_id is None:
+                return {"ok": False, "reason": "no_post"}
+            return {"ok": True, "requestId": post_turn_id}
+        return inner(expr)
+
+    return _eval
+
+
+def _routing_line(
+    path: Path,
+    *,
+    generation_id: str,
+    model_id: str,
+    session_id: str = _SESSION,
+) -> None:
+    _append_routing_line(
+        path,
+        session_id=session_id,
+        generation_id=generation_id,
+        model_id=model_id,
+    )
+
+
 def _preexisting_latest_log(path: Path) -> None:
     payload = json.dumps(
         {
@@ -108,12 +168,20 @@ def _preexisting_latest_log(path: Path) -> None:
     path.write_text(f"{_ROUTING_MARKER} {payload}\n", encoding="utf-8")
 
 
-def _turn_sent_via_log(tmp_path: Path) -> tuple[Path, Any]:
+def _turn_sent_via_log(
+    tmp_path: Path,
+    *,
+    baseline_id: Any = _GEN_BASELINE,
+    post_turn_id: Any = _GEN_NEW,
+    append: tuple[str, str, str] | None = None,
+) -> tuple[Path, Any]:
     log = tmp_path / "daemon.log"
     log.write_text("", encoding="utf-8")
-    ev = _ok_eval(
-        log_path=log,
-        append=(_SESSION, _GEN_NEW, _MODEL_LOG),
+    if append is None:
+        append = (_SESSION, _GEN_NEW, _MODEL_CATALOG)
+    inner = _ok_eval(log_path=log, append=append)
+    ev = _wrap_latest_request_id(
+        inner, baseline_id=baseline_id, post_turn_id=post_turn_id
     )
     return log, ev
 
@@ -284,7 +352,7 @@ def test_empty_message_id_is_treated_as_none(tmp_path: Path) -> None:
 
 
 def test_daemon_log_str_is_converted(tmp_path: Path) -> None:
-    log, ev = _turn_sent_via_log(tmp_path)
+    log, ev = _turn_sent_via_log(tmp_path, post_turn_id=_GEN_NEW)
     out = send_with_model(
         _SESSION,
         _MSG,
@@ -424,7 +492,11 @@ def test_delivery_field_per_step(tmp_path: Path) -> None:
                 "session_id": _SESSION,
                 "text": _MSG,
                 "model": _MODEL_CATALOG,
-                "evaluate_js": _ok_eval(),
+                "evaluate_js": _wrap_latest_request_id(
+                    _ok_eval(),
+                    baseline_id=_GEN_BASELINE,
+                    post_turn_id=_GEN_BASELINE,
+                ),
                 "catalog": _CATALOG,
                 "daemon_log": log_preexisting,
             },
@@ -541,99 +613,79 @@ def _assert_no_baseline_read_back_unavailable(out: dict[str, Any]) -> None:
     assert out["observed"]["routed_model"] is None
     assert out["observed"]["generation_id"] is None
     assert out["observed"]["match"] == "unknown"
-    assert out["evidence"]["read_back"]["binding_basis"] == "no_baseline"
+    assert out["evidence"]["read_back"]["binding_basis"] == "unconfirmed_no_baseline"
     assert out["evidence"]["read_back"]["reason"] == "no_baseline"
+    assert out["evidence"]["read_back"]["probe_step"] is None
 
 
 def test_no_baseline_unavailable_when_after_probe_reads_row(tmp_path: Path) -> None:
-    import cursor_bridge.molten_tab_send as mod
-
-    log, ev = _turn_sent_via_log(tmp_path)
-    real_probe = mod.probe_routed_turn
-    calls = {"n": 0}
-
-    def _probe(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return {
-                "ok": False,
-                "step": "daemon_log_missing",
-                "observed": {},
-                "evidence": {"daemon_log": None, "error": None},
-            }
-        return real_probe(*args, **kwargs)
-
-    with patch.object(mod, "probe_routed_turn", side_effect=_probe):
-        out = send_with_model(
-            _SESSION,
-            _MSG,
-            _MODEL_CATALOG,
-            evaluate_js=ev,
-            catalog=_CATALOG,
-            daemon_log=log,
-        )
+    log, ev = _turn_sent_via_log(
+        tmp_path,
+        baseline_id=None,
+        post_turn_id=_GEN_NEW,
+    )
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
     _assert_no_baseline_read_back_unavailable(out)
-    assert out["evidence"]["read_back"]["probe_step"] == "routed_turn_read"
 
 
 def test_no_baseline_unavailable_when_after_probe_reads_no_row(
     tmp_path: Path,
 ) -> None:
-    import cursor_bridge.molten_tab_send as mod
-
     log = tmp_path / "daemon.log"
     log.write_text("", encoding="utf-8")
-    calls = {"n": 0}
-    real_probe = mod.probe_routed_turn
-
-    def _probe(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return {
-                "ok": False,
-                "step": "daemon_log_missing",
-                "observed": {},
-                "evidence": {"daemon_log": None, "error": None},
-            }
-        return real_probe(*args, **kwargs)
-
-    with patch.object(mod, "probe_routed_turn", side_effect=_probe):
-        out = send_with_model(
-            _SESSION,
-            _MSG,
-            _MODEL_CATALOG,
-            evaluate_js=_ok_eval(),
-            catalog=_CATALOG,
-            daemon_log=log,
-        )
+    ev = _wrap_latest_request_id(_ok_eval(), baseline_id=None, post_turn_id=_GEN_NEW)
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
     _assert_no_baseline_read_back_unavailable(out)
-    assert out["evidence"]["read_back"]["probe_step"] == "no_routing_line"
+    assert out["evidence"]["read_back"]["probe_evidence"] is None
 
 
 def test_read_back_ignores_preexisting_latest_row(tmp_path: Path) -> None:
     fixture = tmp_path / "daemon.log"
     _preexisting_latest_log(fixture)
+    ev = _wrap_latest_request_id(
+        _ok_eval(),
+        baseline_id=_GEN_BASELINE,
+        post_turn_id=_GEN_OURS,
+    )
     out = send_with_model(
         _SESSION,
         _MSG,
         _MODEL_CATALOG,
-        evaluate_js=_ok_eval(),
+        evaluate_js=ev,
         catalog=_CATALOG,
         daemon_log=fixture,
     )
     assert out["step"] == "read_back_unavailable"
-    assert out["evidence"]["read_back"]["reason"] == "no_new_routing_row"
+    assert out["evidence"]["read_back"]["binding_basis"] == "unconfirmed_id_absent"
     assert out["observed"]["match"] == "unknown"
     assert out["observed"]["routed_model"] is None
     assert out["observed"]["routed_model"] != _MODEL_LOG
 
 
 def test_read_back_binds_new_row(tmp_path: Path) -> None:
-    log, ev = _turn_sent_via_log(tmp_path)
+    log, ev = _turn_sent_via_log(
+        tmp_path,
+        append=(_SESSION, _GEN_NEW, _MODEL_INTERLOPER),
+        post_turn_id=_GEN_NEW,
+    )
     out = send_with_model(
         _SESSION,
         _MSG,
-        _MODEL_CATALOG,
+        "grok-4.7",
         evaluate_js=ev,
         catalog=_CATALOG,
         daemon_log=log,
@@ -644,11 +696,10 @@ def test_read_back_binds_new_row(tmp_path: Path) -> None:
 
 
 def test_match_when_routed_model_equals_requested(tmp_path: Path) -> None:
-    log = tmp_path / "daemon.log"
-    log.write_text("", encoding="utf-8")
-    ev = _ok_eval(
-        log_path=log,
+    log, ev = _turn_sent_via_log(
+        tmp_path,
         append=(_SESSION, _GEN_NEW, _MODEL_CATALOG),
+        post_turn_id=_GEN_NEW,
     )
     out = send_with_model(
         _SESSION,
@@ -662,34 +713,29 @@ def test_match_when_routed_model_equals_requested(tmp_path: Path) -> None:
 
 
 def test_mismatch_is_reported_not_raised(tmp_path: Path) -> None:
-    calls = {"eval": 0, "probe": 0}
-    import cursor_bridge.molten_tab_send as mod
-
-    log, base_ev = _turn_sent_via_log(tmp_path)
-    real_probe = mod.probe_routed_turn
-
-    def _counting_probe(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        calls["probe"] += 1
-        return real_probe(*args, **kwargs)
+    calls = {"eval": 0}
+    log, base_ev = _turn_sent_via_log(
+        tmp_path,
+        append=(_SESSION, _GEN_NEW, _MODEL_INTERLOPER),
+        post_turn_id=_GEN_NEW,
+    )
 
     def _eval(expr: str) -> dict[str, Any]:
         calls["eval"] += 1
         return base_ev(expr)
 
-    with patch.object(mod, "probe_routed_turn", side_effect=_counting_probe):
-        out = send_with_model(
-            _SESSION,
-            _MSG,
-            _MODEL_CATALOG,
-            evaluate_js=_eval,
-            catalog=_CATALOG,
-            daemon_log=log,
-        )
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        "grok-4.7",
+        evaluate_js=_eval,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
     assert out["ok"] is True
     assert out["step"] == "turn_sent"
     assert out["observed"]["match"] == "mismatch"
-    assert calls["eval"] == 1
-    assert calls["probe"] <= 2
+    assert calls["eval"] == 3
     assert out["end_state"]["attempts"] == 1
 
 
@@ -698,10 +744,11 @@ def test_read_back_false_skips_probe(
 ) -> None:
     import cursor_bridge.molten_tab_send as mod
 
-    def _forbidden(*_a: Any, **_k: Any) -> dict[str, Any]:
-        raise AssertionError("probe must not run")
+    def _forbidden(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError("read-back join must not run")
 
-    monkeypatch.setattr(mod, "probe_routed_turn", _forbidden)
+    monkeypatch.setattr(mod, "read_latest_request_id", _forbidden)
+    monkeypatch.setattr(mod, "confirm_routed_model", _forbidden)
     out = send_with_model(
         _SESSION,
         _MSG,
@@ -715,23 +762,23 @@ def test_read_back_false_skips_probe(
 
 
 def test_probe_non_ok_step_is_carried_in_evidence(tmp_path: Path) -> None:
-    log = tmp_path / "daemon.log"
-    log.write_text("noise only\n", encoding="utf-8")
+    log, ev = _turn_sent_via_log(
+        tmp_path,
+        append=(_SESSION, _GEN_NEW, _MODEL_INTERLOPER),
+        post_turn_id=_GEN_NEW,
+    )
     out = send_with_model(
         _SESSION,
         _MSG,
-        _MODEL_CATALOG,
-        evaluate_js=_ok_eval(
-            log_path=log,
-            append=(_SESSION, _GEN_NEW, _MODEL_LOG),
-        ),
+        "grok-4.7",
+        evaluate_js=ev,
         catalog=_CATALOG,
         daemon_log=log,
     )
     assert out["step"] == "turn_sent"
     rb = out["evidence"]["read_back"]
-    assert rb["probe_step"] == "routed_turn_read"
-    assert rb["binding_basis"] in {"no_routing_line", "routed_turn_read"}
+    assert rb["probe_step"] is None
+    assert rb["binding_basis"] == "confirmed_mismatch"
 
 
 def test_exception_in_match_computation_keeps_turn_sent(
@@ -740,43 +787,22 @@ def test_exception_in_match_computation_keeps_turn_sent(
     import cursor_bridge.molten_tab_send as mod
 
     log, ev = _turn_sent_via_log(tmp_path)
-    real = mod.probe_routed_turn
 
-    def _probe(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        result = real(*args, **kwargs)
-        if result.get("step") == "routed_turn_read":
-            obs = dict(result["observed"])
-            obs["model"] = _RaisingEq("grok")
-            result = dict(result)
-            result["observed"] = obs
-        return result
+    def _boom(*_a: Any, **_k: Any) -> dict[str, Any]:
+        raise RuntimeError("confirm broke")
 
-    calls = {"eval": 0}
-
-    def _eval(expr: str) -> dict[str, Any]:
-        calls["eval"] += 1
-        return ev(expr)
-
-    with patch.object(mod, "probe_routed_turn", side_effect=_probe):
-        out = send_with_model(
-            _SESSION,
-            _MSG,
-            _MODEL_CATALOG,
-            evaluate_js=_eval,
-            catalog=_CATALOG,
-            daemon_log=log,
-        )
+    monkeypatch.setattr(mod, "confirm_routed_model", _boom)
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
     assert out["ok"] is True
     assert out["step"] == "read_back_unavailable"
     assert out["observed"]["match"] == "unknown"
-    assert calls["eval"] == 1
-
-
-class _RaisingEq(str):
-    def __eq__(self, other: object) -> bool:
-        raise RuntimeError("eq broke")
-
-    __hash__ = str.__hash__
 
 
 def test_invalid_model_id_lists_allowed_ids() -> None:
@@ -947,16 +973,10 @@ def test_internal_error_after_send_reports_delivery(
 
     log, ev = _turn_sent_via_log(tmp_path)
 
-    calls = {"n": 0}
-    real_probe = mod.probe_routed_turn
-
     def _boom(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return real_probe(*args, **kwargs)
-        raise RuntimeError("probe died")
+        raise RuntimeError("confirm died")
 
-    monkeypatch.setattr(mod, "probe_routed_turn", _boom)
+    monkeypatch.setattr(mod, "confirm_routed_model", _boom)
     out = send_with_model(
         _SESSION,
         _MSG,
@@ -1089,7 +1109,11 @@ def test_no_message_text_in_any_envelope(tmp_path: Path) -> None:
             _SESSION,
             mid_secret,
             _MODEL_CATALOG,
-            evaluate_js=_ok_eval(),
+            evaluate_js=_wrap_latest_request_id(
+                _ok_eval(),
+                baseline_id=_GEN_BASELINE,
+                post_turn_id=_GEN_BASELINE,
+            ),
             catalog=_CATALOG,
             daemon_log=pre_log,
         )
@@ -1097,16 +1121,10 @@ def test_no_message_text_in_any_envelope(tmp_path: Path) -> None:
 
     import cursor_bridge.molten_tab_send as mod
 
-    probe_calls = {"n": 0}
-    real_probe = mod.probe_routed_turn
-
-    def _probe_fail(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        probe_calls["n"] += 1
-        if probe_calls["n"] == 1:
-            return real_probe(*args, **kwargs)
+    def _confirm_fail(*_a: Any, **_k: Any) -> dict[str, Any]:
         raise RuntimeError(mid_secret)
 
-    with patch.object(mod, "probe_routed_turn", side_effect=_probe_fail):
+    with patch.object(mod, "confirm_routed_model", side_effect=_confirm_fail):
         cases.append(
             send_with_model(
                 _SESSION,
@@ -1296,7 +1314,11 @@ def test_escaped_message_text_is_redacted(as_dict: bool) -> None:
 def test_read_back_binds_new_row_over_existing_baseline(tmp_path: Path) -> None:
     log = tmp_path / "daemon.log"
     _preexisting_latest_log(log)
-    ev = _ok_eval(log_path=log, append=(_SESSION, _GEN_NEW, _MODEL_CATALOG))
+    ev = _wrap_latest_request_id(
+        _ok_eval(log_path=log, append=(_SESSION, _GEN_NEW, _MODEL_CATALOG)),
+        baseline_id=_GEN_BASELINE,
+        post_turn_id=_GEN_NEW,
+    )
     out = send_with_model(
         _SESSION,
         _MSG,
@@ -1310,8 +1332,9 @@ def test_read_back_binds_new_row_over_existing_baseline(tmp_path: Path) -> None:
     assert out["observed"]["routed_model"] == _MODEL_CATALOG
     assert out["observed"]["match"] == "match"
     rb = out["evidence"]["read_back"]
-    assert rb["binding_basis"] == "routed_turn_read"
-    assert rb["baseline_generation_id"] == _GEN_OLD
+    assert rb["binding_basis"] == "confirmed_match"
+    assert rb["baseline_generation_id"] == _GEN_BASELINE
+    assert rb["selector"] == {"generation_id": _GEN_NEW}
 
 
 def test_read_back_exception_records_error_and_basis(
@@ -1321,21 +1344,17 @@ def test_read_back_exception_records_error_and_basis(
 
     log = tmp_path / "daemon.log"
     _preexisting_latest_log(log)
-    real_probe = mod.probe_routed_turn
-    calls = {"n": 0}
 
-    def _probe(*args: Any, **kwargs: Any) -> dict[str, Any]:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            return real_probe(*args, **kwargs)
-        raise RuntimeError("probe died")
+    def _confirm_boom(*_a: Any, **_k: Any) -> dict[str, Any]:
+        raise RuntimeError("confirm died")
 
-    monkeypatch.setattr(mod, "probe_routed_turn", _probe)
+    monkeypatch.setattr(mod, "confirm_routed_model", _confirm_boom)
+    ev = _wrap_latest_request_id(_ok_eval(), baseline_id=_GEN_BASELINE, post_turn_id=_GEN_OLD)
     out = send_with_model(
         _SESSION,
         _MSG,
         _MODEL_CATALOG,
-        evaluate_js=_ok_eval(),
+        evaluate_js=ev,
         catalog=_CATALOG,
         daemon_log=log,
     )
@@ -1344,6 +1363,342 @@ def test_read_back_exception_records_error_and_basis(
     rb = out["evidence"]["read_back"]
     assert rb["reason"] == "internal_error"
     assert rb["error"]["type"] == "RuntimeError"
-    assert rb["binding_basis"] == "routed_turn_read"
-    assert rb["baseline_generation_id"] == _GEN_OLD
+    assert rb.get("baseline_generation_id") == _GEN_BASELINE
     json.dumps(out)
+
+
+# --- Acceptance criteria B1–B15 (increment 1c) ---
+
+_CONFIRM_STEP_EXPECTATIONS: list[tuple[str, str, str]] = [
+    ("confirmed_match", "match", "turn_sent"),
+    ("confirmed_mismatch", "mismatch", "turn_sent"),
+    ("unconfirmed_stale_id", "unknown", "read_back_unavailable"),
+    ("unconfirmed_no_baseline", "unknown", "read_back_unavailable"),
+    ("unconfirmed_id_absent", "unknown", "read_back_unavailable"),
+    ("unconfirmed_no_id", "unknown", "read_back_unavailable"),
+    ("unconfirmed_unknown_decoration", "unknown", "read_back_unavailable"),
+    ("invalid_session_id", "unknown", "read_back_unavailable"),
+    ("invalid_model_id", "unknown", "read_back_unavailable"),
+    ("alias_unresolved", "unknown", "read_back_unavailable"),
+    ("internal_error", "unknown", "read_back_unavailable"),
+]
+
+
+def _stub_confirm_envelope(step: str) -> dict[str, Any]:
+    obs: dict[str, Any] = {
+        "request_id": _GEN_NEW,
+        "model_observed": {"slug": _MODEL_LOG},
+    }
+    if step.startswith("unconfirmed"):
+        obs = {"request_id": _GEN_NEW, "model_observed": {"slug": None}}
+    ok = step not in {"confirmed_mismatch", "internal_error"}
+    return {"step": step, "ok": ok, "observed": obs}
+
+
+def test_b1_confirmed_match_pins_generation_and_slug(tmp_path: Path) -> None:
+    log, ev = _turn_sent_via_log(
+        tmp_path,
+        append=(_SESSION, _GEN_NEW, _MODEL_CATALOG),
+        post_turn_id=_GEN_NEW,
+    )
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    assert out["step"] == "turn_sent"
+    assert out["observed"]["match"] == "match"
+    assert out["observed"]["generation_id"] == _GEN_NEW
+    assert out["observed"]["routed_model"] == _MODEL_CATALOG
+
+
+def test_b2_interloper_joins_tab_id_not_newest_log_row(tmp_path: Path) -> None:
+    log = tmp_path / "daemon.log"
+    log.write_text("", encoding="utf-8")
+    _routing_line(log, generation_id=_GEN_OURS, model_id=_MODEL_INTERLOPER)
+    _routing_line(log, generation_id=_GEN_NEW, model_id=_MODEL_LOG)
+    ev = _wrap_latest_request_id(
+        _ok_eval(),
+        baseline_id=_GEN_BASELINE,
+        post_turn_id=_GEN_OURS,
+    )
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        "grok-4.7",
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    assert out["observed"]["generation_id"] == _GEN_OURS
+    assert out["observed"]["routed_model"] == _MODEL_INTERLOPER
+    assert out["observed"]["match"] == "mismatch"
+    assert out["observed"]["routed_model"] != _MODEL_LOG
+
+
+def test_b2_interloper_match_when_slug_equals_requested(tmp_path: Path) -> None:
+    log = tmp_path / "daemon.log"
+    log.write_text("", encoding="utf-8")
+    _routing_line(log, generation_id=_GEN_OURS, model_id=_MODEL_CATALOG)
+    _routing_line(log, generation_id=_GEN_NEW, model_id=_MODEL_INTERLOPER)
+    ev = _wrap_latest_request_id(
+        _ok_eval(),
+        baseline_id=_GEN_BASELINE,
+        post_turn_id=_GEN_OURS,
+    )
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    assert out["observed"]["generation_id"] == _GEN_OURS
+    assert out["observed"]["routed_model"] == _MODEL_CATALOG
+    assert out["observed"]["match"] == "match"
+    assert out["observed"]["routed_model"] != _MODEL_INTERLOPER
+
+
+def test_b3_interloper_no_own_row(tmp_path: Path) -> None:
+    log = tmp_path / "daemon.log"
+    log.write_text("", encoding="utf-8")
+    _routing_line(log, generation_id=_GEN_NEW, model_id=_MODEL_INTERLOPER)
+    ev = _wrap_latest_request_id(
+        _ok_eval(),
+        baseline_id=_GEN_BASELINE,
+        post_turn_id=_GEN_OURS,
+    )
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    assert out["step"] == "read_back_unavailable"
+    assert out["observed"]["match"] == "unknown"
+    assert out["observed"]["routed_model"] is None
+    assert out["observed"]["generation_id"] is None
+
+
+def test_b4_truncated_log_unknown(tmp_path: Path) -> None:
+    other_session = "dddddddd-dddd-dddd-dddd-dddddddddddd"
+    log = tmp_path / "daemon.log"
+    log.write_text("", encoding="utf-8")
+    _routing_line(
+        log,
+        session_id=other_session,
+        generation_id=_GEN_NEW,
+        model_id=_MODEL_INTERLOPER,
+    )
+    ev = _wrap_latest_request_id(
+        _ok_eval(),
+        baseline_id=_GEN_BASELINE,
+        post_turn_id=_GEN_OURS,
+    )
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    assert out["observed"]["match"] == "unknown"
+    assert out["step"] == "read_back_unavailable"
+    assert out["observed"]["routed_model"] is None
+
+
+@pytest.mark.parametrize(
+    "baseline_payload",
+    [
+        pytest.param(None, id="absent"),
+        pytest.param("", id="empty"),
+        pytest.param("   ", id="blank"),
+        pytest.param({"ok": True, "requestId": 99}, id="non_string"),
+    ],
+)
+def test_b5_baseline_unusable(tmp_path: Path, baseline_payload: Any) -> None:
+    log = tmp_path / "daemon.log"
+    log.write_text("", encoding="utf-8")
+    lri_calls = {"n": 0}
+
+    def _eval(expr: str) -> dict[str, Any]:
+        if "latestRequestId" in expr:
+            lri_calls["n"] += 1
+            if lri_calls["n"] == 1:
+                if baseline_payload is None:
+                    return {"ok": False, "reason": "no_baseline"}
+                if isinstance(baseline_payload, dict):
+                    return baseline_payload
+                return {"ok": True, "requestId": baseline_payload}
+            raise AssertionError("post-turn id must not be read when baseline unusable")
+        return _ok_eval()(expr)
+
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=_eval,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    assert out["step"] == "read_back_unavailable"
+    assert out["ok"] is True
+    assert out["observed"]["match"] == "unknown"
+    assert lri_calls["n"] == 1
+
+
+def test_b6_stale_id_leaves_observed_empty(tmp_path: Path) -> None:
+    log = tmp_path / "daemon.log"
+    log.write_text("", encoding="utf-8")
+    _routing_line(log, generation_id=_GEN_BASELINE, model_id=_MODEL_LOG)
+    ev = _wrap_latest_request_id(
+        _ok_eval(),
+        baseline_id=_GEN_BASELINE,
+        post_turn_id=_GEN_BASELINE,
+    )
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    assert out["step"] == "read_back_unavailable"
+    assert out["observed"]["generation_id"] is None
+    assert out["observed"]["routed_model"] is None
+
+
+@pytest.mark.parametrize(
+    "post_payload",
+    [
+        pytest.param({"ok": False, "reason": "boom"}, id="ok_false"),
+        pytest.param({"ok": True, "requestId": ""}, id="empty"),
+        pytest.param({"ok": True, "requestId": 7}, id="non_string"),
+    ],
+)
+def test_b7_failed_post_turn_id_read(tmp_path: Path, post_payload: dict[str, Any]) -> None:
+    log = tmp_path / "daemon.log"
+    log.write_text("", encoding="utf-8")
+    ev = _wrap_latest_request_id(
+        _ok_eval(),
+        baseline_id=_GEN_BASELINE,
+        post_turn_id=post_payload,
+    )
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    assert out["observed"]["match"] == "unknown"
+    assert out["step"] == "read_back_unavailable"
+
+
+def test_b8_read_back_false_skips_join(monkeypatch: pytest.MonkeyPatch) -> None:
+    import cursor_bridge.molten_tab_send as mod
+
+    monkeypatch.setattr(
+        mod,
+        "read_latest_request_id",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("lri")),
+    )
+    monkeypatch.setattr(
+        mod,
+        "confirm_routed_model",
+        lambda *_a, **_k: (_ for _ in ()).throw(AssertionError("confirm")),
+    )
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=_ok_eval(),
+        catalog=_CATALOG,
+        read_back=False,
+    )
+    assert out["evidence"]["read_back"] is None
+
+
+@pytest.mark.parametrize("confirm_step,match,send_step", _CONFIRM_STEP_EXPECTATIONS)
+def test_b9_confirm_step_mapping_table(
+    confirm_step: str, match: str, send_step: str
+) -> None:
+    confirm = _stub_confirm_envelope(confirm_step)
+    out = map_send_outcome_from_confirm(
+        confirm=confirm,
+        requested={"session_id": _SESSION, "model": _MODEL_CATALOG, "read_back": True},
+        message_id="mid",
+        baseline_request_id=_GEN_BASELINE,
+        send_evidence={"reason": None},
+        catalog_evidence={"source": "injected"},
+        elapsed_ms=1,
+    )
+    assert out["observed"]["match"] == match
+    assert out["step"] == send_step
+    assert out["ok"] is True
+
+
+def test_b10_mismatch_stays_ok_true(tmp_path: Path) -> None:
+    log, ev = _turn_sent_via_log(
+        tmp_path,
+        append=(_SESSION, _GEN_NEW, _MODEL_INTERLOPER),
+        post_turn_id=_GEN_NEW,
+    )
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        "grok-4.7",
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    assert out["observed"]["match"] == "mismatch"
+    assert out["ok"] is True
+    assert out["observed"]["delivery"] == "sent_confirmed"
+
+
+def test_b11_read_back_evidence_keys_preserved(tmp_path: Path) -> None:
+    log, ev = _turn_sent_via_log(tmp_path)
+    out = send_with_model(
+        _SESSION,
+        _MSG,
+        _MODEL_CATALOG,
+        evaluate_js=ev,
+        catalog=_CATALOG,
+        daemon_log=log,
+    )
+    rb = out["evidence"]["read_back"]
+    assert set(rb.keys()) == _READ_BACK_EVIDENCE_KEYS
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {
+            "session_id": "",
+            "text": _MSG,
+            "model": _MODEL_CATALOG,
+            "evaluate_js": _ok_eval(),
+        },
+        {
+            "session_id": _SESSION,
+            "text": _MSG,
+            "model": _MODEL_CATALOG,
+            "evaluate_js": _ok_eval(),
+        },
+    ],
+)
+def test_b15_send_never_raises(kwargs: dict[str, Any]) -> None:
+    base = {"catalog": _CATALOG, "read_back": False}
+    base.update(kwargs)
+    out = send_with_model(**base)  # type: ignore[arg-type]
+    assert isinstance(out, dict)

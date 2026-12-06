@@ -25,7 +25,10 @@ from cursor_bridge.molten_hop_model import (
     validate_hop_model_effort,
 )
 from cursor_bridge.molten_interactions_send_js import interactions_send_expression
-from cursor_bridge.molten_tab_probe import probe_routed_turn
+from cursor_bridge.molten_tab_model_confirm import (
+    confirm_routed_model,
+    read_latest_request_id,
+)
 
 _VERB: Final[str] = "molten-tab-send-v1"
 _SURFACE: Final[str] = "molten.tab"
@@ -349,19 +352,6 @@ def _classify_js_step(js: dict[str, Any]) -> tuple[str, str]:
     return "send_not_accepted", "not_sent"
 
 
-def _baseline_from_probe(probe: dict[str, Any]) -> tuple[str | None, str]:
-    step = probe.get("step")
-    if step == "routed_turn_read":
-        obs = probe.get("observed") or {}
-        gen = obs.get("generation_id")
-        if isinstance(gen, str):
-            return gen, "routed_turn_read"
-        return None, "routed_turn_read"
-    if step == "no_routing_line":
-        return None, "no_routing_line"
-    return None, "no_baseline"
-
-
 def _append_routing_line(
     log_path: Path,
     *,
@@ -388,12 +378,153 @@ def _append_routing_line(
         fh.write(f"{marker} {payload}\n")
 
 
-def _compare_match(requested_model: str, routed: str | None) -> str:
-    if routed is None:
-        return "unknown"
-    if routed == requested_model:
-        return "match"
-    return "mismatch"
+def _read_back_reason_for_confirm_step(confirm_step: str) -> str | None:
+    if confirm_step in {"confirmed_match", "confirmed_mismatch"}:
+        return None
+    if confirm_step == "unconfirmed_no_baseline":
+        return "no_baseline"
+    if confirm_step == "unconfirmed_stale_id":
+        return "stale_id"
+    if confirm_step in {
+        "unconfirmed_id_absent",
+        "unconfirmed_no_id",
+        "unconfirmed_unknown_decoration",
+    }:
+        return confirm_step
+    if confirm_step in {
+        "invalid_session_id",
+        "invalid_model_id",
+        "alias_unresolved",
+    }:
+        return confirm_step
+    if confirm_step == "internal_error":
+        return "internal_error"
+    return confirm_step
+
+
+def _observed_from_confirm(
+    *,
+    message_id: str | None,
+    confirm: dict[str, Any],
+) -> dict[str, Any]:
+    confirm_step = confirm.get("step")
+    cobs = confirm.get("observed") if isinstance(confirm.get("observed"), dict) else {}
+    if confirm_step == "confirmed_match":
+        req_id = cobs.get("request_id")
+        gen = req_id if isinstance(req_id, str) else None
+        slug_obj = cobs.get("model_observed")
+        slug = (
+            slug_obj.get("slug")
+            if isinstance(slug_obj, dict) and isinstance(slug_obj.get("slug"), str)
+            else None
+        )
+        return _observed(
+            delivery="sent_confirmed",
+            message_id=message_id,
+            generation_id=gen,
+            routed_model=slug,
+            match="match",
+        )
+    if confirm_step == "confirmed_mismatch":
+        req_id = cobs.get("request_id")
+        gen = req_id if isinstance(req_id, str) else None
+        slug_obj = cobs.get("model_observed")
+        slug = (
+            slug_obj.get("slug")
+            if isinstance(slug_obj, dict) and isinstance(slug_obj.get("slug"), str)
+            else None
+        )
+        return _observed(
+            delivery="sent_confirmed",
+            message_id=message_id,
+            generation_id=gen,
+            routed_model=slug,
+            match="mismatch",
+        )
+    return _observed(
+        delivery="sent_confirmed",
+        message_id=message_id,
+        generation_id=None,
+        routed_model=None,
+        match="unknown",
+    )
+
+
+def _read_back_evidence_from_confirm(
+    *,
+    confirm: dict[str, Any],
+    baseline_request_id: str | None,
+) -> dict[str, Any]:
+    confirm_step = confirm.get("step") if isinstance(confirm.get("step"), str) else ""
+    joined_id: str | None = None
+    if confirm_step in {"confirmed_match", "confirmed_mismatch"}:
+        cobs = confirm.get("observed")
+        if isinstance(cobs, dict):
+            req_id = cobs.get("request_id")
+            if isinstance(req_id, str) and req_id.strip():
+                joined_id = req_id.strip()
+    selector: dict[str, Any] | None
+    if joined_id is not None:
+        selector = {"generation_id": joined_id}
+    else:
+        selector = None
+    return {
+        "selector": selector,
+        "baseline_generation_id": baseline_request_id,
+        "binding_basis": confirm_step,
+        "probe_step": None,
+        "probe_evidence": None,
+        "reason": _read_back_reason_for_confirm_step(confirm_step),
+        "error": None,
+        "confirm": confirm,
+    }
+
+
+def map_send_outcome_from_confirm(
+    *,
+    confirm: dict[str, Any],
+    requested: dict[str, Any],
+    message_id: str | None,
+    baseline_request_id: str | None,
+    send_evidence: dict[str, Any] | None,
+    catalog_evidence: dict[str, Any] | None,
+    elapsed_ms: int,
+) -> dict[str, Any]:
+    """Map a confirm envelope into send's post-success read-back outcome."""
+    confirm_step = confirm.get("step")
+    if confirm_step in {"confirmed_match", "confirmed_mismatch"}:
+        rb = _read_back_evidence_from_confirm(
+            confirm=confirm, baseline_request_id=baseline_request_id
+        )
+        return _envelope(
+            step="turn_sent",
+            ok=True,
+            requested=requested,
+            observed=_observed_from_confirm(message_id=message_id, confirm=confirm),
+            end_state=_end_state(reached=True, elapsed_ms=elapsed_ms),
+            evidence={
+                "send": send_evidence,
+                "catalog": catalog_evidence,
+                "read_back": rb,
+                "error": None,
+            },
+        )
+    rb = _read_back_evidence_from_confirm(
+        confirm=confirm, baseline_request_id=baseline_request_id
+    )
+    return _envelope(
+        step="read_back_unavailable",
+        ok=True,
+        requested=requested,
+        observed=_observed_from_confirm(message_id=message_id, confirm=confirm),
+        end_state=_end_state(reached=True, elapsed_ms=elapsed_ms),
+        evidence={
+            "send": send_evidence,
+            "catalog": catalog_evidence,
+            "read_back": rb,
+            "error": None,
+        },
+    )
 
 
 def _post_send_read_back_unavailable(
@@ -423,6 +554,14 @@ def _post_send_read_back_unavailable(
             "catalog": progress.evidence_catalog,
             "read_back": {
                 **(progress.evidence_read_back or {}),
+                "selector": (progress.evidence_read_back or {}).get("selector"),
+                "baseline_generation_id": progress.baseline_generation_id,
+                "binding_basis": (progress.evidence_read_back or {}).get(
+                    "binding_basis"
+                ),
+                "probe_step": None,
+                "probe_evidence": None,
+                "confirm": (progress.evidence_read_back or {}).get("confirm"),
                 "reason": reason,
                 "error": error,
             },
@@ -758,15 +897,10 @@ def _send_with_model_body(
     progress.evidence_catalog = catalog_evidence
     progress.delivery = "not_sent"
 
-    baseline_gen: str | None = None
-    binding_basis = "no_baseline"
+    baseline_request_id: str | None = None
     if read_back_flag:
-        baseline_probe = probe_routed_turn(
-            sid, {"latest": True}, daemon_log=log_path
-        )
-        baseline_gen, binding_basis = _baseline_from_probe(baseline_probe)
-        progress.baseline_generation_id = baseline_gen
-        progress.binding_basis = binding_basis
+        baseline_request_id, _baseline_lri = read_latest_request_id(evaluate_js, sid)
+        progress.baseline_generation_id = baseline_request_id
 
     expression = interactions_send_expression(
         sid,
@@ -893,16 +1027,6 @@ def _send_with_model_body(
 
     progress.delivery = "sent_confirmed"
     progress.reached = True
-    if read_back_flag:
-        progress.evidence_read_back = {
-            "selector": {"latest": True},
-            "baseline_generation_id": baseline_gen,
-            "binding_basis": binding_basis,
-            "probe_step": None,
-            "probe_evidence": None,
-            "reason": None,
-            "error": None,
-        }
 
     try:
         if not read_back_flag:
@@ -924,108 +1048,40 @@ def _send_with_model_body(
                 },
             )
 
-        after_probe = probe_routed_turn(
-            sid, {"latest": True}, daemon_log=log_path
-        )
-        probe_step = after_probe.get("step")
-        after_gen: str | None = None
-        routed_model: str | None = None
-        if probe_step == "routed_turn_read":
-            obs = after_probe.get("observed") or {}
-            gen = obs.get("generation_id")
-            mdl = obs.get("model")
-            after_gen = gen if isinstance(gen, str) else None
-            routed_model = mdl if isinstance(mdl, str) and mdl else None
-
-        rb_evidence: dict[str, Any] = {
-            "selector": {"latest": True},
-            "baseline_generation_id": baseline_gen,
-            "binding_basis": binding_basis,
-            "probe_step": probe_step,
-            "probe_evidence": after_probe.get("evidence"),
+        progress.evidence_read_back = {
+            "selector": None,
+            "baseline_generation_id": baseline_request_id,
+            "binding_basis": None,
+            "probe_step": None,
+            "probe_evidence": None,
             "reason": None,
             "error": None,
+            "confirm": None,
         }
-        progress.evidence_read_back = rb_evidence
-
-        if binding_basis == "no_baseline":
-            rb_evidence["reason"] = "no_baseline"
-            return _envelope(
-                step="read_back_unavailable",
-                ok=True,
-                requested=req,
-                observed=_observed(
-                    delivery="sent_confirmed",
-                    message_id=progress.message_id,
-                    generation_id=None,
-                    routed_model=None,
-                    match="unknown",
-                ),
-                end_state=_end_state(
-                    reached=True, elapsed_ms=_elapsed_ms_since(t0)
-                ),
-                evidence={
-                    "send": send_ev,
-                    "catalog": catalog_evidence,
-                    "read_back": rb_evidence,
-                    "error": None,
-                },
-            )
-
-        no_new_row = False
-        if baseline_gen is None:
-            if probe_step != "routed_turn_read":
-                no_new_row = True
-        elif after_gen is None or after_gen == baseline_gen:
-            no_new_row = True
-
-        if no_new_row:
-            rb_evidence["reason"] = "no_new_routing_row"
-            return _envelope(
-                step="read_back_unavailable",
-                ok=True,
-                requested=req,
-                observed=_observed(
-                    delivery="sent_confirmed",
-                    message_id=progress.message_id,
-                    generation_id=after_gen,
-                    routed_model=None,
-                    match="unknown",
-                ),
-                end_state=_end_state(
-                    reached=True, elapsed_ms=_elapsed_ms_since(t0)
-                ),
-                evidence={
-                    "send": send_ev,
-                    "catalog": catalog_evidence,
-                    "read_back": rb_evidence,
-                    "error": None,
-                },
-            )
-
-        progress.generation_id = after_gen
-        progress.routed_model = routed_model
-        match = _compare_match(model_id, routed_model)
-        progress.match = match
-        return _envelope(
-            step="turn_sent",
-            ok=True,
-            requested=req,
-            observed=_observed(
-                delivery="sent_confirmed",
-                message_id=progress.message_id,
-                generation_id=after_gen,
-                routed_model=routed_model,
-                match=match,
-            ),
-            end_state=_end_state(reached=True, elapsed_ms=_elapsed_ms_since(t0)),
-            evidence={
-                "send": send_ev,
-                "catalog": catalog_evidence,
-                "read_back": rb_evidence,
-                "error": None,
-            },
+        confirm = confirm_routed_model(
+            sid,
+            {"model": model_id},
+            evaluate_js=evaluate_js,
+            baseline_request_id=baseline_request_id,
+            daemon_log=log_path,
         )
+        out = map_send_outcome_from_confirm(
+            confirm=confirm,
+            requested=req,
+            message_id=progress.message_id,
+            baseline_request_id=baseline_request_id,
+            send_evidence=send_ev,
+            catalog_evidence=catalog_evidence,
+            elapsed_ms=_elapsed_ms_since(t0),
+        )
+        rb = out.get("evidence", {}).get("read_back")
+        if isinstance(rb, dict):
+            progress.evidence_read_back = rb
+        obs = out.get("observed") if isinstance(out.get("observed"), dict) else {}
+        progress.generation_id = obs.get("generation_id")
+        progress.routed_model = obs.get("routed_model")
+        progress.match = obs.get("match", "unknown")
+        return out
     except Exception as exc:
         rb_type, rb_msg = _safe_exc_fields(exc)
         return _post_send_read_back_unavailable(

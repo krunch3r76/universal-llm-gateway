@@ -320,10 +320,11 @@ def _resolve_duty_slug(
     return slug.strip(), None
 
 
-def _read_post_request_id(
+def read_latest_request_id(
     evaluate_js: Callable[[str], dict[str, Any]],
     session_id: str,
 ) -> tuple[str | None, dict[str, Any]]:
+    """Read the tab's latest request id. Returns (request_id or None, evidence)."""
     expr = latest_request_id_expression(session_id)
     if not callable(evaluate_js):
         return None, {"ok": False, "reason": "evaluate_js_not_callable"}
@@ -347,6 +348,13 @@ def _read_post_request_id(
     if not isinstance(req_id, str) or not req_id.strip():
         return None, dict(js) if isinstance(js, dict) else {"ok": False}
     return req_id.strip(), dict(js)
+
+
+def _read_post_request_id(
+    evaluate_js: Callable[[str], dict[str, Any]],
+    session_id: str,
+) -> tuple[str | None, dict[str, Any]]:
+    return read_latest_request_id(evaluate_js, session_id)
 
 
 def _envelope(
