@@ -4267,6 +4267,108 @@ def test_build_implement_closeout_body_native_helper_breach_kinds() -> None:
     assert "native_helper_breach_kinds" not in json.loads(body_none)
 
 
+def test_assemble_closeout_native_helper_unenforced_deviation_without_run_limits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No run_limits ⇒ native_helper_enforcement None; policy still reports unenforced."""
+    from implement_admission.closeout_models import (
+        EffectEntry,
+        EffectsManifest,
+        SurfaceSection,
+    )
+
+    from services.git_integration_worker.config import WorkerConfig
+    from services.git_integration_worker.cursor_sdk_closeout.delivery_assembly.orchestration import (
+        _assemble_closeout_delivery,
+    )
+
+    _init_git_repo_with_commit(tmp_path)
+    dispatch_id = "disp-no-run-limits"
+    rel = "services/written.py"
+    (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / rel).write_text("x=1\n", encoding="utf-8")
+    baseline = capture_wt_baseline_with_hashes(tmp_path)
+    assert baseline is not None
+
+    mock_conn = MagicMock()
+    ledger_row = {
+        "record_json": json.dumps({}),
+        "status": "running",
+        "lease_key": None,
+        "source_repo": str(tmp_path),
+    }
+    mock_conn.execute.return_value.fetchone.return_value = ledger_row
+
+    class _LedgerCtx:
+        def __enter__(self) -> MagicMock:
+            return mock_conn
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_dispatch_ledger.CursorDispatchLedger.instance",
+        lambda: MagicMock(_connect=lambda: _LedgerCtx()),
+    )
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_sdk_native_helper_policy.resolve_native_helper_enforcement",
+        lambda: "unenforced",
+    )
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_sdk_mode.sdk_mode_for_dispatch",
+        lambda _dispatch_id: None,
+    )
+    cfg = WorkerConfig(
+        host="127.0.0.1",
+        port=8091,
+        source_repo=tmp_path,
+        worktree_root=tmp_path / "wt",
+        dispatch_workspace=tmp_path / "ws",
+        green_gate_cmd=["true"],
+    )
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_sdk_closeout.delivery_assembly.change_set_resolution.load_config",
+        lambda: cfg,
+    )
+    manifest = EffectsManifest(
+        dispatch_id=dispatch_id,
+        thread_id="t-no-limits",
+        capture_sources=["conversation"],
+        surfaces={
+            "repo": SurfaceSection(
+                surface="repo",
+                source="conversation",
+                entries=[EffectEntry(op="write", target=rel, identity=rel)],
+            )
+        },
+        coverage={"repo": "complete"},
+    )
+    outcome = SdkRunOutcome(
+        body="done",
+        status="finished",
+        duration_ms=50,
+        tool_call_count=1,
+        effects_manifest=manifest,
+    )
+    delivery = _assemble_closeout_delivery(
+        source_repo=tmp_path,
+        dispatch_id=dispatch_id,
+        outcome=outcome,
+        degraded_reason=None,
+        thread_id="t-no-limits",
+        work_item_ref=None,
+        baseline=baseline,
+        packet_text=f"<scope>\nFiles expected:\n- `{rel}`\n</scope>\n",
+        files_expected=[rel],
+        cortex_artifact_paths=[],
+        gate_d_created_rels=(),
+        deliverables_expected=True,
+    )
+    payload = json.loads(delivery.body)
+    assert "degraded:native_subagent_guard_unenforced" in payload["deviations"]
+
+
 def test_closeout_seal_qualifies_native_helper_attempts_denied_true() -> None:
     """Bare denied=True on native_helper_attempts rows must publish (undeclared scalar defect)."""
     from services.git_integration_worker.cursor_sdk_closeout_seal import (

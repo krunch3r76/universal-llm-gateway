@@ -300,8 +300,11 @@ def _assemble_closeout_delivery(
     )
     closeout_deviations = list(deviations)
     if (
-        native_helper_enforcement is not None
-        and native_helper_enforcement != "enforced"
+        native_helper_policy.enforcement != "enforced"
+        or (
+            native_helper_enforcement is not None
+            and native_helper_enforcement != "enforced"
+        )
     ):
         unenforced_marker = "degraded:native_subagent_guard_unenforced"
         if unenforced_marker not in closeout_deviations:
