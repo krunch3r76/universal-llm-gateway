@@ -8,6 +8,8 @@ from capability_tree.capability_urls import capability_url
 from capability_tree.members import CapabilityMember
 from capability_tree.tree import CapabilityTree
 
+from .handler_declarations import declaration_summary_fields
+
 if TYPE_CHECKING:
     from ...proxy.stargate_core import StargateProxy
     from .core import PipelineRegistry
@@ -25,6 +27,7 @@ class PipelineRegistrySource:
     def members(self) -> list[CapabilityMember]:
         out: list[CapabilityMember] = []
         for pipeline_id, spec in self._registry.pipelines.items():
+            member_url = capability_url(spec.category, pipeline_id)
             summary = {
                 "steps": len(spec.steps),
                 "models": sorted(
@@ -38,8 +41,9 @@ class PipelineRegistrySource:
                 "version": spec.version,
                 "timeout_seconds": spec.options.timeout_seconds,
                 "category": spec.category,
-                "url": capability_url(spec.category, pipeline_id),
+                "url": member_url,
             }
+            summary.update(declaration_summary_fields(spec, member_url))
             out.append(
                 CapabilityMember(
                     id=pipeline_id,
