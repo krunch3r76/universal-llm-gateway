@@ -1017,14 +1017,29 @@ async def _code_surface_failure_evidence(
     return merged
 
 
+async def _close_menus_into(page: Page, close_out: dict | None) -> None:
+    """Close menus; record ``menu_closed`` / ``menu_close_error`` in *close_out*.
+
+    Same keys and shape as ``close_menus_on_failure``.
+    """
+    close = await close_menus_step(page)
+    if close_out is None:
+        return
+    close_out["menu_closed"] = close.ok
+    if not close.ok and close.last_error:
+        close_out["menu_close_error"] = close.last_error
+
+
 async def _code_surface_set_effort_from_menu(
-    page: Page, effort: str
+    page: Page, effort: str, *, close_out: dict | None = None
 ) -> tuple[bool, PollResult | None]:
     """Use the /code model flyout ``Effort`` row (R24 probe: menuitem + submenu).
 
     Clicks the effort radio, polls the toolbar label until it shows that
     effort, then closes the menu. ``False`` with the failing step's poll when
-    the menu, the row, the option or the label never arrives.
+    the menu, the row, the option or the label never arrives. When
+    *close_out* is given, the final menu close records ``menu_closed`` (and
+    ``menu_close_error``) in it.
     """
     token = (effort or "").strip().title()
     if not token:
@@ -1032,7 +1047,7 @@ async def _code_surface_set_effort_from_menu(
     opened, open_poll = await _open_code_surface_model_menu(page)
     if not opened:
         # A half-mounted menu may remain (B3).
-        await close_menus_step(page)
+        await _close_menus_into(page, close_out)
         return False, open_poll
 
     item = page.get_by_role("menuitem", name="Effort", exact=False)
@@ -1047,7 +1062,7 @@ async def _code_surface_set_effort_from_menu(
         max_acts=0,
     )
     if not row_poll.ok:
-        await close_menus_step(page)
+        await _close_menus_into(page, close_out)
         return False, row_poll
 
     opt = page.get_by_role("menuitemradio", name=token, exact=False)
@@ -1070,12 +1085,12 @@ async def _code_surface_set_effort_from_menu(
         click=_click_effort_row,
     )
     if not submenu_poll.ok:
-        await close_menus_step(page)
+        await _close_menus_into(page, close_out)
         return False, submenu_poll
     try:
         await safe_locator_click(opt)
     except Exception as exc:
-        await close_menus_step(page)
+        await _close_menus_into(page, close_out)
         return False, PollResult(
             False,
             submenu_poll.elapsed_ms,
@@ -1089,7 +1104,7 @@ async def _code_surface_set_effort_from_menu(
         read=lambda: _read_code_surface_model_label(page),
         accept=lambda label: _effort_token_from_code_toolbar(label) == wanted,
     )
-    await close_menus_step(page)
+    await _close_menus_into(page, close_out)
     return settle.ok, settle.poll
 
 
@@ -1200,16 +1215,18 @@ async def _apply_code_surface_model_picker(
     ]
     matched = match_model_request(menu_family, available)
     if not matched:
-        await close_menus_step(page)
         fail_poll = rows_poll if not rows_poll.ok else open_poll
         return await _code_surface_failure_evidence(
             page,
-            {
-                "ok": False,
-                "step": "code_surface_model_not_in_menu",
-                "requested": menu_family,
-                "available_models": available,
-            },
+            await close_menus_on_failure(
+                page,
+                {
+                    "ok": False,
+                    "step": "code_surface_model_not_in_menu",
+                    "requested": menu_family,
+                    "available_models": available,
+                },
+            ),
             fail_poll,
         )
 
@@ -1249,46 +1266,54 @@ async def _apply_code_surface_model_picker(
         read=_read_label,
         accept=lambda label: family_attested(verify_req, label),
     )
-    await close_menus_step(page)
     if not picked.ok:
         return await _code_surface_failure_evidence(
             page,
-            {
-                "ok": False,
-                "step": "code_surface_model_pick_unverified",
-                "requested": verify_req,
-                "before": before,
-                "after": picked.label,
-            },
-            picked.poll,
-        )
-    if menu_effort:
-        effort_ok, effort_poll = await _code_surface_set_effort_from_menu(
-            page, menu_effort
-        )
-        if not effort_ok:
-            return await _code_surface_failure_evidence(
+            await close_menus_on_failure(
                 page,
                 {
                     "ok": False,
-                    "step": "code_surface_effort_menu_failed",
+                    "step": "code_surface_model_pick_unverified",
                     "requested": verify_req,
-                    "effort": menu_effort,
+                    "before": before,
+                    "after": picked.label,
                 },
-                effort_poll,
-            )
+            ),
+            picked.poll,
+        )
+    await close_menus_step(page)
+    if menu_effort:
+        effort_close: dict[str, Any] = {}
+        effort_ok, effort_poll = await _code_surface_set_effort_from_menu(
+            page, menu_effort, close_out=effort_close
+        )
+        if not effort_ok:
+            effort_body: dict[str, Any] = {
+                "ok": False,
+                "step": "code_surface_effort_menu_failed",
+                "requested": verify_req,
+                "effort": menu_effort,
+            }
+            if "menu_closed" in effort_close:
+                effort_body.update(effort_close)
+            else:
+                effort_body = await close_menus_on_failure(page, effort_body)
+            return await _code_surface_failure_evidence(page, effort_body, effort_poll)
     # Menus are closed; the verdict is this poll's label, not a second read.
     verdict = await poll_label(page, read=_read_label, accept=_label_ok)
     if not verdict.ok:
         return await _code_surface_failure_evidence(
             page,
-            {
-                "ok": False,
-                "step": "code_surface_model_pick_unverified",
-                "requested": verify_req,
-                "before": before,
-                "after": verdict.label,
-            },
+            await close_menus_on_failure(
+                page,
+                {
+                    "ok": False,
+                    "step": "code_surface_model_pick_unverified",
+                    "requested": verify_req,
+                    "before": before,
+                    "after": verdict.label,
+                },
+            ),
             verdict.poll,
         )
     return {

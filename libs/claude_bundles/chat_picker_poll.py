@@ -438,7 +438,9 @@ async def click_radio_by_identity(
 
     Returns ``(row, poll)``: the clicked row, or ``None`` when the first read
     names no target, the identity never held (``radio_identity_mismatch``),
-    or the click itself did not answer (not retried: it may have landed).
+    or the click itself did not answer (not retried here: it may have landed;
+    ``select_from_ui`` may re-open and re-click the same radio, which is
+    idempotent and still verified by the polled chip).
     """
     start = time.monotonic()
     attempts = 0

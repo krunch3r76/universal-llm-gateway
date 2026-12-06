@@ -261,7 +261,8 @@ async def set_effort(page, level: str) -> dict:
     then Low/Medium/High/Extra/Max. Does not click family radios.
 
     Returns once the option is clicked. The chip is the end state of that
-    click; ``_apply_effort`` polls it before the menu closes.
+    click; ``_apply_effort`` polls it before the menu closes. Failure returns
+    leave menus open; the caller closes them (``_apply_effort`` does).
     """
     key = (level or "").strip().lower()
     testid = _effort_testid(key)
@@ -341,8 +342,12 @@ async def _apply_effort(
         page,
         lambda label: label_satisfies_request(requested, label, effort=effort),
     )
-    await close_menus_step(page)
-    return {"ok": True, "effort": effort_result, "settle": settle}
+    applied = {"ok": True, "effort": effort_result, "settle": settle}
+    if settle.ok:
+        await close_menus_step(page)
+        return applied
+    # Chip never settled: the caller fails, so keep the close result (B1).
+    return await close_menus_on_failure(page, applied)
 
 
 async def _recover_failure_envelope(
@@ -508,6 +513,9 @@ async def _effort_after_click(
             available=available,
             effort=applied.get("effort"),
         )
+        for key in ("menu_closed", "menu_close_error"):
+            if key in applied:
+                status[key] = applied[key]
         evidence = await collect_chat_picker_failure_evidence(page)
         return None, merge_poll_failure(status, settle.poll, evidence)
     return applied.get("effort"), None

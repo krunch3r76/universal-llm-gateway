@@ -123,7 +123,7 @@ async def test_apply_code_surface_model_picker_clicks_menuitemradio() -> None:
     assert result["ok"] is True
     assert result["step"] == "code_surface_model_picked"
     assert page.evaluate.await_count >= 2
-    set_effort.assert_awaited_once_with(page, "medium")
+    set_effort.assert_awaited_once_with(page, "medium", close_out={})
 
 
 def test_effort_token_from_code_toolbar() -> None:

@@ -1091,3 +1091,206 @@ async def test_picker_failure_paths_end_with_menus_closed(surface, fail) -> None
         assert result[0] is False
     assert dom.menu_open is False
     assert dom.flyout_open is False
+
+
+# -- B1: failure returns that close menus also report whether they closed -----
+
+_CLOSE_ERROR = "menu_still_open"
+
+
+def _fake_close(close_ok: bool) -> AsyncMock:
+    """``close_menus_step`` that reports ``close_ok`` (with an error on False)."""
+
+    async def _close(_page: object, **_kw: object) -> PollResult:
+        return PollResult(close_ok, 0, 1, 1, None if close_ok else _CLOSE_ERROR)
+
+    return AsyncMock(side_effect=_close)
+
+
+def _label(ok: bool, label: str) -> object:
+    from claude_bundles.chat_picker_poll import LabelPoll
+
+    return LabelPoll(ok, label, PollResult(ok, 0, 1, 0, None))
+
+
+def _code_patches(
+    close: AsyncMock,
+    *,
+    rows: list[str],
+    labels: list[object],
+    opens: list[tuple[bool, PollResult]] | None = None,
+    set_effort: AsyncMock | None = None,
+) -> list[object]:
+    ok_poll = PollResult(True, 0, 1, 1, None)
+    menu_rows = [{"own": name, "full": name} for name in rows]
+    patches = [
+        patch("claude_bundles.chat_picker_poll.close_menus_step", new=close),
+        patch("claude_bundles.project_ask.close_menus_step", new=close),
+        patch(
+            "claude_bundles.project_ask._code_surface_chip",
+            new=AsyncMock(return_value=""),
+        ),
+        patch(
+            "claude_bundles.project_ask._open_code_surface_model_menu",
+            new=AsyncMock(side_effect=opens or [(True, ok_poll)]),
+        ),
+        patch(
+            "claude_bundles.project_ask._code_surface_menu_radio_rows",
+            new=AsyncMock(return_value=menu_rows),
+        ),
+        patch(
+            "claude_bundles.project_ask.click_radio_by_identity",
+            new=AsyncMock(return_value=(menu_rows[0], ok_poll)),
+        ),
+        patch(
+            "claude_bundles.project_ask.poll_label",
+            new=AsyncMock(side_effect=labels),
+        ),
+        patch(
+            "claude_bundles.project_ask._read_code_surface_model_label",
+            new=AsyncMock(return_value=""),
+        ),
+        patch(
+            "claude_bundles.project_ask.locator_trigger_evidence",
+            new=AsyncMock(return_value={}),
+        ),
+        patch(
+            "claude_bundles.project_ask.build_step_failure_evidence",
+            new=AsyncMock(return_value={}),
+        ),
+    ]
+    if set_effort is not None:
+        patches.append(
+            patch(
+                "claude_bundles.project_ask._code_surface_set_effort_from_menu",
+                new=set_effort,
+            )
+        )
+    return patches
+
+
+async def _run_code(patches: list[object], requested: str) -> dict:
+    from contextlib import ExitStack
+
+    with ExitStack() as stack:
+        for item in patches:
+            stack.enter_context(item)
+        return await _apply_code_surface_model_picker(_page(), requested)
+
+
+async def _b1_code_not_in_menu(close: AsyncMock) -> dict:
+    return await _run_code(
+        _code_patches(close, rows=["Opus 4"], labels=[]), "sonnet-5.5-medium"
+    )
+
+
+async def _b1_code_pick_unverified(close: AsyncMock) -> dict:
+    return await _run_code(
+        _code_patches(
+            close,
+            rows=["Sonnet 5.5"],
+            labels=[_label(False, "Model: Opus 4 Medium")],
+        ),
+        "sonnet-5.5-medium",
+    )
+
+
+async def _b1_code_effort_menu_failed(close: AsyncMock) -> dict:
+    ok_poll = PollResult(True, 0, 1, 1, None)
+    # Outer open succeeds; the effort step's own open fails, then it closes.
+    return await _run_code(
+        _code_patches(
+            close,
+            rows=["Sonnet 5.5"],
+            labels=[_label(True, "Model: Sonnet 5.5 High")],
+            opens=[(True, ok_poll), (False, PollResult(False, 0, 1, 1, None))],
+        ),
+        "sonnet-5.5-medium",
+    )
+
+
+async def _b1_code_verdict_unverified(close: AsyncMock) -> dict:
+    return await _run_code(
+        _code_patches(
+            close,
+            rows=["Sonnet 5.5"],
+            labels=[
+                _label(True, "Model: Sonnet 5.5 High"),
+                _label(False, "Model: Sonnet 5.5 High"),
+            ],
+            set_effort=AsyncMock(return_value=(True, None)),
+        ),
+        "sonnet-5.5-medium",
+    )
+
+
+async def _b1_chat_effort_settle(close: AsyncMock) -> dict:
+    with (
+        patch("claude_bundles.chat_picker_poll.close_menus_step", new=close),
+        patch.object(cme, "close_menus_step", new=close),
+        patch(
+            "claude_bundles.chat_model_select._open_picker",
+            new=AsyncMock(return_value=PollResult(True, 0, 1, 1, None)),
+        ),
+        patch.object(
+            cme,
+            "set_effort",
+            AsyncMock(return_value={"ok": True, "step": "effort_set"}),
+        ),
+        patch(
+            "claude_bundles.chat_model_select._settle_chip",
+            new=AsyncMock(return_value=_label(False, "Model: Opus 5.5 High")),
+        ),
+        patch.object(
+            cme,
+            "collect_chat_picker_failure_evidence",
+            AsyncMock(return_value={}),
+        ),
+    ):
+        result, err = await cme._effort_after_click(
+            _page(),
+            requested="opus-5.5",
+            effort="max",
+            matched="Opus 5.5",
+            before="Model: Opus 5.5 High",
+            after_click="Model: Opus 5.5 High",
+        )
+    assert result is None
+    assert err is not None
+    assert err["step"] == "select_no_attest"
+    return err
+
+
+@pytest.mark.parametrize("close_ok", [True, False], ids=["close_ok", "close_fails"])
+@pytest.mark.parametrize(
+    ("fail", "step"),
+    [
+        (_b1_code_not_in_menu, "code_surface_model_not_in_menu"),
+        (_b1_code_pick_unverified, "code_surface_model_pick_unverified"),
+        (_b1_code_effort_menu_failed, "code_surface_effort_menu_failed"),
+        (_b1_code_verdict_unverified, "code_surface_model_pick_unverified"),
+        (_b1_chat_effort_settle, "select_no_attest"),
+    ],
+    ids=[
+        "code_not_in_menu",
+        "code_pick_unverified",
+        "code_effort_menu_failed",
+        "code_verdict_unverified",
+        "chat_effort_settle_not_ok",
+    ],
+)
+@pytest.mark.asyncio
+async def test_picker_failure_paths_report_menu_close_result(
+    fail, step, close_ok
+) -> None:
+    """B1: each failure return carries the close result it got."""
+    close = _fake_close(close_ok)
+    result = await fail(close)
+    assert result["ok"] is False
+    assert result["step"] == step
+    assert close.await_count >= 1
+    assert result["menu_closed"] is close_ok
+    if close_ok:
+        assert "menu_close_error" not in result
+    else:
+        assert result["menu_close_error"] == _CLOSE_ERROR
