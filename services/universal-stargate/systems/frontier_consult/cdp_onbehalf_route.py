@@ -7,7 +7,8 @@ from typing import Any
 
 from agent_bus_store.house_paste_lane_gate import PASTE_LANE_REFUSED_CODE
 
-from .cdp_generate_worker import PostOutcome, post_cdp_turn
+from . import cdp_generate_worker as _cdp_generate_worker
+from .cdp_generate_worker import PostOutcome
 
 
 def _retryable_transport_or_5xx(outcome: PostOutcome) -> bool:
@@ -62,6 +63,7 @@ class OnbehalfDeliveryRoute:
         request_id: str,
         pointer_turn: int,
         post_extra: dict[str, Any] | None = None,
+        allow_repeat: bool = False,
     ) -> PostOutcome:
         """POST with routing; dedupe same (thread, body_kind) unless transport/5xx."""
         if self.house_refused and self.paste_lane_id is None:
@@ -71,11 +73,11 @@ class OnbehalfDeliveryRoute:
 
         async def _send(thread_id: str, kind: str) -> PostOutcome:
             key = (thread_id, kind)
-            if key in self._attempts:
+            if key in self._attempts and not allow_repeat:
                 prior = self._attempts[key]
                 if not _retryable_transport_or_5xx(prior):
                     return prior
-            outcome = await post_cdp_turn(
+            outcome = await _cdp_generate_worker.post_cdp_turn(
                 thread_id=thread_id,
                 to_agent=to_agent,
                 subject=subject,

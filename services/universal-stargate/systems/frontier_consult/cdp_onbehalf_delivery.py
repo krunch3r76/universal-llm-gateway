@@ -334,6 +334,15 @@ async def build_cdp_success_delivery_body(
     return None
 
 
+def _post_extra_for_body(body: str) -> dict[str, Any]:
+    """``allow_long_body`` for inline/failure posts (not compact sidecar pointers)."""
+    if "sidecar_ref:" in body:
+        return {}
+    if len(body) > 1500:
+        return {"allow_long_body": True}
+    return {}
+
+
 def _delivery_failure_error(
     route: OnbehalfDeliveryRoute,
     outcome: Any,
@@ -361,6 +370,7 @@ async def _post_degraded_ok_body(
     request_id: str,
     pointer_turn: int,
     enable_bounded_fallback: bool = True,
+    allow_repeat: bool = False,
 ):
     """Post degraded ok=True body; bus auto-spill handles bodies > brief limit."""
     primary = await route.post(
@@ -370,6 +380,7 @@ async def _post_degraded_ok_body(
         body=full_body,
         request_id=request_id,
         pointer_turn=pointer_turn,
+        allow_repeat=allow_repeat,
     )
     if primary.ok or not enable_bounded_fallback:
         return primary
@@ -448,7 +459,7 @@ async def deliver_cdp_result_turn(
             )
             if last_outcome.ok:
                 return True
-            if not route.house_closed() and _retryable_transport_or_5xx(last_outcome):
+            if not route.house_closed() and not last_outcome.ok:
                 await asyncio.sleep(_POST_RETRY_SLEEP_S)
                 last_outcome = await _post_degraded_ok_body(
                     route,
@@ -458,11 +469,13 @@ async def deliver_cdp_result_turn(
                     request_id=request_id,
                     pointer_turn=pointer_turn,
                     enable_bounded_fallback=False,
+                    allow_repeat=True,
                 )
                 if last_outcome.ok:
                     return True
             body = None
         elif body is not None:
+            compact_extra = _post_extra_for_body(body)
             last_outcome = await route.post(
                 body_kind="compact",
                 to_agent=to_agent,
@@ -470,10 +483,11 @@ async def deliver_cdp_result_turn(
                 body=body,
                 request_id=request_id,
                 pointer_turn=pointer_turn,
+                post_extra=compact_extra,
             )
             if last_outcome.ok:
                 return True
-            if not route.house_closed() and _retryable_transport_or_5xx(last_outcome):
+            if not route.house_closed() and not last_outcome.ok:
                 await asyncio.sleep(_POST_RETRY_SLEEP_S)
                 last_outcome = await route.post(
                     body_kind="compact",
@@ -482,6 +496,8 @@ async def deliver_cdp_result_turn(
                     body=body,
                     request_id=request_id,
                     pointer_turn=pointer_turn,
+                    post_extra=compact_extra,
+                    allow_repeat=True,
                 )
                 if last_outcome.ok:
                     return True
@@ -500,6 +516,7 @@ async def deliver_cdp_result_turn(
             request_id=request_id,
             pointer_turn=pointer_turn,
         )
+        primary_failure = last_outcome or route._blocked_outcome()
         if not final.ok:
             logger.critical(
                 "cdp on-behalf DELIVERY FAILED post also failed "
@@ -511,7 +528,9 @@ async def deliver_cdp_result_turn(
                 request_id,
             )
             _emit_delivery_failed(final)
-        return final.ok
+        else:
+            _emit_delivery_failed(primary_failure)
+        return False
 
     body = format_cdp_result_body(result)
     compact_pointer = "sidecar_ref:" in body
@@ -531,7 +550,7 @@ async def deliver_cdp_result_turn(
     if route.house_closed() and route.paste_lane_id is None:
         _emit_delivery_failed(last_outcome)
         return False
-    if not route.house_closed() and _retryable_transport_or_5xx(last_outcome):
+    if not route.house_closed() and not last_outcome.ok:
         await asyncio.sleep(_POST_RETRY_SLEEP_S)
         last_outcome = await route.post(
             body_kind="result",
@@ -541,6 +560,7 @@ async def deliver_cdp_result_turn(
             request_id=request_id,
             pointer_turn=pointer_turn,
             post_extra=post_extra,
+            allow_repeat=True,
         )
         if last_outcome.ok:
             return True
@@ -554,6 +574,7 @@ async def deliver_cdp_result_turn(
         request_id=request_id,
         pointer_turn=pointer_turn,
     )
+    primary_failure = last_outcome or route._blocked_outcome()
     if not final.ok:
         logger.critical(
             "cdp on-behalf DELIVERY FAILED post also failed "
@@ -565,4 +586,6 @@ async def deliver_cdp_result_turn(
             request_id,
         )
         _emit_delivery_failed(final)
-    return final.ok
+    else:
+        _emit_delivery_failed(primary_failure)
+    return False
