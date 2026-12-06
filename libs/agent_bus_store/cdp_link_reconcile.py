@@ -81,9 +81,7 @@ def _closed_without_delivery_body(
     payload: dict[str, Any],
 ) -> str:
     """Orphan notice when Stargate closed failed without bus delivery."""
-    base = (
-        f"CDP generate closed without delivery (execution_id={execution_id})."
-    )
+    base = f"CDP generate closed without delivery (execution_id={execution_id})."
     stall = payload.get("stall_stage")
     err = payload.get("error")
     if not stall and not err:
@@ -247,7 +245,9 @@ def _reconcile_closed_leg(
     return True
 
 
-def reconcile_cdp_dispatch_links(*, batch_limit: int = CDP_LINK_RECONCILE_BATCH_LIMIT) -> int:
+def reconcile_cdp_dispatch_links(
+    *, batch_limit: int = CDP_LINK_RECONCILE_BATCH_LIMIT
+) -> int:
     """Stamp null-terminal cdp-generate links after two-pass Stargate evidence."""
     cutoff = _grace_cutoff()
     with connect() as conn:

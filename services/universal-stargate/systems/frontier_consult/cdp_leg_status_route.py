@@ -64,9 +64,10 @@ def stalled_detail_for_execution(
             continue
         if not isinstance(payload, dict):
             continue
-        if payload.get("execution_id") != execution_id and row.get(
-            "execution_id"
-        ) != execution_id:
+        if (
+            payload.get("execution_id") != execution_id
+            and row.get("execution_id") != execution_id
+        ):
             continue
         stall = payload.get("stall_stage")
         err = payload.get("error")

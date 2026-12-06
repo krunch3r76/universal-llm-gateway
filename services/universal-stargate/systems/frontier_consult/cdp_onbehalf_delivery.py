@@ -421,7 +421,6 @@ async def deliver_cdp_result_turn(
         cdp_result_subject,
         format_cdp_result_body,
         format_onbehalf_delivery_failed_body,
-        post_cdp_turn,
     )
 
     subject = cdp_result_subject(result)
