@@ -176,9 +176,24 @@ def validate_payload_mode(
     try:
         args_model.model_validate(body)
     except ValidationError as exc:
+        try:
+            errors = _json_safe_validation_errors(exc)
+        except Exception:
+            logger.warning(
+                "Failed to serialise validation errors for pipeline %s",
+                getattr(pipeline, "id", "?"),
+                exc_info=True,
+            )
+            errors = [
+                {
+                    "type": "errors_unserializable",
+                    "loc": [],
+                    "msg": "validation failed; error details could not be serialised",
+                }
+            ]
         return {
             "valid": False,
-            "errors": _json_safe_validation_errors(exc),
+            "errors": errors,
             "declaration_sha256": sha,
         }
     except Exception:

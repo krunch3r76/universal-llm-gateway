@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from systems.pipeline.core.handlers.registry import HandlerRegistry
 from systems.pipeline.registry.core import PipelineRegistry
@@ -26,6 +27,7 @@ pytestmark = pytest.mark.offline
 _FIXTURE_STEP = "v1_validate_fixture_v1"
 _FIXTURE_STEP_VAL_ERROR = "v1_validate_val_error_fixture_v1"
 _FIXTURE_STEP_TYPE_ERROR = "v1_validate_type_error_fixture_v1"
+_FIXTURE_STEP_UNSERIAL_CTX = "v1_validate_unserial_ctx_fixture_v1"
 _BAD_MUTATES_STEP = "v1_validate_bad_mutates_fixture_v1"
 
 
@@ -51,6 +53,15 @@ class _ValidateArgsRaiseTypeError(BaseModel):
         raise TypeError("intentional type error")
 
 
+class _ValidateArgsUnserializableCtx(BaseModel):
+    limit: int
+
+    @field_validator("limit")
+    @classmethod
+    def _check_limit(cls, value: int) -> int:
+        raise PydanticCustomError("custom", "bad", {"k": {("t",): 1}})
+
+
 class _ValidateFixtureHandler:
     step_type = _FIXTURE_STEP
     args_model = _ValidateArgs
@@ -66,6 +77,12 @@ class _ValidateValueErrorHandler:
 class _ValidateTypeErrorHandler:
     step_type = _FIXTURE_STEP_TYPE_ERROR
     args_model = _ValidateArgsRaiseTypeError
+    mutates = "read"
+
+
+class _ValidateUnserializableCtxHandler:
+    step_type = _FIXTURE_STEP_UNSERIAL_CTX
+    args_model = _ValidateArgsUnserializableCtx
     mutates = "read"
 
 
@@ -299,6 +316,28 @@ def test_validate_post_field_validator_value_error_is_json_safe(
         _unregister(_FIXTURE_STEP_VAL_ERROR)
 
 
+def test_validate_post_unserializable_validation_errors_returns_200(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "unserial-ctx.yaml",
+        _declared_yaml("unserial-ctx-pipe", _FIXTURE_STEP_UNSERIAL_CTX),
+    )
+    try:
+        HandlerRegistry.register_class(_ValidateUnserializableCtxHandler)
+        client = _client(_registry(root), monkeypatch)
+        url = capability_url("demo", "unserial-ctx-pipe", "validate")
+        response = client.post(url, json={"limit": 1})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["valid"] is False
+        assert body["errors"][0]["type"] == "errors_unserializable"
+    finally:
+        _unregister(_FIXTURE_STEP_UNSERIAL_CTX)
+
+
 def test_validate_post_field_validator_type_error_returns_validator_raised(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -340,6 +379,12 @@ def test_validate_post_non_object_is_422(
             headers={"content-type": "application/json"},
         )
         assert response.status_code == 422, response.text
+    invalid_json = client.post(
+        url,
+        content=b"not-json",
+        headers={"content-type": "application/json"},
+    )
+    assert "Expecting value" not in invalid_json.text
 
 
 def test_validate_unknown_member_is_404(

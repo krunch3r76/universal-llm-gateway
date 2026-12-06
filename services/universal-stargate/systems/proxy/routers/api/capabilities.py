@@ -537,11 +537,17 @@ async def _local_validate_post(
         )
     try:
         raw = await request.json()
-    except Exception as exc:  # noqa: BLE001
+    except UnicodeDecodeError:  # noqa: BLE001 — caller supplied invalid bytes
         return _error_response(
             422,
             "invalid_validate_body",
-            f"Request body is not valid JSON: {exc}",
+            "Request body is not valid JSON",
+        )
+    except Exception:  # noqa: BLE001 — caller supplied invalid JSON
+        return _error_response(
+            422,
+            "invalid_validate_body",
+            "Request body is not valid JSON",
         )
     if not isinstance(raw, dict):
         return _error_response(
