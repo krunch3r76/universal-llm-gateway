@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from bus_compact_pointer import (
     BodyMode,
@@ -331,6 +332,45 @@ async def build_cdp_success_delivery_body(
     return None
 
 
+async def _post_cdp_turn_resilient(
+    *,
+    thread_id: str,
+    to_agent: str,
+    subject: str,
+    body: str,
+    request_id: str,
+    pointer_turn: int,
+    post_extra: dict[str, Any] | None = None,
+) -> Any:
+    """Post once; on paste-lane 422 re-send once to ``paste_lane_thread_id``."""
+    from .cdp_generate_worker import parse_paste_lane_retry_thread_id, post_cdp_turn
+
+    extra = post_extra or {}
+    outcome = await post_cdp_turn(
+        thread_id=thread_id,
+        to_agent=to_agent,
+        subject=subject,
+        body=body,
+        request_id=request_id,
+        pointer_turn=pointer_turn,
+        **extra,
+    )
+    if outcome.ok:
+        return outcome
+    paste_lane_id = parse_paste_lane_retry_thread_id(outcome)
+    if paste_lane_id is None:
+        return outcome
+    return await post_cdp_turn(
+        thread_id=paste_lane_id,
+        to_agent=to_agent,
+        subject=subject,
+        body=body,
+        request_id=request_id,
+        pointer_turn=pointer_turn,
+        **extra,
+    )
+
+
 async def _post_degraded_ok_body(
     *,
     thread_id: str,
@@ -342,9 +382,7 @@ async def _post_degraded_ok_body(
     enable_bounded_fallback: bool = True,
 ):
     """Post degraded ok=True body; bus auto-spill handles bodies > brief limit."""
-    from .cdp_generate_worker import post_cdp_turn
-
-    primary = await post_cdp_turn(
+    primary = await _post_cdp_turn_resilient(
         thread_id=thread_id,
         to_agent=to_agent,
         subject=subject,
@@ -355,14 +393,14 @@ async def _post_degraded_ok_body(
     if primary.ok or not enable_bounded_fallback:
         return primary
     bounded = _bounded_degraded_fallback(full_body)
-    return await post_cdp_turn(
+    return await _post_cdp_turn_resilient(
         thread_id=thread_id,
         to_agent=to_agent,
         subject=subject,
         body=bounded,
         request_id=request_id,
         pointer_turn=pointer_turn,
-        allow_long_body=True,
+        post_extra={"allow_long_body": True},
     )
 
 
@@ -425,7 +463,7 @@ async def deliver_cdp_result_turn(
         if body is None:
             fail_subject = f"cdp DELIVERY FAILED — {result.execution_id[:8]}"
             fail_body = format_onbehalf_delivery_failed_body(result)
-            final = await post_cdp_turn(
+            final = await _post_cdp_turn_resilient(
                 thread_id=thread_id,
                 to_agent=to_agent,
                 subject=fail_subject,
@@ -459,32 +497,32 @@ async def deliver_cdp_result_turn(
     compact_pointer = "sidecar_ref:" in body
     allow_long = not compact_pointer and len(body) > 1500
     post_extra = {"allow_long_body": True} if allow_long else {}
-    last_outcome = await post_cdp_turn(
+    last_outcome = await _post_cdp_turn_resilient(
         thread_id=thread_id,
         to_agent=to_agent,
         subject=subject,
         body=body,
         request_id=request_id,
         pointer_turn=pointer_turn,
-        **post_extra,
+        post_extra=post_extra,
     )
     if last_outcome.ok:
         return True
     await asyncio.sleep(_POST_RETRY_SLEEP_S)
-    last_outcome = await post_cdp_turn(
+    last_outcome = await _post_cdp_turn_resilient(
         thread_id=thread_id,
         to_agent=to_agent,
         subject=subject,
         body=body,
         request_id=request_id,
         pointer_turn=pointer_turn,
-        **post_extra,
+        post_extra=post_extra,
     )
     if last_outcome.ok:
         return True
     fail_subject = f"cdp DELIVERY FAILED — {result.execution_id[:8]}"
     fail_body = format_onbehalf_delivery_failed_body(result)
-    final = await post_cdp_turn(
+    final = await _post_cdp_turn_resilient(
         thread_id=thread_id,
         to_agent=to_agent,
         subject=fail_subject,

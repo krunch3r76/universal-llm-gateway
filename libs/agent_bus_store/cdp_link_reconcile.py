@@ -75,6 +75,27 @@ def _emit_orphaned(link: dict[str, Any], *, reason: str) -> None:
     )
 
 
+def _closed_without_delivery_body(
+    *,
+    execution_id: str,
+    payload: dict[str, Any],
+) -> str:
+    """Orphan notice when Stargate closed failed without bus delivery."""
+    base = (
+        f"CDP generate closed without delivery (execution_id={execution_id})."
+    )
+    stall = payload.get("stall_stage")
+    err = payload.get("error")
+    if not stall and not err:
+        return base
+    parts = [base]
+    if stall:
+        parts.append(f"stall_stage: {stall}")
+    if err:
+        parts.append(f"error: {err}")
+    return " ".join(parts)
+
+
 def _post_cdp_failed_turn(
     *,
     thread_id: str,
@@ -212,8 +233,9 @@ def _reconcile_closed_leg(
             thread_id=thread_id,
             execution_id=execution_id,
             caller_agent=link.get("caller_agent"),
-            body=(
-                f"CDP generate closed without delivery (execution_id={execution_id})."
+            body=_closed_without_delivery_body(
+                execution_id=execution_id,
+                payload=payload,
             ),
         )
     _stamp_link_terminal(

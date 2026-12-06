@@ -268,6 +268,39 @@ def test_only_dead_link_stamped_on_shared_thread(bus_db) -> None:
     assert by_exec["exec-live"] is None
 
 
+def test_closed_leg_failed_without_delivery_includes_stall_in_body(bus_db) -> None:
+    thread_id = _cdp_link(bus_db, slug="closed-fail", execution_id="exec-closed-fail")
+
+    def _closed(_eid: str) -> CdpLegProbeResult:
+        return CdpLegProbeResult(
+            WitnessVerdict.UNKNOWN,
+            "leg_closed",
+            {
+                "found": True,
+                "open": False,
+                "terminal": "failed",
+                "delivered": False,
+                "stall_stage": "model_select_failed",
+                "error": "model_not_in_ui",
+            },
+        )
+
+    with patch(
+        "agent_bus_store.cdp_link_reconcile.probe_cdp_leg_status",
+        side_effect=_closed,
+    ):
+        with patch("agent_bus_store.cdp_link_reconcile.emit_dispatch_orphaned"):
+            assert reconcile_cdp_dispatch_links() == 0
+            assert reconcile_cdp_dispatch_links() == 1
+    turns = get_turns(thread=thread_id)
+    failed = [t for t in turns if "cdp FAILED" in (t.get("subject") or "")]
+    assert len(failed) == 1
+    body = failed[0].get("body") or ""
+    assert "model_select_failed" in body
+    assert "model_not_in_ui" in body
+    assert "closed without delivery" in body
+
+
 def test_closed_leg_completed_two_pass_no_failed_turn(bus_db) -> None:
     thread_id = _cdp_link(bus_db, slug="closed-ok", execution_id="exec-closed-ok")
 

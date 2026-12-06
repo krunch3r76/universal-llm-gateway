@@ -202,6 +202,31 @@ class PostOutcome:
     detail_preview: str | None = None
 
 
+def parse_paste_lane_retry_thread_id(outcome: PostOutcome) -> str | None:
+    """Paste-lane thread from HTTP 422 ``house_chat_turn_requires_paste_lane``."""
+    if outcome.ok or outcome.http_status != 422:
+        return None
+    raw = outcome.detail_preview
+    if not raw:
+        return None
+    try:
+        envelope = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    detail = envelope.get("detail")
+    if not isinstance(detail, dict):
+        return None
+    from agent_bus_store.house_paste_lane_gate import PASTE_LANE_REFUSED_CODE
+
+    if detail.get("code") != PASTE_LANE_REFUSED_CODE:
+        return None
+    paste_id = detail.get("paste_lane_thread_id")
+    if paste_id is None:
+        return None
+    paste_s = str(paste_id).strip()
+    return paste_s or None
+
+
 async def _mark_pointer_turn_read(
     client: Any,
     *,
