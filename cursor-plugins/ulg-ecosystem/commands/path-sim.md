@@ -2,7 +2,7 @@ Path-sim — frontier question/solution-space search with **off-seat Q→A→R�
 
 **Sole command-layer entry.** Machinery SOT: Use the `path-sim` skill (cascade · § Dispatch bindings · § Bundled dispatch · § Stage-A Gate-2 densify closeout · § R positions · § Todo lifecycle bind). This file is a thin wrapper — ¬ re-derive L0/L1/L2, R semantics, Gate-2 densify, or transport here.
 
-`/path-sim-address` is a **retired redirect** to this command (bundled). Prefer `/path-sim`.
+The `/path-sim-address` alias is **removed** (archived); use `/path-sim` only.
 
 <!-- width-seat:v1:start -->
 > **Width seat** (generated from `libs/implement_admission/conductor_critic_render.py`; do not hand-edit): critic = `cdp/opus-5.5` · `reasoning_effort=high` · usage channel **Opus**. SKETCH (G1) = `cdp/opus-5.5` · `reasoning_effort=high`. SKEPTIC (G4) = `cdp/opus-5.5` · `reasoning_effort=high` (cross-family review). RESTORE = `anthropic/claude-fable-5-1` · `reasoning_effort=high` (operator restore preset).
@@ -80,7 +80,7 @@ SOT: consult-routing § Address
 | Skip R because credits feel thin (no operator no-check) | Run R-admit + R-after; operator says "no check" to opt out |
 | Path-sim without `todo:` | Skill § Friction entry first |
 | Path-sim without RAG ⇒ incomplete / block Q | Tier-1 anchors when needed; RAG optional — skill § Recon |
-| Fork arc tables into a second command file | Edit **this file** or the skill; `/path-sim-address` stays a redirect |
+| Fork arc tables into a second command file | Edit **this file** or the skill; `/path-sim-address` was archived — use `/path-sim` |
 | `workspaces://` corpus only for web R | `cortex://` recon URIs |
 
 ## Skills

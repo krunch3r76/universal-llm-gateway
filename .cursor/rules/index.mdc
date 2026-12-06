@@ -132,8 +132,10 @@ Shared commands live at `/mnt/torus/projects/.cursor/commands/` (inherited by al
 
 ### Shared (from parent — available in all workspaces)
 
-Generic: `ask`, `apply-ask`, `ask-http`, `prompt-code-responsibility-check`
-Workflow: `review`, `apply-review`, `review-prompt`, `commit`, `create-implementation-plan`, `implement-plan`, `verify-implementation`, `create-phase-chain`
+Generic: `ask`
+Workflow: `review`, `review-prompt`, `commit`, `create-implementation-plan`, `implement-plan`, `verify-implementation`
+
+Archived commands: `cortex://notes/system/archive/grok-build/commands/INDEX.md`.
 Packet-pattern review: `diff-review`, `diff-review-mcp`, `diff-review-apply`, `review-plan`, `review-arch-doc`
 Knowledge: `journal-entry`, `insight`, `vision`, `todo`
 Docs: `doc-check`, `check-doc-opportunities`

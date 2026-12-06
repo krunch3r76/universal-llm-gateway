@@ -67,9 +67,6 @@ _PLUGIN_ROOT = Path(__file__).resolve().parents[2] / "cursor-plugins" / "ulg-eco
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 _NON_WIDTH_ACTIVE: dict[str, str] = {
-    "cursor-plugins/ulg-ecosystem/commands/prompt-code-responsibility-check.md": (
-        "ACTIVE is a set name in an invariant example (L53)"
-    ),
     "cursor-plugins/ulg-ecosystem/rules/dispatch-kernel_ulg.mdc": (
         "alwaysApply per-file ceiling (1100)"
     ),

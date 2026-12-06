@@ -59,7 +59,7 @@ token. Mid-window escalate: CHECKPOINT with raised detent + STOP.
 | Command | Role |
 |---|---|
 | `/path-sim` | Sole entry — friction / todo / assertion → § Dispatch bindings. **Default for `judgment_required` = bundled** (§ Bundled dispatch). Mid-cascade may run Q-only then A/implement separately. |
-| `/path-sim-address` | **Retired alias** — redirect stub only; same as `/path-sim` bundled. ¬ fork contracts there. |
+| `/path-sim-address` | **Removed (archived)** — use `/path-sim` only. ¬ fork contracts there. |
 | `/work-item-review` | **R-after** entry — post-ship R over a work item's delivery (§ R positions). ¬ a second path-sim arc. |
 
 ### Entry invocations
