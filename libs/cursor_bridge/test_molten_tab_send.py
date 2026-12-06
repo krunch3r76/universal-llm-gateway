@@ -934,7 +934,7 @@ def test_never_raises_hostile_inputs(case: str) -> None:
         def get(self, key: str, default: Any = None) -> Any:
             raise RuntimeError("get broke")
 
-    class StrRaises(Exception):
+    class StrRaisesError(Exception):
         def __str__(self) -> str:
             raise RuntimeError("str broke")
 
@@ -975,7 +975,7 @@ def test_never_raises_hostile_inputs(case: str) -> None:
     elif case == "eval_str_raises":
 
         def _eval(_e: str) -> dict[str, Any]:
-            raise StrRaises("x")
+            raise StrRaisesError("x")
 
         out = send_with_model(
             _SESSION,
@@ -1183,7 +1183,6 @@ def test_no_message_text_in_any_envelope(tmp_path: Path) -> None:
 
 
 def test_non_ok_envelopes_json_serializable(tmp_path: Path) -> None:
-    log = tmp_path / "daemon.log"
     samples = [
         send_with_model("", _MSG, _MODEL_CATALOG, evaluate_js=_ok_eval(), catalog=_CATALOG),
         send_with_model(
