@@ -2,36 +2,76 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
+
 import httpx
 import pytest
+from capability_tree.capability_urls import capability_url
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
-from capability_tree.capability_urls import capability_url
 from systems.pipeline.core.handlers.registry import HandlerRegistry
 from systems.pipeline.registry.core import PipelineRegistry
 from systems.pipeline.registry.handler_declarations import declaration_sha256
 from systems.proxy.dependencies import get_auth_dependency, get_proxy
 from systems.proxy.routers.api import capabilities as capability_routes
-from systems.proxy.routers.api.test_capabilities import _GOOD, _Upstream, _app
+from systems.proxy.routers.api.test_capabilities import _GOOD, _app
 
 pytestmark = pytest.mark.offline
 
 _FIXTURE_STEP = "v1_validate_fixture_v1"
+_FIXTURE_STEP_VAL_ERROR = "v1_validate_val_error_fixture_v1"
+_FIXTURE_STEP_TYPE_ERROR = "v1_validate_type_error_fixture_v1"
+_BAD_MUTATES_STEP = "v1_validate_bad_mutates_fixture_v1"
 
 
 class _ValidateArgs(BaseModel):
     limit: int = Field(default=3, ge=1)
 
 
+class _ValidateArgsRaiseValueError(BaseModel):
+    limit: int
+
+    @field_validator("limit")
+    @classmethod
+    def _check_limit(cls, value: int) -> int:
+        raise ValueError("intentional value error")
+
+
+class _ValidateArgsRaiseTypeError(BaseModel):
+    limit: int
+
+    @field_validator("limit")
+    @classmethod
+    def _check_limit(cls, value: int) -> int:
+        raise TypeError("intentional type error")
+
+
 class _ValidateFixtureHandler:
     step_type = _FIXTURE_STEP
     args_model = _ValidateArgs
     mutates = "read"
+
+
+class _ValidateValueErrorHandler:
+    step_type = _FIXTURE_STEP_VAL_ERROR
+    args_model = _ValidateArgsRaiseValueError
+    mutates = "read"
+
+
+class _ValidateTypeErrorHandler:
+    step_type = _FIXTURE_STEP_TYPE_ERROR
+    args_model = _ValidateArgsRaiseTypeError
+    mutates = "read"
+
+
+class _BadMutatesHandler:
+    step_type = _BAD_MUTATES_STEP
+    mutates = "invalid-value"  # type: ignore[assignment]
 
 
 def _write(path: Path, text: str) -> None:
@@ -87,6 +127,13 @@ def _registry(root: Path) -> PipelineRegistry:
     )
     registry.load()
     return registry
+
+
+def _unregister(step_type: str) -> None:
+    from systems.pipeline.core.domain_router import get_domain_router
+
+    HandlerRegistry._generic_handler_classes.pop(step_type, None)
+    get_domain_router()._generic_handler_classes.pop(step_type, None)
 
 
 def _client(registry: PipelineRegistry, monkeypatch: pytest.MonkeyPatch) -> TestClient:
@@ -148,7 +195,7 @@ def test_validate_get_declared_and_undeclared(tmp_path: Path) -> None:
         expected_hash = declaration_sha256(_ValidateFixtureHandler)
         assert d.json()["declaration_sha256"] == expected_hash
     finally:
-        HandlerRegistry._generic_handler_classes.pop(_FIXTURE_STEP, None)
+        _unregister(_FIXTURE_STEP)
 
 
 def test_validate_post_payload_cases(
@@ -187,7 +234,58 @@ def test_validate_post_payload_cases(
 
         assert client.app.state.admitted["n"] == 0  # type: ignore[attr-defined]
     finally:
-        HandlerRegistry._generic_handler_classes.pop(_FIXTURE_STEP, None)
+        _unregister(_FIXTURE_STEP)
+
+
+def test_validate_post_field_validator_value_error_is_json_safe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "val-error.yaml",
+        _declared_yaml("val-error-pipe", _FIXTURE_STEP_VAL_ERROR),
+    )
+    try:
+        HandlerRegistry.register_class(_ValidateValueErrorHandler)
+        client = _client(_registry(root), monkeypatch)
+        url = capability_url("demo", "val-error-pipe", "validate")
+        response = client.post(url, json={"limit": 1})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["valid"] is False
+        assert body["errors"]
+        json.dumps(body["errors"])
+        assert any(err.get("type") == "value_error" for err in body["errors"])
+    finally:
+        _unregister(_FIXTURE_STEP_VAL_ERROR)
+
+
+def test_validate_post_field_validator_type_error_returns_validator_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "type-error.yaml",
+        _declared_yaml("type-error-pipe", _FIXTURE_STEP_TYPE_ERROR),
+    )
+    try:
+        HandlerRegistry.register_class(_ValidateTypeErrorHandler)
+        client = _client(_registry(root), monkeypatch)
+        url = capability_url("demo", "type-error-pipe", "validate")
+        response = client.post(url, json={"limit": 1})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["valid"] is False
+        assert body["errors"] == [
+            {
+                "type": "validator_raised",
+                "msg": "args validator raised an unexpected error",
+            }
+        ]
+    finally:
+        _unregister(_FIXTURE_STEP_TYPE_ERROR)
 
 
 def test_validate_post_non_object_is_422(
@@ -215,6 +313,96 @@ def test_validate_unknown_member_is_404(
     response = client.get(capability_url("demo", "missing-pipe", "validate"))
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "capability_not_found"
+
+
+def test_validate_wrong_category_redirects_before_vocab_404(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "declared.yaml",
+        _declared_yaml("declared-pipe", _FIXTURE_STEP),
+    )
+    try:
+        HandlerRegistry.register_class(_ValidateFixtureHandler)
+        client = _client(_registry(root), monkeypatch)
+        mismatched = "/api/v1/capabilities/wrongcat/declared-pipe/validate"
+        expected = capability_url("demo", "declared-pipe", "validate")
+        get_resp = client.get(mismatched, follow_redirects=False)
+        assert get_resp.status_code == 308, get_resp.text
+        assert get_resp.headers["location"].endswith(expected)
+        post_resp = client.post(
+            mismatched, json={"limit": 1}, follow_redirects=False
+        )
+        assert post_resp.status_code == 308, post_resp.text
+        assert post_resp.headers["location"].endswith(expected)
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
+def test_validate_skipped_member_returns_capability_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "bad.yaml",
+        _declared_yaml("bad-pipe", _BAD_MUTATES_STEP),
+    )
+    try:
+        HandlerRegistry.register_class(_BadMutatesHandler)
+        registry = _registry(root)
+        assert "bad-pipe" not in registry.pipelines
+        client = _client(registry, monkeypatch)
+        url = capability_url("demo", "bad-pipe", "validate")
+        skipped_get = client.get(url)
+        assert skipped_get.status_code == 404, skipped_get.text
+        assert skipped_get.json()["error"]["code"] == "capability_skipped"
+        skipped_post = client.post(url, json={})
+        assert skipped_post.status_code == 404, skipped_post.text
+        assert skipped_post.json()["error"]["code"] == "capability_skipped"
+    finally:
+        _unregister(_BAD_MUTATES_STEP)
+
+
+def test_validate_put_and_delete_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    client = _client(_registry(root), monkeypatch)
+    url = capability_url("demo", "demo-pipe", "validate")
+    deleted = client.delete(url)
+    assert deleted.status_code == 405
+    assert deleted.json()["code"] == "method_not_allowed"
+    put = client.put(url, json={})
+    assert put.status_code == 405
+
+
+def test_validate_not_ready_is_503(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    registry = _registry(root)
+    app = FastAPI()
+    app.include_router(capability_routes.router, prefix="/api/v1")
+    app.dependency_overrides[get_proxy] = lambda: SimpleNamespace(
+        pipeline_registry=registry,
+        is_pipeline_system_ready=False,
+    )
+    app.dependency_overrides[get_auth_dependency] = lambda: {}
+    client = TestClient(app)
+    url = capability_url("demo", "demo-pipe", "validate")
+    blocked_get = client.get(url)
+    assert blocked_get.status_code == 503, blocked_get.text
+    assert blocked_get.json()["error"]["code"] == "pipeline_system_unavailable"
+    blocked_post = client.post(url, json={"limit": 1})
+    assert blocked_post.status_code == 503, blocked_post.text
+    assert blocked_post.json()["error"]["code"] == "pipeline_system_unavailable"
 
 
 def test_satellite_validate_path_still_relays(
@@ -273,4 +461,4 @@ def test_member_get_links_validate_legacy_keys_unchanged(tmp_path: Path) -> None
         assert body["mutates"] == "read"
         assert "limit" in body["args_schema"]["properties"]
     finally:
-        HandlerRegistry._generic_handler_classes.pop(_FIXTURE_STEP, None)
+        _unregister(_FIXTURE_STEP)

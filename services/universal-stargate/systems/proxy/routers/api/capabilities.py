@@ -16,13 +16,13 @@ from typing import Any
 from urllib.parse import unquote, urlencode
 
 import httpx
+from capability_tree.capability_urls import capability_url
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import ValidationError
 from transport_utils import make_async_client
 from universal_logging import get_logger
 
-from capability_tree.capability_urls import capability_url
 from systems.pipeline.registry.capability_source import build_tree
 from systems.pipeline.registry.handler_declarations import (
     member_validate_href,
@@ -455,14 +455,30 @@ def _local_list(
 _VALIDATE_SUFFIX = "/validate"
 
 
-def _split_validate_member(member: str) -> tuple[str | None, str | None]:
-    """When ``member`` is ``{id}/validate``, return ``(id, validate_url)``."""
+def _split_validate_member(member: str) -> str | None:
+    """When ``member`` is ``{id}/validate``, return ``id``."""
     if not member.endswith(_VALIDATE_SUFFIX):
-        return None, None
+        return None
     member_id = member[: -len(_VALIDATE_SUFFIX)]
     if not member_id or "/" in member_id or _path_has_dotdot(member_id):
-        return None, None
-    return member_id, None
+        return None
+    return member_id
+
+
+def _validate_member_absent(
+    proxy: StargateProxy, tree, member_id: str
+) -> JSONResponse:
+    row = next(
+        (
+            skip
+            for skip in proxy.pipeline_registry.catalog_skips
+            if skip.get("pipeline_id") == member_id
+        ),
+        None,
+    )
+    if row is not None:
+        return _skipped(row)
+    return _not_found(tree, member_id)
 
 
 def _local_validate_get(
@@ -473,20 +489,20 @@ def _local_validate_get(
 ) -> Response:
     if not _local_ready(proxy):
         return _unavailable()
+    tree = build_tree(proxy)
+    member = tree.resolve(member_id)
+    if member is None:
+        return _validate_member_absent(proxy, tree, member_id)
+    if member.category != category:
+        return _canonical_redirect(
+            request, member_validate_href(member.category, member_id)
+        )
     vocabulary = proxy.pipeline_registry._category_vocabulary
     if category not in vocabulary:
         return _error_response(
             404,
             "capability_category_not_found",
             f"Category '{category}' is not in the vocabulary.",
-        )
-    tree = build_tree(proxy)
-    member = tree.resolve(member_id)
-    if member is None:
-        return _not_found(tree, member_id)
-    if member.category != category:
-        return _canonical_redirect(
-            request, member_validate_href(member.category, member_id)
         )
     spec = proxy.pipeline_registry.pipelines.get(member_id)
     if spec is None:
@@ -504,20 +520,20 @@ async def _local_validate_post(
 ) -> Response:
     if not _local_ready(proxy):
         return _unavailable()
+    tree = build_tree(proxy)
+    member = tree.resolve(member_id)
+    if member is None:
+        return _validate_member_absent(proxy, tree, member_id)
+    if member.category != category:
+        return _canonical_redirect(
+            request, member_validate_href(member.category, member_id)
+        )
     vocabulary = proxy.pipeline_registry._category_vocabulary
     if category not in vocabulary:
         return _error_response(
             404,
             "capability_category_not_found",
             f"Category '{category}' is not in the vocabulary.",
-        )
-    tree = build_tree(proxy)
-    member = tree.resolve(member_id)
-    if member is None:
-        return _not_found(tree, member_id)
-    if member.category != category:
-        return _canonical_redirect(
-            request, member_validate_href(member.category, member_id)
         )
     try:
         raw = await request.json()
@@ -718,7 +734,7 @@ async def capability_member(
         return await _relay(request, match, member)
     if request.method == "DELETE":
         return _method_not_allowed()
-    validate_id, _ = _split_validate_member(member)
+    validate_id = _split_validate_member(member)
     if validate_id is not None:
         if request.method not in ("GET", "POST"):
             return _method_not_allowed()

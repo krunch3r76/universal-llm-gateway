@@ -156,6 +156,12 @@ def validate_tree_mode(pipeline: PipelineSpec) -> dict[str, Any]:
     return {"valid": True, "errors": [], "declaration_sha256": sha}
 
 
+def _json_safe_validation_errors(exc: ValidationError) -> list[Any]:
+    """Pydantic error dicts may embed non-JSON ctx values (e.g. exception objects)."""
+    raw = exc.errors(include_url=False)
+    return json.loads(json.dumps(raw, default=str))
+
+
 def validate_payload_mode(
     pipeline: PipelineSpec, body: dict[str, Any]
 ) -> dict[str, Any]:
@@ -172,7 +178,23 @@ def validate_payload_mode(
     except ValidationError as exc:
         return {
             "valid": False,
-            "errors": exc.errors(),
+            "errors": _json_safe_validation_errors(exc),
+            "declaration_sha256": sha,
+        }
+    except Exception:
+        logger.warning(
+            "args_model.model_validate raised outside ValidationError for pipeline %s",
+            getattr(pipeline, "id", "?"),
+            exc_info=True,
+        )
+        return {
+            "valid": False,
+            "errors": [
+                {
+                    "type": "validator_raised",
+                    "msg": "args validator raised an unexpected error",
+                }
+            ],
             "declaration_sha256": sha,
         }
     return {"valid": True, "errors": [], "declaration_sha256": sha}
