@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+from universal_event_bus import Event
 
 from services.git_integration_worker import cursor_home
 from services.git_integration_worker.app import create_app
@@ -19,10 +20,15 @@ from services.git_integration_worker.cursor_dispatch_ledger import (
 from services.git_integration_worker.cursor_home import dispatch_home_path
 from services.git_integration_worker.cursor_sdk_events import FrontierSdkWorkerResumed
 from services.git_integration_worker.cursor_sdk_resume import (
+    ResumeRunModelReadbackMismatch,
+    build_run_model_readback_fields,
     closeout_qualifies_for_resume_retain,
     cursor_sdk_timeout_retain_s,
     dispatch_retain_active,
+    emit_run_model_readback_mismatch_event,
     load_resume_run_context,
+    merge_model_readback_into_closeout_body,
+    model_readback_from_record,
     persist_resume_retain,
     persist_timeout_retain,
     reject_resume_if_ineligible,
@@ -466,7 +472,7 @@ def test_lane_worktree_reuse_updates_last_dispatch(tmp_path: Path) -> None:
 
 
 def test_start_or_resume_agent_branches() -> None:
-    from cursor_sdk.types import LocalSendOptions, SendOptions
+    from cursor_sdk.types import LocalSendOptions, ModelSelection, SendOptions
 
     from services.git_integration_worker.cursor_sdk_resume import ResumeRunContext
 
@@ -480,7 +486,8 @@ def test_start_or_resume_agent_branches() -> None:
     create_send = MagicMock(return_value=run)
     resume_agent.return_value.send = resume_send
     create_agent.return_value.send = create_send
-    options = MagicMock()
+    model = ModelSelection(id="grok-4.5", params=[])
+    options = MagicMock(model=model)
 
     ctx = ResumeRunContext(
         resume_of="parent",
@@ -496,7 +503,8 @@ def test_start_or_resume_agent_branches() -> None:
     resume_agent.assert_called_once_with("agent-parent", options)
     create_agent.assert_not_called()
     resume_send.assert_called_once_with(
-        "continue", SendOptions(local=LocalSendOptions(force=True))
+        "continue",
+        SendOptions(model=model, local=LocalSendOptions(force=True)),
     )
     assert got_run is run
 
@@ -948,6 +956,121 @@ def test_persist_timeout_retain_merges_record_json() -> None:
     assert data["timeout_retain"] is True
     assert data["resume_retain"] is True
     assert data["existing"] is True
+
+
+def test_build_run_model_readback_fields_with_observed_model() -> None:
+    from cursor_sdk.types import AgentOptions, ModelSelection
+
+    requested = ModelSelection(id="grok-4.5", params=[])
+    options = AgentOptions(agent_id="a1", model=requested, local=True)
+    observed = ModelSelection(id="grok-4.5", params=[])
+    result = MagicMock(model=observed)
+    fields = build_run_model_readback_fields(agent_options=options, result=result)
+    assert fields["model_requested"] == {"id": "grok-4.5", "params": []}
+    assert fields["model_observed"] == {"id": "grok-4.5", "params": []}
+    assert fields["model_observed_source"] == "sdk:RunResult.model"
+
+
+def test_build_run_model_readback_fields_absent_model() -> None:
+    from cursor_sdk.types import AgentOptions, ModelSelection
+
+    options = AgentOptions(
+        agent_id="a1", model=ModelSelection(id="composer-2.5", params=[]), local=True
+    )
+    result = MagicMock(model=None)
+    fields = build_run_model_readback_fields(agent_options=options, result=result)
+    assert fields["model_observed"] == "unknown"
+    assert fields["model_observed_source"] == "none"
+
+
+def test_merge_model_readback_into_closeout_body() -> None:
+    closeout = json.dumps({"schema_version": 1, "status": "complete", "summary": "x"})
+    merged = merge_model_readback_into_closeout_body(
+        closeout,
+        model_requested={"id": "grok-4.5", "params": []},
+        model_observed={"id": "composer-2.5", "params": []},
+        model_observed_source="sdk:RunResult.model",
+    )
+    payload = json.loads(merged)
+    assert payload["model_requested"]["id"] == "grok-4.5"
+    assert payload["model_observed"]["id"] == "composer-2.5"
+    assert payload["model_observed_source"] == "sdk:RunResult.model"
+    record = model_readback_from_record(payload)
+    assert record is not None
+    assert record["model_observed"]["id"] == "composer-2.5"
+
+
+def test_emit_run_model_readback_mismatch_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: list[Event] = []
+
+    def _capture(event: Event) -> None:
+        captured.append(event)
+
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_sdk_resume.emit_frontier_event",
+        _capture,
+    )
+    readback = {
+        "model_requested": {"id": "grok-4.5", "params": []},
+        "model_observed": {"id": "composer-2.5", "params": []},
+        "model_observed_source": "sdk:RunResult.model",
+    }
+    emit_run_model_readback_mismatch_event(
+        dispatch_id="d1",
+        thread_id="t1",
+        readback=readback,
+        execution_id="e1",
+    )
+    assert len(captured) == 1
+    assert captured[0].signal == "giw.resume.run.model_readback_mismatch"
+    mismatch = ResumeRunModelReadbackMismatch(
+        dispatch_id="d1",
+        thread_id="t1",
+        model_requested=readback["model_requested"],
+        model_observed=readback["model_observed"],
+        model_observed_source="sdk:RunResult.model",
+        execution_id="e1",
+    )
+    assert captured[0].payload == mismatch.payload
+
+
+def test_resume_of_unprobed_model_refused_at_admit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from dataclasses import replace
+
+    import cursor_capabilities
+    import cursor_capabilities.cursor_capabilities as cap_mod
+
+    store = tmp_path / "parent-store"
+    _insert_parent_row(dispatch_id="parent-disp", state_root=str(store))
+    cap = cap_mod.CURSOR_MODEL_CAPABILITIES["composer-2.5"]
+    unprobed = {
+        **cap_mod.CURSOR_MODEL_CAPABILITIES,
+        "composer-2.5": replace(cap, probed_at=None),
+    }
+    monkeypatch.setattr(cap_mod, "CURSOR_MODEL_CAPABILITIES", unprobed)
+    monkeypatch.setattr(cursor_capabilities, "CURSOR_MODEL_CAPABILITIES", unprobed)
+    bridge = MagicMock()
+    monkeypatch.setattr(
+        "services.git_integration_worker.routes.cursor_sdk.launch_sdk_bridge",
+        bridge,
+    )
+    client = TestClient(create_app())
+    response = client.post(
+        "/api/v1/cursor/dispatch",
+        json={
+            "thread_id": "thread-resume",
+            "model": "cursor/composer-2.5",
+            "dispatch_id": "child-unprobed",
+            "execution_id": "exec-child-unprobed",
+            "message": "resume",
+            "resume_of": "parent-disp",
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "CURSOR_MODEL_UNPROBED"
+    bridge.assert_not_called()
 
 
 def test_resume_admission_http_422(client: TestClient | None = None) -> None:

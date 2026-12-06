@@ -9,21 +9,23 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import asdict, dataclass, is_dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 from claude_bundles.conductor_stop import parse_stop_tokens
 from cursor_sdk import Client
-from cursor_sdk.types import AgentOptions, LocalSendOptions, SendOptions
+from cursor_sdk.types import AgentOptions, LocalSendOptions, ModelSelection, SendOptions
 from fastapi.responses import JSONResponse
+from universal_event_bus import Event, event_factory
 from universal_logging import get_logger
 from universal_protocol import error_envelope
 
 from services.git_integration_worker.cursor_dispatch_ledger import (
     CursorDispatchLedger,
 )
+from services.git_integration_worker.cursor_sdk_events import emit_frontier_event
 from services.git_integration_worker.cursor_sdk_park_ledger import is_discard_park
 from services.git_integration_worker.cursor_sdk_store_locus import (
     load_parent_row,
@@ -525,6 +527,156 @@ def persist_run_progress(dispatch_id: str, fields: dict[str, Any]) -> None:
         logger.exception("run progress merge failed dispatch_id=%s", dispatch_id)
 
 
+_RUN_MODEL_OBSERVED_SOURCE = "sdk:RunResult.model"
+_MODEL_READBACK_RECORD_KEYS = (
+    "model_requested",
+    "model_observed",
+    "model_observed_source",
+)
+
+
+def _model_selection_snapshot(
+    model: str | ModelSelection | Mapping[str, Any] | None,
+) -> str | dict[str, Any] | None:
+    if model is None:
+        return None
+    if isinstance(model, str):
+        return model
+    if isinstance(model, Mapping):
+        return dict(model)
+    if isinstance(model, ModelSelection) or is_dataclass(model):
+        return asdict(model)  # type: ignore[arg-type]
+    model_id = getattr(model, "id", None)
+    if model_id is not None:
+        params = getattr(model, "params", None)
+        if params is not None:
+            return {"id": str(model_id), "params": [asdict(p) for p in params]}
+        return {"id": str(model_id), "params": []}
+    return str(model)
+
+
+def _model_id_from_readback_value(value: Any) -> str | None:
+    if value == "unknown" or value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    if isinstance(value, Mapping):
+        raw = value.get("id")
+        return str(raw) if raw else None
+    return None
+
+
+def run_model_readback_mismatch(
+    *,
+    model_requested: Any,
+    model_observed: Any,
+) -> bool:
+    """True when both sides name an id and they differ (observability only)."""
+    req_id = _model_id_from_readback_value(model_requested)
+    obs_id = _model_id_from_readback_value(model_observed)
+    if not req_id or not obs_id:
+        return False
+    return req_id != obs_id
+
+
+def build_run_model_readback_fields(
+    *,
+    agent_options: AgentOptions,
+    result: Any,
+) -> dict[str, Any]:
+    """Serialize requested vs ``RunResult.model`` readback for record_json."""
+    model_requested = _model_selection_snapshot(agent_options.model)
+    observed = getattr(result, "model", None)
+    if observed is None:
+        return {
+            "model_requested": model_requested,
+            "model_observed": "unknown",
+            "model_observed_source": "none",
+        }
+    return {
+        "model_requested": model_requested,
+        "model_observed": _model_selection_snapshot(observed),
+        "model_observed_source": _RUN_MODEL_OBSERVED_SOURCE,
+    }
+
+
+def model_readback_from_record(data: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Return the three readback keys when all are present on a record blob."""
+    if not all(key in data for key in _MODEL_READBACK_RECORD_KEYS):
+        return None
+    return {key: data[key] for key in _MODEL_READBACK_RECORD_KEYS}
+
+
+def merge_model_readback_into_closeout_body(
+    body: str,
+    *,
+    model_requested: Any,
+    model_observed: Any,
+    model_observed_source: str,
+) -> str:
+    """Patch structured implement closeout JSON with model readback fields."""
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        return body
+    if not isinstance(payload, dict) or payload.get("schema_version") != 1:
+        return body
+    payload["model_requested"] = model_requested
+    payload["model_observed"] = model_observed
+    payload["model_observed_source"] = model_observed_source
+    return json.dumps(payload, ensure_ascii=False)
+
+
+@event_factory
+def ResumeRunModelReadbackMismatch(  # noqa: N802
+    dispatch_id: str,
+    thread_id: str,
+    model_requested: Any,
+    model_observed: Any,
+    model_observed_source: str,
+    execution_id: str | None = None,
+) -> Event:
+    payload: dict[str, Any] = {
+        "dispatch_id": dispatch_id,
+        "thread_id": thread_id,
+        "model_requested": model_requested,
+        "model_observed": model_observed,
+        "model_observed_source": model_observed_source,
+    }
+    if execution_id:
+        payload["execution_id"] = execution_id
+    return Event(
+        signal="giw.resume.run.model_readback_mismatch",
+        payload=payload,
+        role="observation",
+        scope="node",
+    )
+
+
+def emit_run_model_readback_mismatch_event(
+    *,
+    dispatch_id: str,
+    thread_id: str,
+    readback: Mapping[str, Any],
+    execution_id: str | None = None,
+) -> None:
+    if not run_model_readback_mismatch(
+        model_requested=readback["model_requested"],
+        model_observed=readback["model_observed"],
+    ):
+        return
+    emit_frontier_event(
+        ResumeRunModelReadbackMismatch(
+            dispatch_id=dispatch_id,
+            thread_id=thread_id,
+            model_requested=readback["model_requested"],
+            model_observed=readback["model_observed"],
+            model_observed_source=str(readback["model_observed_source"]),
+            execution_id=execution_id,
+        )
+    )
+
+
 def sdk_agent_id_from_agent(agent: Any) -> str | None:
     """Capture SDK agent identity — ``agent_id`` is the stable surface on 1.0.26."""
     value = getattr(agent, "agent_id", None)
@@ -570,7 +722,13 @@ def start_or_resume_agent(
             raise ResumeMcpHandshakeError(handshake)
         # Resume children exist only when the parent ledger row is terminal, so
         # unconditional force on resume is the deliberate superset of that done-when.
-        run = agent.send(prompt, SendOptions(local=LocalSendOptions(force=True)))
+        run = agent.send(
+            prompt,
+            SendOptions(
+                model=agent_options.model,
+                local=LocalSendOptions(force=True),
+            ),
+        )
     else:
         agent = client.create_agent(agent_options)
         run = agent.send(prompt)
