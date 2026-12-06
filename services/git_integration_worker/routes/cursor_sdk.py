@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 from claude_bundles.conductor_stop import is_exit_persist_stop
-from fastapi import APIRouter, FastAPI, HTTPException, Query, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from implement_admission.closeout_helpers import cortex_files_root
 from implement_admission.normalize import _files_from_packet
@@ -194,6 +194,7 @@ from services.git_integration_worker.cursor_sdk_key_entitlement import (
     note_plan_required,
 )
 from services.git_integration_worker.cursor_sdk_lane_branch import associate_lane_branch
+from services.git_integration_worker.cursor_sdk_lane_refresh import StaleLaneError
 from services.git_integration_worker.cursor_sdk_lane_regime import lane_b_regime_active
 from services.git_integration_worker.cursor_sdk_lane_select import (
     LaneScopeRefused,
@@ -319,7 +320,6 @@ from services.git_integration_worker.cursor_sdk_usage_extract import (
 from services.git_integration_worker.cursor_sdk_workspace import (
     resolve_promoted_workspace,
 )
-from services.git_integration_worker.cursor_sdk_lane_refresh import StaleLaneError
 from services.git_integration_worker.cursor_sdk_worktree import (
     NestParentNotFoundError,
     WorktreeMintError,
@@ -347,6 +347,7 @@ from services.git_integration_worker.models.cursor_api import (
     BranchDischargeRequest,
     CursorDispatchRequest,
     CursorDispatchResponse,
+    CursorDispatchResult,
     InjectDispatchRequest,
     LaneWorktreeReleaseRequest,
     ParkDispatchRequest,
@@ -721,6 +722,12 @@ def _outcome_stream_event_fields(outcome: SdkRunOutcome) -> dict[str, Any]:
 
 
 _DISPATCH_ROUTE = "/api/v1/cursor/dispatch"
+
+
+def dispatch_result_href(dispatch_id: str) -> str:
+    """Root-relative href for ``GET {_DISPATCH_ROUTE}/{{dispatch_id}}``."""
+    return f"{_DISPATCH_ROUTE}/{dispatch_id}"
+
 
 _NEST_UNDER_DISPATCH_ID_HINT = (
     "nest_under must be the dispatch_id that team_dispatch returned for the "
@@ -4446,6 +4453,7 @@ async def admit_cursor_dispatch(
         mechanical_executor_gate_applies,
         primary_mechanical_contract_signal,
     )
+
     from services.git_integration_worker.cursor_sdk_model_ban import (
         _parent_resolved_model,
     )
@@ -4478,10 +4486,14 @@ async def admit_cursor_dispatch(
     if not mech_verdict.allowed:
         return _reject_pre_admission(
             req,
-            worker_error_code=str(mech_verdict.code or "MECHANICAL_EXECUTOR_MODEL_REFUSED"),
+            worker_error_code=str(
+                mech_verdict.code or "MECHANICAL_EXECUTOR_MODEL_REFUSED"
+            ),
             failure_layer="validation",
             http_status=int(mech_verdict.http_status or 422),
-            detail_summary=str(mech_verdict.reason or "mechanical executor model refused"),
+            detail_summary=str(
+                mech_verdict.reason or "mechanical executor model refused"
+            ),
             invalid_fields=["model", "handoff_contract"],
             retryable=False,
             validation_stage=str(mech_verdict.validation_stage or "contract_model"),
@@ -5711,6 +5723,35 @@ async def cursor_dispatch_latest_terminal_conductor(
             detail={"found": False, "thread_id": thread_id},
         )
     return {"found": True, **payload}
+
+
+@router.get(
+    "/dispatch/{dispatch_id}",
+    response_model=CursorDispatchResult,
+    summary="Read one cursor-sdk dispatch result (ledger + closeout projection).",
+)
+async def cursor_dispatch_result(
+    dispatch_id: str,
+    response: Response,
+) -> CursorDispatchResult:
+    """Read-only ledger projection; emits no new events."""
+    from services.git_integration_worker.cursor_dispatch_read import (
+        project_dispatch_result,
+    )
+
+    ledger = CursorDispatchLedger.instance()
+    with ledger._connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM cursor_sdk_dispatches WHERE dispatch_id=?",
+            (dispatch_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="dispatch not found")
+    mapped = {k: row[k] for k in row.keys()}
+    href = dispatch_result_href(dispatch_id)
+    response.headers["Content-Location"] = href
+    response.headers["Link"] = f'<{href}>; rel="canonical"'
+    return project_dispatch_result(mapped, links_self_href=href)
 
 
 @router.get("/dispatch-usage-live")

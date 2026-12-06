@@ -297,6 +297,53 @@ class InjectDispatchRequest(BaseModel):
     ttl_s: int | None = None
 
 
+class CursorDispatchObservedFact(BaseModel):
+    """One observed dispatch fact as ``{value, source}`` (never null, never omitted)."""
+
+    value: Any
+    source: str
+
+
+class CursorDispatchObserved(BaseModel):
+    """Terminal facts projected from the ledger row and closeout helpers."""
+
+    status: CursorDispatchObservedFact
+    terminal_status: CursorDispatchObservedFact
+    model: CursorDispatchObservedFact
+    verdict: CursorDispatchObservedFact
+    cost: CursorDispatchObservedFact
+    error_code: CursorDispatchObservedFact
+
+
+class CursorDispatchRequested(BaseModel):
+    """Admit columns only — not ``record_json.model_requested``."""
+
+    model: str | None = None
+    contract: str | None = None
+    caller: str | None = None
+
+
+class CursorDispatchResultSelfLink(BaseModel):
+    """Root-relative ``self`` href for one dispatch result."""
+
+    href: str
+
+
+class CursorDispatchResultLinks(BaseModel):
+    """Relation-keyed links; this increment carries ``self`` only."""
+
+    self: CursorDispatchResultSelfLink
+
+
+class CursorDispatchResult(BaseModel):
+    """Read-only cursor-sdk dispatch result for ``GET /dispatch/{dispatch_id}``."""
+
+    dispatch_id: str
+    requested: CursorDispatchRequested
+    observed: CursorDispatchObserved
+    links: CursorDispatchResultLinks
+
+
 class CursorDispatchResponse(BaseModel):
     """Admission acknowledgement returned before background SDK run."""
 

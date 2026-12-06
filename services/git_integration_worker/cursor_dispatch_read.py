@@ -29,8 +29,20 @@ from services.git_integration_worker.cursor_sdk_deliverables_expected import (
 from services.git_integration_worker.cursor_sdk_ledger_hop import (
     hop_fields_from_record_json,
 )
+from services.git_integration_worker.cursor_sdk_resume import (
+    _model_id_from_readback_value,
+    model_readback_from_record,
+)
 from services.git_integration_worker.cursor_sdk_usage_extract import (
     read_persisted_usage,
+)
+from services.git_integration_worker.models.cursor_api import (
+    CursorDispatchObserved,
+    CursorDispatchObservedFact,
+    CursorDispatchRequested,
+    CursorDispatchResult,
+    CursorDispatchResultLinks,
+    CursorDispatchResultSelfLink,
 )
 from services.git_integration_worker.relay.closeout_relay_common import (
     extract_structured_closeout_full_text,
@@ -48,6 +60,16 @@ _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 _LIVE_STATUSES = ("queued", "admitted", "running", "parked_waiting")
 _CLAIM_CONTRACT = "claim"
 _MILESTONE_TURN_IDS_REASON = "milestone_turn_ids not projected on work-key ledger reads"
+_UNKNOWN_FACT = CursorDispatchObservedFact(value="unknown", source="none")
+_USAGE_COST_VALUE_KEYS = (
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "total_tokens_basis",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "cost_usd",
+)
 
 
 def _is_conductor_row(row: dict[str, Any]) -> bool:
@@ -605,6 +627,84 @@ def _enforce_5kb_budget(payload: dict[str, Any]) -> dict[str, Any]:
     )
 
 
+def _ledger_observed_fact(raw: Any) -> CursorDispatchObservedFact:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return _UNKNOWN_FACT
+    return CursorDispatchObservedFact(value=str(raw), source="ledger")
+
+
+def _cost_observed_fact(
+    usage_cost: dict[str, Any] | None,
+) -> CursorDispatchObservedFact:
+    if usage_cost is None:
+        return _UNKNOWN_FACT
+    cost_source = usage_cost.get("cost_source")
+    source = str(cost_source) if cost_source is not None else "none"
+    leaves: dict[str, Any] = {}
+    for key in _USAGE_COST_VALUE_KEYS:
+        leaf = usage_cost.get(key)
+        leaves[key] = "unknown" if leaf is None else leaf
+    return CursorDispatchObservedFact(value=leaves, source=source)
+
+
+def _model_observed_fact(rec: dict[str, Any]) -> CursorDispatchObservedFact:
+    readback = model_readback_from_record(rec)
+    if readback is None:
+        return _UNKNOWN_FACT
+    source = str(readback.get("model_observed_source") or "none")
+    model_id = _model_id_from_readback_value(readback.get("model_observed"))
+    if model_id is None:
+        return CursorDispatchObservedFact(value="unknown", source=source)
+    return CursorDispatchObservedFact(value=model_id, source=source)
+
+
+def project_dispatch_result(
+    row: dict[str, Any],
+    *,
+    links_self_href: str | None = None,
+) -> CursorDispatchResult:
+    """Project one ledger row into ``CursorDispatchResult`` (read-only GET body)."""
+    rec = _record_json_dict(row)
+    structured = _structured_closeout(row)
+    usage_cost, _usage_reason = _project_usage_cost(row, rec)
+    verdict = _verdict_from_closeout(row, structured)
+    verdict_fact = (
+        CursorDispatchObservedFact(value=verdict, source="closeout")
+        if verdict is not None
+        else _UNKNOWN_FACT
+    )
+    links = CursorDispatchResultLinks(
+        self=CursorDispatchResultSelfLink(
+            href=links_self_href or f"/api/v1/cursor/dispatch/{row.get('dispatch_id')}"
+        )
+    )
+    return CursorDispatchResult(
+        dispatch_id=str(row.get("dispatch_id") or ""),
+        requested=CursorDispatchRequested(
+            model=(
+                str(row["resolved_model"])
+                if row.get("resolved_model") is not None
+                else None
+            ),
+            contract=str(row["contract"]) if row.get("contract") is not None else None,
+            caller=(
+                str(row["caller_agent"])
+                if row.get("caller_agent") is not None
+                else None
+            ),
+        ),
+        observed=CursorDispatchObserved(
+            status=_ledger_observed_fact(row.get("status")),
+            terminal_status=_ledger_observed_fact(row.get("terminal_status")),
+            model=_model_observed_fact(rec),
+            verdict=verdict_fact,
+            cost=_cost_observed_fact(usage_cost),
+            error_code=_UNKNOWN_FACT,
+        ),
+        links=links,
+    )
+
+
 def work_key_ledger_projection(
     work_key: str,
     *,
@@ -732,5 +832,6 @@ __all__ = [
     "latest_terminal_conductor_api_payload",
     "latest_terminal_conductor_row_for_thread",
     "occupancy_projection",
+    "project_dispatch_result",
     "work_key_ledger_projection",
 ]
