@@ -77,7 +77,14 @@ class NativeToolCall:
 
 @dataclass(slots=True)
 class NativeLoopResult:
-    """Terminal state of a native tool loop."""
+    """Terminal state of a native tool loop.
+
+    Anthropic ``stop_reason=refusal`` (HTTP 200) terminates as
+    ``finish_reason=\"refusal\"`` with ``block_reason=\"anthropic_refusal\"``.
+    ``content`` is the refusal notice only — provider partial text is not
+    presented as an answer. Applies to both in-loop turns and the post-
+    exhaustion synthesis round (synthesis refusals keep ``exhausted=True``).
+    """
 
     content: str
     reasoning: Any = None
@@ -97,11 +104,54 @@ class NativeLoopResult:
     apart ``exhausted-with-content`` (synthesis succeeded) from
     ``exhausted-with-content`` (model produced final text on the last
     in-budget turn). When True, ``content`` came from the synthesis
-    round; otherwise ``content`` came from the last in-loop turn."""
+    round; otherwise ``content`` came from the last in-loop turn.
+    Refusal on the synthesis round does not set this True."""
 
     @property
     def tool_calls_made(self) -> int:
         return len(self.tool_calls)
+
+
+def _anthropic_refusal_loop_result(
+    *,
+    result: dict[str, Any],
+    raw: dict[str, Any] | None,
+    captured: list[NativeToolCall],
+    turns_used: int,
+    usage_acc: dict[str, Any],
+    provider: str,
+    exhausted: bool,
+) -> NativeLoopResult:
+    """Build the terminal NativeLoopResult for Anthropic stop_reason=refusal.
+
+    Shared by the in-loop branch and the post-exhaustion synthesis branch so
+    both paths return the notice + ``block_reason=\"anthropic_refusal\"`` and
+    never surface provider partial text as the answer.
+    """
+    stop_details = None
+    if "stop_details" in result:
+        stop_details = result.get("stop_details")
+    elif isinstance(raw, dict) and "stop_details" in raw:
+        stop_details = raw.get("stop_details")
+    notice = (
+        "[Anthropic refusal] The model refused this request "
+        "(block_reason=anthropic_refusal)."
+    )
+    if stop_details is not None:
+        notice = f"{notice} stop_details={json.dumps(stop_details)}"
+    return NativeLoopResult(
+        content=notice,
+        reasoning=result.get("reasoning") or result.get("thinking"),
+        tool_calls=captured,
+        turns_used=turns_used,
+        exhausted=exhausted,
+        cancelled=False,
+        usage=usage_acc,
+        finish_reason="refusal",
+        block_reason="anthropic_refusal",
+        provider=provider,
+        raw=raw if isinstance(raw, dict) else None,
+    )
 
 
 def _mcp_result_text(block: dict[str, Any]) -> str:
@@ -184,7 +234,10 @@ async def run_native_tool_loop(
 
     Returns:
         ``NativeLoopResult`` with terminal content, captured tool trace,
-        usage, reasoning, raw response.
+        usage, reasoning, raw response. Anthropic ``stop_reason=refusal``
+        yields ``finish_reason=\"refusal\"``, ``block_reason=\"anthropic_refusal\"``,
+        and a notice in ``content`` (in-loop or synthesis); other providers'
+        ``finish_reason=\"refusal\"`` (if any) are not remapped.
 
     Raises:
         ValueError if provider has no native path or no API key configured.
@@ -420,38 +473,23 @@ async def _run_native_tool_loop_body(
             )
             tool_calls = result.get("tool_calls")
 
-        if provider == "anthropic" and result.get("finish_reason") == "refusal":
+        if (
+            provider == "anthropic"
+            and isinstance(result, dict)
+            and result.get("finish_reason") == "refusal"
+        ):
             # Anthropic HTTP 200 + stop_reason=refusal is a terminal policy stop,
             # not a successful completion. Do not retry, do not fall through to
             # the empty-tool-calls break (callers would treat partial text as a
             # finished answer), and do not continue the tool loop.
-            stop_details = None
-            if isinstance(result, dict) and "stop_details" in result:
-                stop_details = result.get("stop_details")
-            elif isinstance(raw, dict) and "stop_details" in raw:
-                stop_details = raw.get("stop_details")
-            notice = (
-                "[Anthropic refusal] The model refused this request "
-                "(block_reason=anthropic_refusal)."
-            )
-            if stop_details is not None:
-                notice = f"{notice} stop_details={json.dumps(stop_details)}"
-            return NativeLoopResult(
-                content=notice,
-                reasoning=(
-                    result.get("reasoning") or result.get("thinking")
-                    if isinstance(result, dict)
-                    else None
-                ),
-                tool_calls=captured,
-                turns_used=turns_used,
-                exhausted=False,
-                cancelled=False,
-                usage=usage_acc,
-                finish_reason="refusal",
-                block_reason="anthropic_refusal",
-                provider=provider,
+            return _anthropic_refusal_loop_result(
+                result=result,
                 raw=raw if isinstance(raw, dict) else None,
+                captured=captured,
+                turns_used=turns_used,
+                usage_acc=usage_acc,
+                provider=provider,
+                exhausted=False,
             )
 
         if (
@@ -537,6 +575,22 @@ async def _run_native_tool_loop_body(
                         if isinstance(synth_result, dict)
                         else None,
                     )
+                    if (
+                        provider == "anthropic"
+                        and isinstance(synth_result, dict)
+                        and synth_result.get("finish_reason") == "refusal"
+                    ):
+                        # Same terminal as in-loop refusal: notice + block_reason,
+                        # keep exhausted=True and usage that includes this synth call.
+                        return _anthropic_refusal_loop_result(
+                            result=synth_result,
+                            raw=synth_raw,
+                            captured=captured,
+                            turns_used=turns_used,
+                            usage_acc=usage_acc,
+                            provider=provider,
+                            exhausted=True,
+                        )
                     synth_content = (
                         synth_result.get("content", "")
                         if isinstance(synth_result, dict)
