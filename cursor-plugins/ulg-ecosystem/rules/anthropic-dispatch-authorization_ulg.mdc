@@ -27,7 +27,7 @@ trigger_match_terms:
 | `model=anthropic/*` on `team_dispatch` / Stargate Anthropic Messages API | **Admitted** when `credit_gate_healthy`. Standard (`config/anthropic_credit.yaml`): `anthropic/claude-sonnet-5-5`, `anthropic/claude-haiku-5-5`. High-cost: `anthropic/claude-opus-5-5`, `anthropic/claude-fable-5-1` need `cost_intent=deliberate_high_cost` plus a non-empty reason. Do not refuse a named `anthropic/*` call as prohibited. |
 | `model=cursor/*` on `seat=cursor-sdk` | In use: `cursor/grok-4.7`, `cursor/composer-2.5`. `cursor/claude-*` only when the operator names it available (`consult-routing` § Cursor-sdk generate shape). |
 | Anthropic-family consult (Opus / Sonnet / web-anthropic product) | **web-anthropic-cdp remains the default judgment wire** — cortex-packaged hot paths (`cortex://`) for fewer tool calls; `workspaces://` is readable (name it when exploration is encouraged); ¬ GitHub connector browse. API is the metered alternative, not a replacement for every consult. |
-| Codebase must be navigable on the executor | **`cursor/grok-4.7`** (cursor-sdk) |
+| Codebase must be navigable on the executor | duty `live_checkout` `{high}` `contract=freeform` (currently `resolves: null`) |
 
 **Fable:** standing consult default is the CDP / web-anthropic product picker. `anthropic/claude-fable-5-1` is the high-cost API path (credit gate + `deliberate_high_cost`). Operator-named `cursor/claude-fable-5{,-1}` follows `consult-routing` § Cursor-sdk generate shape.
 

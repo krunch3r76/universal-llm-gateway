@@ -170,7 +170,7 @@ Human-facing awareness (inv 22) is a separate plane.
 7. `blocked ⇒ ask` — never silent-stop with "until you tell me" and no ping.
 8. `tool_absent(life) ⇏ operator_gate` — a missing toys tool that ulg-code exposes is called on ulg-code. Verb for a commission is `team_dispatch`, not `request` / `send(to=cursor)`. ¬ park it on the operator in prose.
 9. **Fable** — standing outside check for architecture-suitability; encourage route, ¬ required every DIRECTIVE.
-10. **Architecture bind** — `cdp/opus-5.5` for the bind; live-checkout file:line depth is `cursor/grok-4.7` `contract=freeform` on cursor-sdk. The four-condition trigger is when to **pick** that checkout seat (hop 4 / T3), not a second gate on effort — once picked, knobs follow the grok card (`effort` through `xhigh`; omitted values stay on the card). `anthropic/*` API is admitted when the credit gate is healthy; this bind's default wire stays CDP. ¬ `cursor/claude-*` unless the operator names it.
+10. **Architecture bind** — `cdp/opus-5.5` for the bind; live-checkout file:line depth is duty `live_checkout` (`contract=freeform` on cursor-sdk; currently `resolves: null`, so the model lives in that duty's allowed list). The four-condition trigger is when to **pick** that checkout seat (hop 4 / T3), not a second gate on effort — once picked, knobs follow the duty (`effort: high`). `anthropic/*` API is admitted when the credit gate is healthy; this bind's default wire stays CDP. ¬ `cursor/claude-*` unless the operator names it.
 11. **Private operator thread** — dedicated private request lane (bus `send` / DISPOSITION; commissions via ulg-code `team_dispatch`) (inv 11); cite endeavor root in `arc:`, ¬ multiplex.
 12. **Vision-resident operator.** Field SOT: skill `directive-authoring-standard` D1. Auto refuses `implement`/`investigate` without `vision:`. MAP escalation-only.
 13. **Escalation runs downward from cursor.** Cursor dispatches Opus/Fable; operator gets shape-level report. **Operator-doctrine carve-out:** subject is this seat's posture/protocol ⇒ operator is principal; cursor posts `TYPE: OPERATOR_GATE`, not consult.
@@ -473,15 +473,15 @@ The codified sequence for binds too deep for the reasoner alone — premium spen
 
 **Preferred:** sub-PM bind after `cursor/grok-4.7` investigate — you supply hop 1 + 7 only. **Direct:** walk hops when bind *is* the work.
 
-### Standing trigger — pick T3 (`cursor/grok-4.7` `contract=freeform`) when **all four** hold
+### Standing trigger — pick T3 (duty `live_checkout`, `contract=freeform`) when **all four** hold
 
 1. A cheaper tier already ran and left a residual — the reasoner's `investigate` closeout did not settle it.
 2. The bind needs **live-checkout verification at file:line depth**, which this seat structurally cannot perform (`inline_only`).
 3. The surface is cross-cutting or invariant-touching — ≥3 subsystems, or a prior bind's premise may be false.
 4. The output **gates an implement wave** whose blast radius exceeds the consult cost.
 
-Once hop 4 fires, effort is the grok card (`low`→`xhigh`). Prefer `high` when the bind gates a **multi-slice** wave. Announce one line —
-model, effort, why. Fewer than four ⇒ do not pick T3; `TYPE: OPERATOR_GATE` with the missing condition named.
+Once hop 4 fires, knobs follow duty `live_checkout` (`effort: high`; currently `resolves: null`, so the model lives in that duty's allowed list). Announce one line —
+duty, effort, why. Fewer than four ⇒ do not pick T3; `TYPE: OPERATOR_GATE` with the missing condition named.
 
 ### Hops
 
@@ -490,7 +490,7 @@ model, effort, why. Fewer than four ⇒ do not pick T3; `TYPE: OPERATOR_GATE` wi
 | 1 | this seat | DIRECTIVE | Pin the Question **without your hypothesis** (inv 28a); name what a wrong bind would cost |
 | 2 | `cursor-sdk` lane B | — | Executor admit; every later hop is nested `cursor-sdk` (inv 19) |
 | 3 | **`seat=cursor-sdk`** | `investigate` | Recon. **Stop the chain here** if the tree answers it — hops 4–5 are not owed |
-| 4 | `cursor/grok-4.7` `{high}` | `freeform` | Live-checkout architecture bind: per-slice `files_expected` + acceptance criteria, ordered |
+| 4 | duty `live_checkout` `{high}` | `freeform` | Live-checkout architecture bind: per-slice `files_expected` + acceptance criteria, ordered |
 | 5 | `cdp/opus-5.5` | `freeform` | **Independent check** — falsify hop 4's load-bearing premises. `cursor/claude-fable-5{,-1}` **blocked** (cost). Do not leave hop 5 undischarged; update peer disclosure (inv 36). |
 | 6 | **`seat=cursor-sdk` `cursor/composer-2.5`** | `mechanical` | Densify into an implement-ready orchestrator packet |
 | 7 | this seat | DISPOSITION | **Shape level, ≤15 lines** — ratify or one correction; ¬ absorb the packet body |
