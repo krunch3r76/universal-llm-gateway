@@ -37,6 +37,7 @@ from .controller.service_config import (
 from .controller.service_ctl import ServiceController
 from .controller.shutdown_gate import QUIT_DRAIN_TIMEOUT_S, BusySnapshot
 from .manage_events import ManageQuitDrainCompleted, ManageQuitDrainStarted
+from .manage_started_observability import announce_manage_started
 from .model.catalog_state import CatalogState
 from .model.local_env import LocalEnv
 from .tui_events import TuiExited, TuiStarted
@@ -225,6 +226,14 @@ class ModelManagerApp(App):
         if self._bound_loops_started:
             return
         self._bound_loops_started = True
+
+        self.run_worker(
+            announce_manage_started(
+                handover_armed=self._armed_record_path is not None
+            ),
+            exclusive=False,
+            name="manage-started-announce",
+        )
 
         await self._service_controller.reconcile_pending_restart_intents()
 
