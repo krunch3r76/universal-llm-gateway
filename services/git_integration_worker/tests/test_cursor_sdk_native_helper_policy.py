@@ -11,8 +11,22 @@ from services.git_integration_worker.cursor_sdk_native_helper_policy import (
     NativeHelperPolicy,
     append_native_helper_attempt,
     harvest_native_helper_attempts,
+    native_helper_hook_command,
     resolve_native_helper_policy,
 )
+
+
+def test_native_helper_hook_entry_has_no_matcher_key() -> None:
+    from services.git_integration_worker.cursor_sdk_native_helper_policy import (
+        _native_helper_hook_entry,
+    )
+
+    entry = _native_helper_hook_entry(native_helper_hook_command())
+    assert entry["failClosed"] is True
+    assert entry["timeout"] == 5
+    # Bug: matcher "task" skipped hook for capital Task and subagentStart explore — see
+    # workspaces://universal-llm-gateway/tmp/reviews/closeouts/42dd4679-160e-44f1-a4f9-fe4fcb06afbf.md
+    assert "matcher" not in entry
 
 
 def test_default_deny_unknown_kind() -> None:
@@ -202,7 +216,9 @@ def test_install_writes_policy_file(tmp_path: Path) -> None:
     assert "preToolUse" in data["hooks"]
     entry = data["hooks"]["preToolUse"][0]
     assert entry["failClosed"] is True
-    assert entry.get("matcher") == "task"
+    # Regression: matcher "task" never ran for tool_name "Task" or subagent_type "explore"
+    # (case-sensitive JS RegExp); omit matcher so the hook script filters every invocation.
+    assert "matcher" not in entry
 
 
 def test_spool_append_harvest_uses_operator_home_under_dispatch_home(

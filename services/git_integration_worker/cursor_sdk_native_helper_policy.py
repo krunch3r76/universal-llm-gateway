@@ -293,8 +293,8 @@ def _native_helper_hook_entry(command: str) -> dict[str, Any]:
         "command": command,
         "failClosed": True,
         "timeout": _NATIVE_HELPER_HOOK_TIMEOUT_S,
-        # SDK preToolUse tool_call name is lowercase ``task`` (AC14 live).
-        "matcher": "task",
+        # Matching is a case-sensitive JS RegExp over tool_name (preToolUse) and
+        # subagent_type (subagentStart); no single matcher covers both — filter in script.
     }
 
 

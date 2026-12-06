@@ -4218,6 +4218,56 @@ def test_closeout_seal_refuses_undeclared_bare_scalar() -> None:
         seal_closeout_payload(payload)
 
 
+def test_closeout_seal_qualifies_native_helper_attempts_denied_true() -> None:
+    """Bare denied=True on native_helper_attempts rows must publish (undeclared scalar defect)."""
+    from services.git_integration_worker.cursor_sdk_closeout_seal import (
+        seal_closeout_payload,
+    )
+
+    payload = {
+        "schema_version": 1,
+        "public_api_changed": False,
+        "native_helper_attempts": [
+            {
+                "kind": "generalpurpose",
+                "tool_name": "Task",
+                "denied": True,
+                "dispatch_id": "d1",
+            }
+        ],
+    }
+    sealed = seal_closeout_payload(payload)
+    row = sealed["native_helper_attempts"][0]
+    assert row["denied"] is True
+    assert row["denied_authority"] == "recorded"
+    assert "native-helper hook" in row["denied_scope"]
+
+
+def test_closeout_seal_qualifies_native_helper_attempts_denied_false() -> None:
+    """Bare denied=False on native_helper_attempts rows must publish without refusal."""
+    from services.git_integration_worker.cursor_sdk_closeout_seal import (
+        seal_closeout_payload,
+    )
+
+    payload = {
+        "schema_version": 1,
+        "public_api_changed": False,
+        "native_helper_attempts": [
+            {
+                "kind": "generalpurpose",
+                "tool_name": "Task",
+                "denied": False,
+                "dispatch_id": "d1",
+            }
+        ],
+    }
+    sealed = seal_closeout_payload(payload)
+    row = sealed["native_helper_attempts"][0]
+    assert row["denied"] is False
+    assert row["denied_authority"] == "recorded"
+    assert "native-helper hook" in row["denied_scope"]
+
+
 def test_closeout_seal_qualifies_run_limits_echo() -> None:
     """run_limits echo from RunLimits.to_record() must publish without UnqualifiedScalarError."""
     from services.git_integration_worker.cursor_sdk_closeout_seal import (
