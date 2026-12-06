@@ -297,22 +297,41 @@ class InjectDispatchRequest(BaseModel):
     ttl_s: int | None = None
 
 
-class CursorDispatchObservedFact(BaseModel):
-    """One observed dispatch fact as ``{value, source}`` (never null, never omitted)."""
+class CursorDispatchStringFact(BaseModel):
+    """Observed string fact (ledger status, model id, verdict, …)."""
 
-    value: Any
+    value: str
+    source: str
+
+
+class CursorDispatchCostValue(BaseModel):
+    """Usage cost leaves from ``_project_usage_cost`` (never includes ``cost_source``)."""
+
+    input_tokens: int | Literal["unknown"]
+    output_tokens: int | Literal["unknown"]
+    total_tokens: int | Literal["unknown"]
+    total_tokens_basis: str | Literal["unknown"]
+    cache_read_tokens: int | Literal["unknown"]
+    cache_write_tokens: int | Literal["unknown"]
+    cost_usd: float | Literal["unknown"]
+
+
+class CursorDispatchCostFact(BaseModel):
+    """Observed cost fact — structured leaves or the absent sentinel ``unknown``."""
+
+    value: CursorDispatchCostValue | Literal["unknown"]
     source: str
 
 
 class CursorDispatchObserved(BaseModel):
     """Terminal facts projected from the ledger row and closeout helpers."""
 
-    status: CursorDispatchObservedFact
-    terminal_status: CursorDispatchObservedFact
-    model: CursorDispatchObservedFact
-    verdict: CursorDispatchObservedFact
-    cost: CursorDispatchObservedFact
-    error_code: CursorDispatchObservedFact
+    status: CursorDispatchStringFact
+    terminal_status: CursorDispatchStringFact
+    model: CursorDispatchStringFact
+    verdict: CursorDispatchStringFact
+    cost: CursorDispatchCostFact
+    error_code: CursorDispatchStringFact
 
 
 class CursorDispatchRequested(BaseModel):

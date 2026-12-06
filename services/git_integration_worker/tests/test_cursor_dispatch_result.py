@@ -12,11 +12,10 @@ from fastapi.testclient import TestClient
 from services.git_integration_worker.app import create_app
 from services.git_integration_worker.cursor_dispatch_ledger import CursorDispatchLedger
 from services.git_integration_worker.cursor_dispatch_read import (
-    _project_usage_cost,
-    _record_json_dict,
     project_dispatch_result,
     work_key_ledger_projection,
 )
+from services.git_integration_worker.models.cursor_api import CursorDispatchCostValue
 from services.git_integration_worker.routes.cursor_sdk import dispatch_result_href
 
 pytestmark = pytest.mark.offline
@@ -110,7 +109,9 @@ def test_project_dispatch_result_readback_separates_requested_and_observed(
         caller_agent="lead-seat",
     )
     row = _row_dict(ledger, "disp-readback")
-    result = project_dispatch_result(row)
+    result = project_dispatch_result(
+        row, links_self_href=dispatch_result_href("disp-readback")
+    )
     assert result.requested.model == "grok-4.5"
     assert result.requested.contract == "implement"
     assert result.requested.caller == "lead-seat"
@@ -127,7 +128,9 @@ def test_project_dispatch_result_no_readback_no_usage_all_unknown_pairs(
     ledger = CursorDispatchLedger.instance()
     _insert_dispatch(ledger, dispatch_id="disp-empty", record_json="{}")
     row = _row_dict(ledger, "disp-empty")
-    result = project_dispatch_result(row)
+    result = project_dispatch_result(
+        row, links_self_href=dispatch_result_href("disp-empty")
+    )
     assert result.observed.model.value == "unknown"
     assert result.observed.model.source == "none"
     assert result.observed.cost.value == "unknown"
@@ -143,6 +146,7 @@ def test_project_dispatch_result_no_readback_no_usage_all_unknown_pairs(
 
 def test_project_dispatch_result_usage_null_leaves_become_unknown(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ledger = CursorDispatchLedger.instance()
     record = json.dumps(
@@ -157,20 +161,55 @@ def test_project_dispatch_result_usage_null_leaves_become_unknown(
         record_json=record,
         resolved_model="composer-2.5",
     )
-    row = _row_dict(ledger, "disp-usage-null")
-    rec = _record_json_dict(row)
-    usage_cost, _ = _project_usage_cost(row, rec)
-    assert usage_cost is not None
-    expected_source = (
-        str(usage_cost["cost_source"])
-        if usage_cost.get("cost_source") is not None
-        else "none"
+
+    def _priced(_row: object, _overrides: object) -> dict[str, object]:
+        return {"cost_usd": 0.01, "cost_source": "catalog"}
+
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_dispatch_read._price_row",
+        _priced,
     )
-    result = project_dispatch_result(row)
-    assert isinstance(result.observed.cost.value, dict)
-    assert result.observed.cost.value["input_tokens"] == 10
-    assert result.observed.cost.value["output_tokens"] == "unknown"
-    assert result.observed.cost.source == expected_source
+    row = _row_dict(ledger, "disp-usage-null")
+    result = project_dispatch_result(
+        row, links_self_href=dispatch_result_href("disp-usage-null")
+    )
+    assert isinstance(result.observed.cost.value, CursorDispatchCostValue)
+    assert result.observed.cost.value.input_tokens == 10
+    assert result.observed.cost.value.output_tokens == "unknown"
+    assert result.observed.cost.source == "catalog"
+
+
+def test_project_dispatch_result_null_cost_source_maps_to_none(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ledger = CursorDispatchLedger.instance()
+    record = json.dumps(
+        {
+            "usage": {"input_tokens": 5, "output_tokens": 1},
+            "usage_capture_status": "captured",
+        }
+    )
+    _insert_dispatch(
+        ledger,
+        dispatch_id="disp-cost-src-null",
+        record_json=record,
+        resolved_model="composer-2.5",
+    )
+
+    def _priced(_row: object, _overrides: object) -> dict[str, object]:
+        return {"cost_usd": None, "cost_source": None}
+
+    monkeypatch.setattr(
+        "services.git_integration_worker.cursor_dispatch_read._price_row",
+        _priced,
+    )
+    row = _row_dict(ledger, "disp-cost-src-null")
+    result = project_dispatch_result(
+        row, links_self_href=dispatch_result_href("disp-cost-src-null")
+    )
+    assert isinstance(result.observed.cost.value, CursorDispatchCostValue)
+    assert result.observed.cost.source == "none"
 
 
 def test_get_dispatch_result_headers_and_links(
@@ -182,7 +221,9 @@ def test_get_dispatch_result_headers_and_links(
     assert resp.status_code == 200
     href = dispatch_result_href("disp-http")
     assert resp.headers["content-location"] == href
-    assert href in resp.headers.get("link", "")
+    link_header = resp.headers.get("link", "")
+    assert href in link_header
+    assert 'rel="canonical"' in link_header
     body = resp.json()
     assert body["dispatch_id"] == "disp-http"
     assert body["links"]["self"]["href"] == href
@@ -257,7 +298,9 @@ def test_openapi_lists_dispatch_result_get(client: TestClient) -> None:
         "application/json"
     ]["schema"].get("$ref", "")
     assert ref.endswith("CursorDispatchResult")
-    assert "CursorDispatchResult" in schema.get("components", {}).get("schemas", {})
+    components = schema.get("components", {}).get("schemas", {})
+    assert "CursorDispatchResult" in components
+    assert "CursorDispatchCostValue" in components
 
 
 def test_work_key_ledger_fixture_unchanged(tmp_path: Path) -> None:
