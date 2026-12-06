@@ -581,7 +581,8 @@ async def test_delivery_failed_after_refusal_posts_paste_lane_only(
     assert published
     assert calls[0] == ("990001", "compact")
     assert calls[-1] == ("990002", "delivery_failed")
-    assert "990001" not in [c[0] for c in calls[1:] if c[1] != "blocked:delivery_failed"]
+    tail = [c[0] for c in calls[1:] if c[1] != "blocked:delivery_failed"]
+    assert "990001" not in tail
 
 
 @pytest.mark.asyncio
@@ -624,8 +625,8 @@ async def test_notice_only_success_returns_false_compact(
 ) -> None:
     """B1 — DELIVERY FAILED notice ok does not count as harvest delivery."""
     from systems.frontier_consult import cdp_onbehalf_delivery as delivery
-    from systems.frontier_consult.cdp_onbehalf_delivery import SidecarResult
     from systems.frontier_consult.cdp_leg_status_route import build_leg_status_payload
+    from systems.frontier_consult.cdp_onbehalf_delivery import SidecarResult
 
     calls = _install_post_recording(monkeypatch)
     published: list[dict[str, object]] = []
@@ -767,6 +768,7 @@ async def test_invalid_body_mode_notice_only_emits_delivery_failed(
     from typing import cast
 
     from bus_compact_pointer import BodyMode
+
     from systems.frontier_consult import cdp_onbehalf_delivery as delivery
 
     published: list[dict[str, object]] = []

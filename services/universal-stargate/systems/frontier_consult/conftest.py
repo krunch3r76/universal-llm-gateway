@@ -88,7 +88,7 @@ def _reset_drift_gate_state():
 
 @pytest.fixture(autouse=True)
 def _block_live_agent_bus_http(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail closed if a test invokes real agent-bus HTTP (mock ``make_async_client``)."""
+    """Fail closed on real agent-bus HTTP; tests must mock ``make_async_client``."""
     from systems.frontier_consult import cdp_generate_worker as cdp_worker
 
     def _refuse_live_bus(*_args: object, **_kwargs: object) -> None:
