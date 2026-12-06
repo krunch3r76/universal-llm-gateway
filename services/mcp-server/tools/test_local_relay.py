@@ -5,7 +5,7 @@ import threading
 import time
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import httpx
 import pytest
@@ -420,7 +420,7 @@ def test_stargate_registry_matches_pipeline_url_authority() -> None:
     assert cfg["url"] is STARGATE_URL
     assert cfg["url"] == os.environ.get("STARGATE_URL", "http://io:9999")
     assert "token_env" not in cfg
-    assert cfg["path_prefixes"] == relay_mod._STARGATE_PATH_PREFIXES
+    assert "path_prefixes" not in cfg
 
 
 def test_stargate_capabilities_post_uses_pipeline_auth_and_url() -> None:
@@ -466,6 +466,20 @@ _PATH_ESCAPE_CASES = [
     "/api/v1/capabilities/%2e%2e/gateways/x/disable",
     " /turns",
     "/turns\n",
+]
+
+_ENCODED_TRAVERSAL_STARGATE = [
+    "/api/v1/capabilities/..%2fgateways",
+    "/api/v1/capabilities/%2e%2e%2fgateways",
+    "/api/v1/capabilities/%252e%252e/gateways",
+    "/api/v1/capabilities/foo%2f..%2f..%2fgateways",
+    "/api/v1/capabilities/..;",
+]
+
+_ENCODED_TRAVERSAL_AGENT_BUS = [
+    "/threads/..%2fsecret",
+    "/threads/%2e%2e%2fsecret",
+    "/threads/%252e%252e/secret",
 ]
 
 
@@ -539,20 +553,132 @@ def test_stargate_executions_get_allowed() -> None:
     client.request.assert_called_once()
 
 
+@pytest.mark.parametrize("bad_path", _ENCODED_TRAVERSAL_STARGATE)
+def test_encoded_traversal_refused_for_stargate(bad_path: str) -> None:
+    with patch("tools._local_relay.make_sync_client") as mk:
+        result = relay("stargate", "GET", bad_path)
+    mk.assert_not_called()
+    assert result.get("code") == "relay_path_invalid"
+
+
+@pytest.mark.parametrize("bad_path", _ENCODED_TRAVERSAL_AGENT_BUS)
+def test_encoded_traversal_refused_for_agent_bus_no_token(
+    bad_path: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AGENT_BUS_TOKEN", "must-not-read")
+    getenv_calls: list[tuple[Any, ...]] = []
+    real_getenv = os.environ.get
+
+    def _tracking_getenv(key: str, default: str | None = None) -> str | None:
+        getenv_calls.append((key, default))
+        return real_getenv(key, default)
+
+    with (
+        patch("tools._local_relay.make_sync_client") as mk,
+        patch("tools._local_relay.os.environ.get", side_effect=_tracking_getenv),
+    ):
+        result = relay("agent-bus", "GET", bad_path)
+    mk.assert_not_called()
+    assert result.get("code") == "relay_path_invalid"
+    assert not any(call[0] == "AGENT_BUS_TOKEN" for call in getenv_calls)
+
+
+def test_path_prefix_fixture_service_enforces_allowlist() -> None:
+    with patch("tools._local_relay.make_sync_client") as mk:
+        result = relay("_path_prefix_fixture", "GET", "/other/route")
+    mk.assert_not_called()
+    assert result.get("code") == "relay_path_not_allowed"
+    assert result.get("allowed_prefixes") == list(relay_mod._STARGATE_PATH_PREFIXES)
+
+
 @pytest.mark.parametrize(
     ("path", "method"),
     [
         ("/api/v1/gateways/foo/disable", "POST"),
-        ("/api/v1/parameters/profiles/reload", "POST"),
-        ("/api/v1/parameters/profile", "DELETE"),
         ("/api/v1/admin/active-work", "GET"),
-        ("/api/v1/capabilities/../gateways/x/disable", "POST"),
     ],
 )
-def test_stargate_admin_paths_refused(path: str, method: str) -> None:
-    with patch("tools._local_relay.make_sync_client") as mk:
+def test_stargate_admin_paths_reach_mock_client(path: str, method: str) -> None:
+    client = MagicMock(spec=httpx.Client)
+    response = MagicMock(spec=httpx.Response)
+    response.status_code = 200
+    response.json.return_value = {"ok": True}
+    client.request.return_value = response
+
+    with (
+        patch("tools._local_relay.make_sync_client", return_value=client) as mk,
+        patch("tools.pipeline._stargate_headers", return_value={}),
+        patch("tools._local_relay.record"),
+    ):
         result = relay("stargate", method, path)
+
+    assert result == {"ok": True}
+    mk.assert_called_once()
+    client.request.assert_called_once_with(method, path, json=None, headers={})
+
+
+def test_stargate_headers_failure_returns_coded_error() -> None:
+    with (
+        patch("tools._local_relay.make_sync_client") as mk,
+        patch(
+            "tools.pipeline._stargate_headers",
+            side_effect=RuntimeError("surface broke"),
+        ),
+        patch("tools._local_relay.record"),
+    ):
+        result = relay("stargate", "GET", "/api/v1/capabilities")
     mk.assert_not_called()
-    assert result.get("code") in {"relay_path_invalid", "relay_path_not_allowed"}
-    if result.get("code") == "relay_path_not_allowed":
-        assert "allowed_prefixes" in result
+    assert result == {
+        "error": "Failed to build relay request headers",
+        "code": "relay_headers_failed",
+        "service": "stargate",
+        "detail": "surface broke",
+    }
+
+
+def test_stargate_rejects_caller_token_before_io() -> None:
+    with patch("tools._local_relay.make_sync_client") as mk:
+        result = relay(
+            "stargate",
+            "GET",
+            "/api/v1/capabilities",
+            token="sk-evil",
+        )
+    mk.assert_not_called()
+    assert result.get("code") == "relay_token_not_allowed"
+
+
+def test_query_string_may_contain_at_space_and_scheme_agent_bus() -> None:
+    client = MagicMock(spec=httpx.Client)
+    response = MagicMock(spec=httpx.Response)
+    response.status_code = 200
+    response.json.return_value = {"ok": True}
+    client.request.return_value = response
+    path = "/turns?who=user@host&note=http://x.test/foo bar"
+
+    with (
+        patch("tools._local_relay.make_sync_client", return_value=client),
+        patch("tools._local_relay.record"),
+    ):
+        result = relay("agent-bus", "GET", path)
+
+    assert result == {"ok": True}
+    client.request.assert_called_once_with("GET", path, json=None, headers=ANY)
+
+
+def test_query_string_may_contain_at_space_and_scheme_cortex_api() -> None:
+    client = MagicMock(spec=httpx.Client)
+    response = MagicMock(spec=httpx.Response)
+    response.status_code = 200
+    response.json.return_value = {"ok": True}
+    client.request.return_value = response
+    path = "/entity_get?uri=http://cortex@x&filter=a b"
+
+    with (
+        patch("tools._local_relay.make_sync_client", return_value=client),
+        patch("tools._local_relay.record"),
+    ):
+        result = relay("cortex-api", "GET", path)
+
+    assert result == {"ok": True}
+    client.request.assert_called_once_with("GET", path, json=None, headers={})

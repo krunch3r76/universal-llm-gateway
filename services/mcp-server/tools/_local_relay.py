@@ -30,6 +30,8 @@ from tools.pipeline import STARGATE_URL
 logger = logging.getLogger(__name__)
 
 _CONTROL_OR_SPACE = re.compile(r"[\x00-\x1f\x7f\s]")
+_FORBIDDEN_PATH_ENCODINGS = re.compile(r"%(2f|5c|2e|25)", re.IGNORECASE)
+_MAX_PATH_DECODE_ROUNDS = 5
 
 _REQUEST_TIMEOUT = 30.0
 # Tip fetch is index-tail (a:37201); when agent-bus wedges, burning the full
@@ -70,8 +72,14 @@ _SERVICES: dict[str, dict[str, Any]] = {
     "email-bridge": {
         "url": DEFAULT_EMAIL_BRIDGE_URL,
     },
+    # Unrestricted Stargate reach (Kaywan 2026-12-06): capabilities, executions,
+    # mutate/admin routes (gateways enable/disable, parameters profile, etc.).
     "stargate": {
         "url": STARGATE_URL,
+    },
+    # Test-only registry shape for optional path_prefixes (not a live MCP target).
+    "_path_prefix_fixture": {
+        "url": "http://fixture.invalid",
         "path_prefixes": _STARGATE_PATH_PREFIXES,
     },
 }
@@ -347,13 +355,20 @@ def _path_error(message: str, **extra: Any) -> dict[str, Any]:
     return payload
 
 
-def _segment_is_dotdot(segment: str) -> bool:
-    decoded = unquote(segment)
-    return decoded == ".." or segment.lower() in {"%2e%2e", "%2E%2E"}
+def _fully_percent_decode(path_part: str) -> tuple[str | None, dict[str, Any] | None]:
+    current = path_part
+    for _ in range(_MAX_PATH_DECODE_ROUNDS):
+        decoded = unquote(current)
+        if decoded == current:
+            return decoded, None
+        current = decoded
+    if unquote(current) != current:
+        return None, _path_error("path percent-encoding exceeds decode depth")
+    return current, None
 
 
-def _normalize_path_part(path_part: str) -> str | None:
-    """Collapse ``.`` / ``..`` segments; return None when ``..`` escapes root."""
+def _normalize_decoded_path(path_part: str) -> str | None:
+    """Normalize a fully decoded path; None when ``..`` escapes root or ``//`` present."""
     if not path_part.startswith("/"):
         return None
     if path_part == "/":
@@ -361,9 +376,11 @@ def _normalize_path_part(path_part: str) -> str | None:
     segments = path_part.split("/")
     stack: list[str] = []
     for segment in segments[1:]:
-        if segment == "" or unquote(segment) == ".":
+        if segment == "":
+            return None
+        if segment == ".":
             continue
-        if _segment_is_dotdot(segment):
+        if segment == "..":
             if not stack:
                 return None
             stack.pop()
@@ -373,39 +390,51 @@ def _normalize_path_part(path_part: str) -> str | None:
 
 
 def _validate_relay_path(path: str) -> tuple[str | None, dict[str, Any] | None]:
-    """Reject absolute URLs and non-canonical path forms before any outbound I/O."""
+    """Reject absolute URLs, traversal encodings, and non-canonical paths before I/O."""
     if not path or not isinstance(path, str):
         return None, _path_error("path must be a non-empty string")
-    if _CONTROL_OR_SPACE.search(path):
-        return None, _path_error(
-            "path must not contain control characters or whitespace"
-        )
-    if "\\" in path:
-        return None, _path_error("path must not contain backslashes")
     if path.startswith("//"):
         return None, _path_error("path must not be a scheme-relative URL")
-    if "://" in path:
-        return None, _path_error(
-            "path must be a relative reference, not an absolute URL"
-        )
     slash = path.find("/")
-    if slash < 0:
-        return None, _path_error("path must start with /")
     if slash != 0 or (len(path) > 1 and path[1] == "/"):
         return None, _path_error("path must start with a single /")
     path_part, sep, query = path.partition("?")
+    if _CONTROL_OR_SPACE.search(path_part):
+        return None, _path_error(
+            "path must not contain control characters or whitespace"
+        )
+    if "\\" in path_part:
+        return None, _path_error("path must not contain backslashes")
+    if "://" in path_part:
+        return None, _path_error(
+            "path must be a relative reference, not an absolute URL"
+        )
     if "@" in path_part:
         return None, _path_error("path must not contain @")
-    if not path_part.startswith("/"):
-        return None, _path_error("path must start with /")
-    normalized = _normalize_path_part(path_part)
+    if _FORBIDDEN_PATH_ENCODINGS.search(path_part):
+        return None, _path_error(
+            "path must not contain encoded slash, backslash, dot, or percent"
+        )
+    decoded, decode_err = _fully_percent_decode(path_part)
+    if decode_err is not None:
+        return None, decode_err
+    assert decoded is not None
+    try:
+        decoded.encode("ascii")
+    except UnicodeEncodeError:
+        return None, _path_error("path must be ASCII after decoding")
+    if "\\" in decoded or _CONTROL_OR_SPACE.search(decoded):
+        return None, _path_error("decoded path must not contain backslash or controls")
+    if ";" in decoded or "//" in decoded:
+        return None, _path_error("decoded path must not contain ; or //")
+    if "://" in decoded:
+        return None, _path_error("decoded path must not contain a scheme")
+    normalized = _normalize_decoded_path(decoded)
     if normalized is None:
         return None, _path_error("path must not escape above the root with .. segments")
-    if normalized != path_part:
-        return None, _path_error(
-            "path must be canonical (no . or .. segments, including percent-encoded)"
-        )
-    canonical = f"{path_part}{sep}{query}" if sep else path_part
+    if normalized != decoded:
+        return None, _path_error("path must be canonical after full percent-decoding")
+    canonical = f"{decoded}{sep}{query}" if sep else decoded
     return canonical, None
 
 
@@ -493,7 +522,15 @@ def _request_headers(
     Stargate uses the same surface header as ``tools.pipeline`` (no bearer env).
     """
     token_env = svc_config.get("token_env", "")
-    bearer = token or (os.environ.get(token_env, "") if token_env else "")
+    bearer: str | None = None
+    if token_env:
+        bearer = token or os.environ.get(token_env, "")
+    elif token:
+        if service == "stargate":
+            raise ValueError("caller token is not permitted for stargate relay")
+        # Ignore caller token for other tokenless services (e.g. cortex-api).
+    else:
+        bearer = None
     headers: dict[str, str] = {}
     if bearer:
         headers["Authorization"] = f"Bearer {bearer}"
@@ -530,6 +567,13 @@ def relay(
     if svc_config is None:
         return {
             "error": (f"Unknown service: {service!r}. Available: {sorted(_SERVICES)}")
+        }
+
+    if service == "stargate" and isinstance(token, str) and token.strip():
+        return {
+            "error": "Caller token is not permitted for stargate relay",
+            "code": "relay_token_not_allowed",
+            "service": service,
         }
 
     canonical_path, path_err = _validate_relay_path(path)
@@ -578,7 +622,21 @@ def relay(
     )
 
     try:
-        headers = _request_headers(service, svc_config, token)
+        try:
+            headers = _request_headers(service, svc_config, token)
+        except Exception as exc:
+            duration = monotonic_now() - t0
+            _record_failed(
+                error="relay_headers_failed",
+                duration=duration,
+                detail=str(exc),
+            )
+            return {
+                "error": "Failed to build relay request headers",
+                "code": "relay_headers_failed",
+                "service": service,
+                "detail": str(exc),
+            }
         try:
             response = _request_with_wall_clock(
                 service_url=service_url,
