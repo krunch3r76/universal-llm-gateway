@@ -28,6 +28,7 @@ _FIXTURE_STEP = "v1_validate_fixture_v1"
 _FIXTURE_STEP_VAL_ERROR = "v1_validate_val_error_fixture_v1"
 _FIXTURE_STEP_TYPE_ERROR = "v1_validate_type_error_fixture_v1"
 _FIXTURE_STEP_UNSERIAL_CTX = "v1_validate_unserial_ctx_fixture_v1"
+_FIXTURE_STEP_EXC_CTX = "v1_validate_exc_ctx_fixture_v1"
 _FIXTURE_STEP_REQUIRED_STR = "v1_validate_required_str_fixture_v1"
 _BAD_MUTATES_STEP = "v1_validate_bad_mutates_fixture_v1"
 
@@ -63,6 +64,17 @@ class _ValidateArgsUnserializableCtx(BaseModel):
         raise PydanticCustomError("custom", "bad", {"k": {("t",): 1}})
 
 
+class _ValidateArgsExcCtx(BaseModel):
+    limit: int
+
+    @field_validator("limit")
+    @classmethod
+    def _check_limit(cls, value: int) -> int:
+        raise PydanticCustomError(
+            "custom", "bad", {"k": RuntimeError("SECRET_EXCEPTION_TEXT")}
+        )
+
+
 class _ValidateArgsRequiredStr(BaseModel):
     name: str
 
@@ -88,6 +100,12 @@ class _ValidateTypeErrorHandler:
 class _ValidateUnserializableCtxHandler:
     step_type = _FIXTURE_STEP_UNSERIAL_CTX
     args_model = _ValidateArgsUnserializableCtx
+    mutates = "read"
+
+
+class _ValidateExcCtxHandler:
+    step_type = _FIXTURE_STEP_EXC_CTX
+    args_model = _ValidateArgsExcCtx
     mutates = "read"
 
 
@@ -427,6 +445,28 @@ def test_validate_post_unserializable_validation_errors_returns_200(
         assert body["errors"][0]["type"] == "errors_unserializable"
     finally:
         _unregister(_FIXTURE_STEP_UNSERIAL_CTX)
+
+
+def test_validate_post_exception_object_in_ctx_does_not_echo_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "exc-ctx.yaml",
+        _declared_yaml("exc-ctx-pipe", _FIXTURE_STEP_EXC_CTX),
+    )
+    try:
+        HandlerRegistry.register_class(_ValidateExcCtxHandler)
+        client = _client(_registry(root), monkeypatch)
+        url = capability_url("demo", "exc-ctx-pipe", "validate")
+        response = client.post(url, json={"limit": 1})
+        assert response.status_code == 200, response.text
+        assert response.json()["valid"] is False
+        assert "SECRET_EXCEPTION_TEXT" not in response.text
+        assert "RuntimeError" in response.text
+    finally:
+        _unregister(_FIXTURE_STEP_EXC_CTX)
 
 
 def test_validate_post_field_validator_type_error_returns_validator_raised(
