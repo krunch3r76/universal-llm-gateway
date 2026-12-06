@@ -193,6 +193,42 @@ def test_call_idempotency_key_invalid_is_422(
     assert client.app.state.admitted["n"] == 0  # type: ignore[attr-defined]
 
 
+def test_call_target_thread_lone_surrogate_is_422(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    client = _client(_registry(root), monkeypatch)
+    url = capability_url("demo", "demo-pipe")
+    response = client.post(
+        url,
+        content=(
+            b'{"model":"demo-pipe","messages":[],"target_thread":"\\ud800"}'
+        ),
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"] == "invalid_body_encoding"
+    assert client.app.state.admitted["n"] == 0  # type: ignore[attr-defined]
+
+
+def test_call_model_lone_surrogate_is_422(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    client = _client(_registry(root), monkeypatch)
+    url = capability_url("demo", "demo-pipe")
+    response = client.post(
+        url,
+        content=b'{"model":"\\ud800","messages":[]}',
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"] == "invalid_body_encoding"
+    assert client.app.state.admitted["n"] == 0  # type: ignore[attr-defined]
+
+
 def test_call_idempotency_key_lone_surrogate_is_422(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -206,7 +242,7 @@ def test_call_idempotency_key_lone_surrogate_is_422(
         headers={"content-type": "application/json"},
     )
     assert response.status_code == 422, response.text
-    assert response.json()["error"] == "invalid_idempotency_key"
+    assert response.json()["error"] == "invalid_body_encoding"
     assert client.app.state.admitted["n"] == 0  # type: ignore[attr-defined]
 
 
@@ -399,6 +435,7 @@ def test_call_eval_mutates_read_202(
         )
         assert response.status_code == 202, response.text
         assert response.json()["purpose"] == "eval"
+        assert client.app.state.admitted["n"] == 1  # type: ignore[attr-defined]
     finally:
         _unregister(_READ_STEP)
 

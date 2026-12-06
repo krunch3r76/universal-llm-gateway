@@ -136,6 +136,16 @@ def _invalid_idempotency_key_response() -> JSONResponse:
     return JSONResponse(status_code=422, content={"error": "invalid_idempotency_key"})
 
 
+def _invalid_body_encoding_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": "invalid_body_encoding",
+            "detail": "request body contains text that cannot be encoded as UTF-8",
+        },
+    )
+
+
 def _purpose_not_supported_response(purpose: str) -> JSONResponse:
     return JSONResponse(
         status_code=422,
@@ -704,6 +714,10 @@ async def _local_post(
         return _error_response(
             422, "validation_error", "Request body must be a JSON object."
         )
+    try:
+        json.dumps(raw, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        return _invalid_body_encoding_response()
     purpose, idempotency_key, call_error = _parse_call_body_fields(raw)
     if call_error is not None:
         return call_error
