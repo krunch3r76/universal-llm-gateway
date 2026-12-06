@@ -75,6 +75,19 @@ def _emit_orphaned(link: dict[str, Any], *, reason: str) -> None:
     )
 
 
+_ORPHAN_NOTICE_FIELD_MAX = 160
+
+
+def _orphan_notice_field(
+    value: object, *, max_len: int = _ORPHAN_NOTICE_FIELD_MAX
+) -> str:
+    """Single-line, bounded stall/error text for orphan notices."""
+    text = " ".join(str(value).split())
+    if len(text) <= max_len:
+        return text
+    return text[: max(0, max_len - 1)].rstrip() + "…"
+
+
 def _closed_without_delivery_body(
     *,
     execution_id: str,
@@ -88,9 +101,9 @@ def _closed_without_delivery_body(
         return base
     parts = [base]
     if stall:
-        parts.append(f"stall_stage: {stall}")
+        parts.append(f"stall_stage: {_orphan_notice_field(stall)}")
     if err:
-        parts.append(f"error: {err}")
+        parts.append(f"error: {_orphan_notice_field(err)}")
     return " ".join(parts)
 
 

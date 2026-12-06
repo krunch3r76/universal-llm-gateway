@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from bus_compact_pointer import (
@@ -360,7 +360,7 @@ async def _post_cdp_turn_resilient(
     paste_lane_id = parse_paste_lane_retry_thread_id(outcome)
     if paste_lane_id is None:
         return outcome
-    return await post_cdp_turn(
+    paste_outcome = await post_cdp_turn(
         thread_id=paste_lane_id,
         to_agent=to_agent,
         subject=subject,
@@ -368,6 +368,44 @@ async def _post_cdp_turn_resilient(
         request_id=request_id,
         pointer_turn=pointer_turn,
         **extra,
+    )
+    return replace(
+        paste_outcome,
+        paste_lane_redirect_attempted=True,
+        house_paste_lane_retry_thread_id=paste_lane_id,
+    )
+
+
+async def _post_delivery_failed_turn(
+    *,
+    thread_id: str,
+    to_agent: str,
+    fail_subject: str,
+    fail_body: str,
+    request_id: str,
+    pointer_turn: int,
+    last_outcome: Any,
+) -> Any:
+    """Post DELIVERY FAILED without a second house→paste round after redirect."""
+    from .cdp_generate_worker import post_cdp_turn
+
+    paste_hint = last_outcome.house_paste_lane_retry_thread_id
+    if last_outcome.paste_lane_redirect_attempted and paste_hint:
+        return await post_cdp_turn(
+            thread_id=paste_hint,
+            to_agent=to_agent,
+            subject=fail_subject,
+            body=fail_body,
+            request_id=request_id,
+            pointer_turn=pointer_turn,
+        )
+    return await _post_cdp_turn_resilient(
+        thread_id=thread_id,
+        to_agent=to_agent,
+        subject=fail_subject,
+        body=fail_body,
+        request_id=request_id,
+        pointer_turn=pointer_turn,
     )
 
 
@@ -462,13 +500,14 @@ async def deliver_cdp_result_turn(
         if body is None:
             fail_subject = f"cdp DELIVERY FAILED — {result.execution_id[:8]}"
             fail_body = format_onbehalf_delivery_failed_body(result)
-            final = await _post_cdp_turn_resilient(
+            final = await _post_delivery_failed_turn(
                 thread_id=thread_id,
                 to_agent=to_agent,
-                subject=fail_subject,
-                body=fail_body,
+                fail_subject=fail_subject,
+                fail_body=fail_body,
                 request_id=request_id,
                 pointer_turn=pointer_turn,
+                last_outcome=last_outcome,
             )
             if not final.ok:
                 logger.critical(
@@ -507,27 +546,29 @@ async def deliver_cdp_result_turn(
     )
     if last_outcome.ok:
         return True
-    await asyncio.sleep(_POST_RETRY_SLEEP_S)
-    last_outcome = await _post_cdp_turn_resilient(
-        thread_id=thread_id,
-        to_agent=to_agent,
-        subject=subject,
-        body=body,
-        request_id=request_id,
-        pointer_turn=pointer_turn,
-        post_extra=post_extra,
-    )
-    if last_outcome.ok:
-        return True
+    if not last_outcome.paste_lane_redirect_attempted:
+        await asyncio.sleep(_POST_RETRY_SLEEP_S)
+        last_outcome = await _post_cdp_turn_resilient(
+            thread_id=thread_id,
+            to_agent=to_agent,
+            subject=subject,
+            body=body,
+            request_id=request_id,
+            pointer_turn=pointer_turn,
+            post_extra=post_extra,
+        )
+        if last_outcome.ok:
+            return True
     fail_subject = f"cdp DELIVERY FAILED — {result.execution_id[:8]}"
     fail_body = format_onbehalf_delivery_failed_body(result)
-    final = await _post_cdp_turn_resilient(
+    final = await _post_delivery_failed_turn(
         thread_id=thread_id,
         to_agent=to_agent,
-        subject=fail_subject,
-        body=fail_body,
+        fail_subject=fail_subject,
+        fail_body=fail_body,
         request_id=request_id,
         pointer_turn=pointer_turn,
+        last_outcome=last_outcome,
     )
     last_outcome = final
     if not final.ok:

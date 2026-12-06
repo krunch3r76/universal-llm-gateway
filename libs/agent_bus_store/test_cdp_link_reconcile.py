@@ -23,6 +23,7 @@ from systems.frontier_consult.cdp_leg_status_route import cdp_leg_status_router
 
 from agent_bus_store.cdp_link_reconcile import (
     _PENDING_CLOSED,
+    _closed_without_delivery_body,
     reconcile_cdp_dispatch_links,
 )
 from agent_bus_store.db import (
@@ -266,6 +267,17 @@ def test_only_dead_link_stamped_on_shared_thread(bus_db) -> None:
     }
     assert by_exec["exec-dead"] == "failed"
     assert by_exec["exec-live"] is None
+
+
+def test_closed_without_delivery_body_bounds_error_text() -> None:
+    long_err = "x" * 400 + "\nAuthorization: Bearer secret-token"
+    body = _closed_without_delivery_body(
+        execution_id="exec-cap",
+        payload={"stall_stage": "model_select_failed", "error": long_err},
+    )
+    assert "model_select_failed" in body
+    assert "Bearer" not in body
+    assert len(body) < 500
 
 
 def test_closed_leg_failed_without_delivery_includes_stall_in_body(bus_db) -> None:
