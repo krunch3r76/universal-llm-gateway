@@ -146,7 +146,19 @@ def resolve_member_declaration(
 
 def validate_tree_mode(pipeline: PipelineSpec) -> dict[str, Any]:
     """GET ``{member}/validate``: check the member declaration as loaded."""
-    sha, _args_model = resolve_member_declaration(pipeline)
+    try:
+        sha, _args_model = resolve_member_declaration(pipeline)
+    except Exception:
+        logger.warning(
+            "resolve_member_declaration failed for pipeline %s; using no-schema answer",
+            getattr(pipeline, "id", "?"),
+            exc_info=True,
+        )
+        return {
+            "valid": None,
+            "errors": [_NO_SCHEMA_YET_ERROR],
+            "declaration_sha256": None,
+        }
     if sha is None:
         return {
             "valid": None,
@@ -159,14 +171,28 @@ def validate_tree_mode(pipeline: PipelineSpec) -> dict[str, Any]:
 def _json_safe_validation_errors(exc: ValidationError) -> list[Any]:
     """Pydantic error dicts may embed non-JSON ctx values (e.g. exception objects)."""
     raw = exc.errors(include_url=False)
-    return json.loads(json.dumps(raw, default=str), parse_constant=str)
+    text = json.dumps(raw, default=str, ensure_ascii=False)
+    text = text.encode("utf-8", errors="replace").decode("utf-8")
+    return json.loads(text, parse_constant=str)
 
 
 def validate_payload_mode(
     pipeline: PipelineSpec, body: dict[str, Any]
 ) -> dict[str, Any]:
     """POST validate: ``model_validate`` candidate args without executing."""
-    sha, args_model = resolve_member_declaration(pipeline)
+    try:
+        sha, args_model = resolve_member_declaration(pipeline)
+    except Exception:
+        logger.warning(
+            "resolve_member_declaration failed for pipeline %s; using no-schema answer",
+            getattr(pipeline, "id", "?"),
+            exc_info=True,
+        )
+        return {
+            "valid": None,
+            "errors": [_NO_SCHEMA_YET_ERROR],
+            "declaration_sha256": None,
+        }
     if args_model is None:
         return {
             "valid": None,

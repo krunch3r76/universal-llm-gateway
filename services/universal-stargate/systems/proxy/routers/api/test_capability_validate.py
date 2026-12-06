@@ -28,6 +28,7 @@ _FIXTURE_STEP = "v1_validate_fixture_v1"
 _FIXTURE_STEP_VAL_ERROR = "v1_validate_val_error_fixture_v1"
 _FIXTURE_STEP_TYPE_ERROR = "v1_validate_type_error_fixture_v1"
 _FIXTURE_STEP_UNSERIAL_CTX = "v1_validate_unserial_ctx_fixture_v1"
+_FIXTURE_STEP_REQUIRED_STR = "v1_validate_required_str_fixture_v1"
 _BAD_MUTATES_STEP = "v1_validate_bad_mutates_fixture_v1"
 
 
@@ -62,6 +63,10 @@ class _ValidateArgsUnserializableCtx(BaseModel):
         raise PydanticCustomError("custom", "bad", {"k": {("t",): 1}})
 
 
+class _ValidateArgsRequiredStr(BaseModel):
+    name: str
+
+
 class _ValidateFixtureHandler:
     step_type = _FIXTURE_STEP
     args_model = _ValidateArgs
@@ -83,6 +88,12 @@ class _ValidateTypeErrorHandler:
 class _ValidateUnserializableCtxHandler:
     step_type = _FIXTURE_STEP_UNSERIAL_CTX
     args_model = _ValidateArgsUnserializableCtx
+    mutates = "read"
+
+
+class _ValidateRequiredStrHandler:
+    step_type = _FIXTURE_STEP_REQUIRED_STR
+    args_model = _ValidateArgsRequiredStr
     mutates = "read"
 
 
@@ -250,6 +261,86 @@ def test_validate_post_payload_cases(
         assert undeclared.json()["errors"][0]["msg"] == "no schema yet"
 
         assert client.app.state.admitted["n"] == 0  # type: ignore[attr-defined]
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
+def test_validate_post_lone_surrogate_in_value_returns_200_utf8_safe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "declared.yaml",
+        _declared_yaml("declared-pipe", _FIXTURE_STEP),
+    )
+    try:
+        HandlerRegistry.register_class(_ValidateFixtureHandler)
+        client = _client(_registry(root), monkeypatch)
+        url = capability_url("demo", "declared-pipe", "validate")
+        response = client.post(
+            url,
+            content=b'{"limit": "\\ud800"}',
+            headers={"content-type": "application/json"},
+        )
+        assert response.status_code == 200, response.text
+        response.content.decode("utf-8")
+        assert response.json()["valid"] is False
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
+def test_validate_post_lone_surrogate_dict_key_returns_200_valid_false(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "required-str.yaml",
+        _declared_yaml("required-str-pipe", _FIXTURE_STEP_REQUIRED_STR),
+    )
+    try:
+        HandlerRegistry.register_class(_ValidateRequiredStrHandler)
+        client = _client(_registry(root), monkeypatch)
+        url = capability_url("demo", "required-str-pipe", "validate")
+        response = client.post(
+            url,
+            content=b'{"\\ud800": 1}',
+            headers={"content-type": "application/json"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["valid"] is False
+    finally:
+        _unregister(_FIXTURE_STEP_REQUIRED_STR)
+
+
+def test_validate_resolve_member_declaration_failure_returns_valid_null(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "declared.yaml",
+        _declared_yaml("declared-pipe", _FIXTURE_STEP),
+    )
+    try:
+        HandlerRegistry.register_class(_ValidateFixtureHandler)
+        registry = _registry(root)
+        client = _client(registry, monkeypatch)
+        import systems.pipeline.registry.handler_declarations as decl_mod
+
+        def _boom(_pipeline: object) -> tuple[None, None]:
+            raise RuntimeError("declaration resolution failed")
+
+        monkeypatch.setattr(decl_mod, "resolve_member_declaration", _boom)
+        url = capability_url("demo", "declared-pipe", "validate")
+        get_resp = client.get(url)
+        assert get_resp.status_code == 200, get_resp.text
+        assert get_resp.json()["valid"] is None
+        assert get_resp.json()["errors"][0]["msg"] == "no schema yet"
+        post_resp = client.post(url, json={"name": "x"})
+        assert post_resp.status_code == 200, post_resp.text
+        assert post_resp.json()["valid"] is None
     finally:
         _unregister(_FIXTURE_STEP)
 

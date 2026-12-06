@@ -465,6 +465,40 @@ def _split_validate_member(member: str) -> str | None:
     return member_id
 
 
+def _safe_validate_body_response(content: dict[str, Any]) -> Response:
+    """Render validate JSON as UTF-8 bytes; never raise through to a 500."""
+    try:
+        payload = json.dumps(
+            content, ensure_ascii=False, allow_nan=False
+        ).encode("utf-8")
+    except Exception:
+        logger.warning(
+            "Failed to encode validate response body",
+            exc_info=True,
+        )
+        fallback: dict[str, Any] = {
+            "valid": False,
+            "errors": [
+                {
+                    "type": "errors_unserializable",
+                    "loc": [],
+                    "msg": "validation failed; error details could not be serialised",
+                }
+            ],
+            "declaration_sha256": content.get("declaration_sha256"),
+        }
+        payload = json.dumps(
+            fallback, ensure_ascii=False, allow_nan=False
+        ).encode("utf-8")
+    return Response(content=payload, media_type="application/json", status_code=200)
+
+
+def _canonical_validate_response(response: Response, url: str) -> Response:
+    response.headers["Content-Location"] = url
+    response.headers["Link"] = f'<{url}>; rel="canonical"'
+    return response
+
+
 def _validate_member_absent(
     proxy: StargateProxy, tree, member_id: str
 ) -> JSONResponse:
@@ -507,9 +541,9 @@ def _local_validate_get(
     spec = proxy.pipeline_registry.pipelines.get(member_id)
     if spec is None:
         return _not_found(tree, member_id)
-    body = JSONResponse(status_code=200, content=validate_tree_mode(spec))
     url = member_validate_href(category, member_id)
-    return _canonical_headers(body, url)
+    body = _safe_validate_body_response(validate_tree_mode(spec))
+    return _canonical_validate_response(body, url)
 
 
 async def _local_validate_post(
@@ -537,12 +571,6 @@ async def _local_validate_post(
         )
     try:
         raw = await request.json()
-    except UnicodeDecodeError:  # noqa: BLE001 — caller supplied invalid bytes
-        return _error_response(
-            422,
-            "invalid_validate_body",
-            "Request body is not valid JSON",
-        )
     except Exception:  # noqa: BLE001 — caller supplied invalid JSON
         return _error_response(
             422,
@@ -558,9 +586,9 @@ async def _local_validate_post(
     spec = proxy.pipeline_registry.pipelines.get(member_id)
     if spec is None:
         return _not_found(tree, member_id)
-    body = JSONResponse(status_code=200, content=validate_payload_mode(spec, raw))
     url = member_validate_href(category, member_id)
-    return _canonical_headers(body, url)
+    body = _safe_validate_body_response(validate_payload_mode(spec, raw))
+    return _canonical_validate_response(body, url)
 
 
 def _local_get(proxy: StargateProxy | None, member_id: str) -> JSONResponse:
