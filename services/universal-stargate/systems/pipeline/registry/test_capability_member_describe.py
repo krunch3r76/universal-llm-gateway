@@ -8,11 +8,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from capability_tree.capability_urls import capability_url
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, Field
 
-from capability_tree.capability_urls import capability_url
 from systems.pipeline.core.handlers.registry import HandlerRegistry
 from systems.pipeline.registry.capability_source import build_tree
 from systems.pipeline.registry.core import PipelineRegistry

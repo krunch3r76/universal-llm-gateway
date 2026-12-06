@@ -159,7 +159,7 @@ def validate_tree_mode(pipeline: PipelineSpec) -> dict[str, Any]:
 def _json_safe_validation_errors(exc: ValidationError) -> list[Any]:
     """Pydantic error dicts may embed non-JSON ctx values (e.g. exception objects)."""
     raw = exc.errors(include_url=False)
-    return json.loads(json.dumps(raw, default=str))
+    return json.loads(json.dumps(raw, default=str), parse_constant=str)
 
 
 def validate_payload_mode(

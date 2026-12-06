@@ -237,6 +237,44 @@ def test_validate_post_payload_cases(
         _unregister(_FIXTURE_STEP)
 
 
+def test_validate_post_non_finite_json_number_returns_200_with_string_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "declared.yaml",
+        _declared_yaml("declared-pipe", _FIXTURE_STEP),
+    )
+    try:
+        HandlerRegistry.register_class(_ValidateFixtureHandler)
+        registry = _registry(root)
+        client = _client(registry, monkeypatch)
+        url = capability_url("demo", "declared-pipe", "validate")
+
+        nan_resp = client.post(
+            url,
+            content=b'{"limit": NaN}',
+            headers={"content-type": "application/json"},
+        )
+        assert nan_resp.status_code == 200, nan_resp.text
+        nan_body = nan_resp.json()
+        assert nan_body["valid"] is False
+        assert any(err.get("input") == "NaN" for err in nan_body["errors"])
+
+        inf_resp = client.post(
+            url,
+            content=b'{"limit": Infinity}',
+            headers={"content-type": "application/json"},
+        )
+        assert inf_resp.status_code == 200, inf_resp.text
+        inf_body = inf_resp.json()
+        assert inf_body["valid"] is False
+        assert any(err.get("input") == "Infinity" for err in inf_body["errors"])
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
 def test_validate_post_field_validator_value_error_is_json_safe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
