@@ -111,13 +111,25 @@ class CdpAskClient:
         self,
         *,
         purpose: str = "ask",
+        registration_id: str | None = None,
+        owner_binding_id: str | None = None,
         client: httpx.Client | None = None,
     ) -> dict[str, Any]:
-        """POST ``/v1/project-ask/reattach-house`` — wake driving operator seat."""
+        """POST ``/v1/project-ask/reattach-house`` — wake driving operator seat.
+
+        *registration_id* asks for that one registration back, and
+        *owner_binding_id* is the binding its launch returned. Each is sent
+        only when set; without them the satellite wakes or mints by purpose.
+        """
+        body: dict[str, Any] = {"purpose": purpose}
+        if registration_id is not None:
+            body["registration_id"] = registration_id
+        if owner_binding_id is not None:
+            body["owner_binding_id"] = owner_binding_id
         return self._request(
             "POST",
             "/v1/project-ask/reattach-house",
-            json_body={"purpose": purpose},
+            json_body=body,
             client=client,
         )
 

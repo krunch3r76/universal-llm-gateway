@@ -102,6 +102,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Reattach an existing active registration (same --holder).",
     )
     parser.add_argument(
+        "--owner-binding-id",
+        default=os.environ.get("CDP_OWNER_BINDING_ID", ""),
+        help=(
+            "With --registration-id: the owner_binding_id= printed when the "
+            "registration was launched (default: env CDP_OWNER_BINDING_ID). "
+            "It recovers an owned registration after its first process is gone."
+        ),
+    )
+    parser.add_argument(
         "--holder",
         default="",
         help="Registry holder id (default: env CDP_HOLDER or project-ask-<pid>).",
@@ -292,6 +301,7 @@ def main(argv: list[str] | None = None) -> int:
             args.registration_id,
             holder=holder,
             job=cdp_registry.CustodyJob.registry_cli(),
+            owner_binding_id=args.owner_binding_id.strip() or None,
         )
         args.cdp_url = reg.cdp_url
         _print_registration(reg)
