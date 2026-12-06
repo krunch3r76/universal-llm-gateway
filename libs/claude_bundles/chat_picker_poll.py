@@ -1,7 +1,20 @@
-"""Bounded polling helpers for claude.ai chat and /code model picker CDP steps."""
+"""Bounded polling helpers for claude.ai chat and /code model picker CDP steps.
+
+Every picker step is one act followed by a poll for an observable end state
+under a deadline. Three rules hold for every helper here:
+
+- A read is bounded (``bounded``). A detached node costs one
+  ``PICKER_READ_TIMEOUT_MS``, never Playwright's 30 s default, so a step ends
+  within its deadline plus one read (or one click) timeout.
+- A read that raises or times out is *unknown*. Unknown never sends Escape and
+  never clicks a toggle a second time.
+- A toggle is clicked again only when it is confirmed closed: the trigger
+  attests closed and no menu content is attached, ready or still mounting.
+"""
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -12,6 +25,12 @@ PICKER_POLL_INTERVAL_MS = 150
 PICKER_TOGGLE_MAX_CLICKS = 3
 PICKER_TOGGLE_RECLICK_MIN_MS = 1200
 PICKER_CLICK_TIMEOUT_MS = 1000
+PICKER_READ_TIMEOUT_MS = 750
+PICKER_CLOSE_DEADLINE_MS = 1500
+PICKER_CLOSE_MAX_ESCAPES = 3
+PICKER_HOVER_REVEAL_MS = 600
+# Outer guard on one click or key press: the native timeout fires first.
+_ACT_GUARD_MS = PICKER_CLICK_TIMEOUT_MS + 100
 # Legacy alias — toggle opens use ``PICKER_TOGGLE_MAX_CLICKS`` only.
 PICKER_MENU_OPEN_MAX_CLICKS = PICKER_TOGGLE_MAX_CLICKS
 
@@ -23,10 +42,24 @@ _DOM_CENSUS_JS = """() => ({
   page_url: location.href,
 })"""
 
+# Menu shells and rows, ready or still mounting. Live claude.ai (2026-12-06)
+# keeps none of these attached while every picker is closed.
+_MENU_CONTENT_JS = """() => document.querySelectorAll(
+  '[role="menu"], [role="menuitem"], [role="menuitemradio"]').length"""
+
 ReadyFn = Callable[[], Awaitable[bool]]
 ActFn = Callable[[int], Awaitable[None]]
 ClickFn = Callable[[], Awaitable[None]]
-OpenFn = Callable[[], Awaitable[bool]]
+StateFn = Callable[[], Awaitable[bool | None]]
+LabelFn = Callable[[], Awaitable[str]]
+
+
+class PickerReadTimeoutError(RuntimeError):
+    """A bounded picker read or act did not answer in time."""
+
+
+class PickerClickNotDispatchedError(RuntimeError):
+    """The click target was absent, so no click was sent."""
 
 
 @dataclass(frozen=True)
@@ -38,29 +71,126 @@ class PollResult:
     last_error: str | None = None
 
 
+@dataclass(frozen=True)
+class LabelPoll:
+    """Outcome of ``poll_label``: ``label`` is the last non-empty label read."""
+
+    ok: bool
+    label: str
+    poll: PollResult
+
+
 def _elapsed_ms(start: float) -> int:
     return int((time.monotonic() - start) * 1000)
+
+
+def _error_text(exc: BaseException) -> str:
+    return str(exc) or type(exc).__name__
+
+
+async def bounded(
+    awaitable: Awaitable[Any],
+    *,
+    timeout_ms: int = PICKER_READ_TIMEOUT_MS,
+    what: str = "read",
+) -> Any:
+    """Await one picker read or act, at most ``timeout_ms``.
+
+    Raises ``PickerReadTimeoutError`` on overrun. The cancelled Playwright call is
+    dropped by its connection; nothing is left to await.
+    """
+    try:
+        return await asyncio.wait_for(awaitable, timeout=max(timeout_ms, 1) / 1000)
+    except TimeoutError as exc:
+        raise PickerReadTimeoutError(f"picker_timeout:{what}:{timeout_ms}ms") from exc
+
+
+async def locator_count(locator, *, what: str = "count") -> int:
+    """Bounded ``locator.count()``."""
+    return int(await bounded(locator.count(), what=what))
 
 
 async def safe_locator_click(
     locator, *, timeout: int = PICKER_CLICK_TIMEOUT_MS
 ) -> None:
-    """Click only when the locator exists; bounded Playwright timeout."""
-    if not int(await locator.count()):
-        raise RuntimeError("picker_click_locator_missing")
-    await locator.first.click(force=True, timeout=timeout)
+    """Click the first match under a native timeout and an outer guard.
+
+    Raises ``PickerClickNotDispatchedError`` when nothing matches.
+    """
+    if not await locator_count(locator, what="click_target_count"):
+        raise PickerClickNotDispatchedError("picker_click_locator_missing")
+    await bounded(
+        locator.first.click(force=True, timeout=timeout),
+        timeout_ms=timeout + 100,
+        what="click",
+    )
 
 
-async def trigger_reports_open(locator) -> bool:
-    """True when the toggle trigger attests open (aria-expanded / data-state)."""
-    if not int(await locator.count()):
-        return False
+async def trigger_open_state(locator) -> bool | None:
+    """What the toggle trigger attests: True open, False closed, None silent.
+
+    ``None`` covers an absent node and a node that carries neither
+    ``aria-expanded`` nor ``data-state``. Read errors and timeouts raise;
+    callers treat them as unknown.
+    """
+    if not await locator_count(locator, what="trigger_count"):
+        return None
     first = locator.first
-    expanded = await first.get_attribute("aria-expanded")
-    if (expanded or "").strip().lower() == "true":
+    expanded = await bounded(first.get_attribute("aria-expanded"), what="aria-expanded")
+    state = await bounded(first.get_attribute("data-state"), what="data-state")
+    expanded_text = str(expanded or "").strip().lower()
+    state_text = str(state or "").strip().lower()
+    if expanded_text == "true" or state_text == "open":
         return True
-    state = await first.get_attribute("data-state")
-    return (state or "").strip().lower() == "open"
+    if expanded_text == "false" or state_text == "closed":
+        return False
+    return None
+
+
+async def menu_content_count(page) -> int:
+    """Count attached menu shells and rows (bounded; raises when unreadable)."""
+    raw = await bounded(page.evaluate(_MENU_CONTENT_JS), what="menu_content")
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise RuntimeError("picker_menu_content_invalid")
+    return raw
+
+
+async def menu_content_grew(page) -> ReadyFn:
+    """Probe for a submenu: True once menu content exceeds the count now.
+
+    Call before the act that opens the submenu; the parent menu is already
+    attached. An unreadable baseline makes every later probe raise (unknown).
+    """
+    try:
+        base: int | None = await menu_content_count(page)
+    except Exception:
+        base = None
+
+    async def _grew() -> bool:
+        if base is None:
+            raise RuntimeError("picker_menu_baseline_unknown")
+        return await menu_content_count(page) > base
+
+    return _grew
+
+
+async def _probe(
+    fn: Callable[[], Awaitable[Any]],
+    *,
+    start: float,
+    deadline_ms: int,
+    what: str,
+) -> tuple[Any, str | None]:
+    """Run one poll callback: ``(value, None)`` or ``(None, error)``.
+
+    The callback may use the rest of the deadline plus one read timeout.
+    Single reads inside it are bounded on their own.
+    """
+    budget = max(deadline_ms - _elapsed_ms(start), 0) + PICKER_READ_TIMEOUT_MS
+    try:
+        return await bounded(fn(), timeout_ms=budget, what=what), None
+    except Exception as exc:
+        return None, _error_text(exc)
 
 
 async def poll_step(
@@ -72,33 +202,40 @@ async def poll_step(
     interval_ms: int = PICKER_POLL_INTERVAL_MS,
     max_acts: int = PICKER_TOGGLE_MAX_CLICKS,
 ) -> PollResult:
-    """Poll ``ready()`` until true or ``deadline_ms``; optional bounded ``act(click_n)``."""
+    """Poll ``ready()`` until true or ``deadline_ms``; optional bounded ``act(n)``.
+
+    Ends within ``deadline_ms`` plus one read timeout (or one act guard).
+    """
     start = time.monotonic()
     attempts = 0
     act_clicks = 0
     last_error: str | None = None
+
+    def _result(ok: bool) -> PollResult:
+        return PollResult(ok, _elapsed_ms(start), attempts, act_clicks, last_error)
+
     while True:
         attempts += 1
-        try:
-            ready_ok = await ready()
-        except Exception as exc:
-            last_error = str(exc)
-            ready_ok = False
-        if ready_ok:
-            return PollResult(
-                True, _elapsed_ms(start), attempts, act_clicks, last_error
-            )
+        value, error = await _probe(
+            ready, start=start, deadline_ms=deadline_ms, what="ready"
+        )
+        if error is not None:
+            last_error = error
+        if value:
+            return _result(True)
         if _elapsed_ms(start) >= deadline_ms:
-            return PollResult(
-                False, _elapsed_ms(start), attempts, act_clicks, last_error
-            )
+            return _result(False)
         if act is not None and act_clicks < max_acts:
             try:
-                await act(act_clicks)
+                await bounded(act(act_clicks), timeout_ms=_ACT_GUARD_MS, what="act")
                 act_clicks += 1
             except Exception as exc:
-                last_error = str(exc)
-        await page.wait_for_timeout(interval_ms)
+                last_error = _error_text(exc)
+            if _elapsed_ms(start) >= deadline_ms:
+                return _result(False)
+        await page.wait_for_timeout(
+            min(interval_ms, max(deadline_ms - _elapsed_ms(start), 0))
+        )
 
 
 async def open_toggle_step(
@@ -106,104 +243,192 @@ async def open_toggle_step(
     *,
     is_ready: ReadyFn,
     click: ClickFn,
-    is_open: OpenFn | None = None,
-    is_closed: OpenFn | None = None,
+    trigger_state: StateFn,
+    content_present: ReadyFn,
     recovery_before_reclick: ClickFn | None = None,
     deadline_ms: int = PICKER_STEP_DEADLINE_MS,
     interval_ms: int = PICKER_POLL_INTERVAL_MS,
 ) -> PollResult:
-    """Open a toggle menu: at most one click until 1200ms + closed, then re-click (max 3)."""
+    """Open a toggle menu and poll until ``is_ready``.
+
+    ``trigger_state`` is what the trigger attests (True open, False closed,
+    None silent). ``content_present`` is True while any content of this menu
+    is attached, ready or still mounting.
+
+    First click: nothing reports open and at least one of the two reports
+    closed. Later clicks: ``PICKER_TOGGLE_RECLICK_MIN_MS`` since the last
+    attempt, both report closed, at most ``PICKER_TOGGLE_MAX_CLICKS`` landed;
+    ``recovery_before_reclick`` (Escape) runs only there. A callback that
+    raises or overruns is unknown and produces neither a click nor the
+    recovery. Ends within ``deadline_ms`` plus one read or click timeout.
+    """
     start = time.monotonic()
     attempts = 0
     act_clicks = 0
     last_error: str | None = None
-    last_click_at: float | None = None
+    last_attempt_at: float | None = None
 
-    async def _ready() -> bool:
-        nonlocal last_error
-        try:
-            return await is_ready()
-        except Exception as exc:
-            last_error = str(exc)
-            return False
+    def _result(ok: bool) -> PollResult:
+        return PollResult(ok, _elapsed_ms(start), attempts, act_clicks, last_error)
 
-    async def _open() -> bool:
-        nonlocal last_error
-        if is_open is None:
-            return False
-        try:
-            return await is_open()
-        except Exception as exc:
-            last_error = str(exc)
-            return False
+    def _expired() -> bool:
+        return _elapsed_ms(start) >= deadline_ms
 
-    async def _closed() -> bool:
+    async def _read(fn: Callable[[], Awaitable[Any]], what: str) -> Any:
         nonlocal last_error
-        if is_closed is not None:
+        value, error = await _probe(fn, start=start, deadline_ms=deadline_ms, what=what)
+        if error is not None:
+            last_error = error
+        return value
+
+    async def _attempt_click(*, recover: bool) -> None:
+        nonlocal act_clicks, last_attempt_at, last_error
+        if recover and recovery_before_reclick is not None:
             try:
-                return await is_closed()
+                await bounded(
+                    recovery_before_reclick(),
+                    timeout_ms=_ACT_GUARD_MS,
+                    what="recovery",
+                )
             except Exception as exc:
-                last_error = str(exc)
-                return True
-        return not await _open()
-
-    async def _click_once() -> None:
-        nonlocal act_clicks, last_click_at, last_error
-        if act_clicks >= PICKER_TOGGLE_MAX_CLICKS:
-            return
+                last_error = _error_text(exc)
         try:
-            await click()
+            await bounded(click(), timeout_ms=_ACT_GUARD_MS, what="click")
             act_clicks += 1
-            last_click_at = time.monotonic()
+        except PickerClickNotDispatchedError as exc:
+            last_error = _error_text(exc)
+            return
         except Exception as exc:
-            last_error = str(exc)
+            # The click may have landed: space the next attempt as if it did.
+            last_error = _error_text(exc)
+        last_attempt_at = time.monotonic()
 
     while True:
         attempts += 1
-        if await _ready():
-            return PollResult(
-                True, _elapsed_ms(start), attempts, act_clicks, last_error
-            )
-        if _elapsed_ms(start) >= deadline_ms:
-            return PollResult(
-                False, _elapsed_ms(start), attempts, act_clicks, last_error
-            )
-
-        already_open = await _open()
-        if await _ready():
-            return PollResult(
-                True, _elapsed_ms(start), attempts, act_clicks, last_error
-            )
-
-        if act_clicks == 0:
-            if not already_open:
-                await _click_once()
-        else:
-            since_ms = (
-                int((time.monotonic() - last_click_at) * 1000)
-                if last_click_at is not None
-                else PICKER_TOGGLE_RECLICK_MIN_MS
-            )
-            if (
-                act_clicks < PICKER_TOGGLE_MAX_CLICKS
-                and since_ms >= PICKER_TOGGLE_RECLICK_MIN_MS
-                and await _closed()
+        if await _read(is_ready, "ready") is True:
+            return _result(True)
+        if _expired():
+            return _result(False)
+        content = await _read(content_present, "content")
+        if _expired():
+            return _result(False)
+        trigger_open = (
+            None if content is True else await _read(trigger_state, "trigger")
+        )
+        if _expired():
+            return _result(False)
+        if content is not True and trigger_open is not True:
+            if last_attempt_at is None:
+                if content is False or trigger_open is False:
+                    await _attempt_click(recover=False)
+            elif (
+                content is False
+                and trigger_open is False
+                and act_clicks < PICKER_TOGGLE_MAX_CLICKS
+                and (time.monotonic() - last_attempt_at) * 1000
+                >= PICKER_TOGGLE_RECLICK_MIN_MS
             ):
-                if recovery_before_reclick is not None:
-                    try:
-                        await recovery_before_reclick()
-                    except Exception as exc:
-                        last_error = str(exc)
-                await _click_once()
+                await _attempt_click(recover=True)
+            if _expired():
+                return _result(False)
+        await page.wait_for_timeout(
+            min(interval_ms, max(deadline_ms - _elapsed_ms(start), 0))
+        )
 
-        await page.wait_for_timeout(interval_ms)
+
+async def close_menus_step(
+    page,
+    *,
+    deadline_ms: int = PICKER_CLOSE_DEADLINE_MS,
+    interval_ms: int = PICKER_POLL_INTERVAL_MS,
+) -> PollResult:
+    """Press Escape, then poll until no menu content is attached.
+
+    One Escape closes one menu level (live: an open More models or Effort
+    submenu survives the first). Content still attached a full interval after
+    an Escape gets the next one, at most ``PICKER_CLOSE_MAX_ESCAPES``.
+    ``act_clicks`` is the number of Escapes sent. Returns at once when nothing
+    was open. A page whose content cannot be read gives nothing to wait on,
+    so the step returns ``ok=False`` without waiting; the next step's own
+    poll decides.
+    """
+    start = time.monotonic()
+    attempts = 0
+    escapes = 0
+    last_error: str | None = None
+
+    def _result(ok: bool) -> PollResult:
+        return PollResult(ok, _elapsed_ms(start), attempts, escapes, last_error)
+
+    async def _escape() -> None:
+        nonlocal escapes, last_error
+        escapes += 1
+        try:
+            await bounded(
+                page.keyboard.press("Escape"),
+                timeout_ms=_ACT_GUARD_MS,
+                what="escape",
+            )
+        except Exception as exc:
+            last_error = _error_text(exc)
+
+    await _escape()
+    while True:
+        attempts += 1
+        try:
+            if await menu_content_count(page) == 0:
+                return _result(True)
+        except Exception as exc:
+            last_error = _error_text(exc)
+            return _result(False)
+        if _elapsed_ms(start) >= deadline_ms:
+            return _result(False)
+        if attempts > 1 and escapes < PICKER_CLOSE_MAX_ESCAPES:
+            await _escape()
+        await page.wait_for_timeout(
+            min(interval_ms, max(deadline_ms - _elapsed_ms(start), 0))
+        )
+
+
+async def poll_label(
+    page,
+    *,
+    read: LabelFn,
+    accept: Callable[[str], bool],
+    deadline_ms: int = PICKER_STEP_DEADLINE_MS,
+    interval_ms: int = PICKER_POLL_INTERVAL_MS,
+) -> LabelPoll:
+    """Poll a chip label until ``accept(label)``: the end state of a selection.
+
+    Each read is bounded. The result carries the last non-empty label read,
+    so callers decide on what the poll saw instead of reading again.
+    """
+    seen = ""
+
+    async def _ready() -> bool:
+        nonlocal seen
+        label = str(await bounded(read(), what="chip_label") or "").strip()
+        if label:
+            seen = label
+        return bool(label) and bool(accept(label))
+
+    poll = await poll_step(
+        page,
+        ready=_ready,
+        act=None,
+        max_acts=0,
+        deadline_ms=deadline_ms,
+        interval_ms=interval_ms,
+    )
+    return LabelPoll(poll.ok, seen, poll)
 
 
 async def safe_field(name: str, coro: Awaitable[Any]) -> tuple[Any, list[str]]:
+    """Bounded evidence read: ``(value, [])`` or ``(None, [error])``."""
     try:
-        return await coro, []
+        return await bounded(coro, what=name), []
     except Exception as exc:
-        return None, [f"{name}: {exc}"]
+        return None, [f"{name}: {_error_text(exc)}"]
 
 
 async def gather_dom_evidence(page) -> dict[str, object]:
@@ -233,15 +458,17 @@ async def gather_dom_evidence(page) -> dict[str, object]:
 async def _locator_visible_count(locator) -> tuple[int | None, bool | None, list[str]]:
     errors: list[str] = []
     try:
-        count = int(await locator.count())
+        count = await locator_count(locator, what="trigger_count")
     except Exception as exc:
-        return None, None, [f"trigger_count: {exc}"]
+        return None, None, [f"trigger_count: {_error_text(exc)}"]
     if count <= 0:
         return 0, False, errors
     try:
-        visible = bool(await locator.first.is_visible())
+        visible = bool(
+            await bounded(locator.first.is_visible(), what="trigger_visible")
+        )
     except Exception as exc:
-        errors.append(f"trigger_visible: {exc}")
+        errors.append(f"trigger_visible: {_error_text(exc)}")
         visible = None
     return count, visible, errors
 

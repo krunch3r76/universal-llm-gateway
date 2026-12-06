@@ -41,15 +41,22 @@ from claude_bundles.chat_model_match import (
     select_no_attest_status,
 )
 from claude_bundles.chat_picker_poll import (
-    PICKER_POLL_INTERVAL_MS,
+    PICKER_CLICK_TIMEOUT_MS,
     PICKER_STEP_DEADLINE_MS,
+    LabelPoll,
     PollResult,
+    bounded,
+    close_menus_step,
     collect_chat_picker_failure_evidence,
+    locator_count,
+    menu_content_count,
+    menu_content_grew,
     merge_poll_failure,
     open_toggle_step,
+    poll_label,
     poll_step,
     safe_locator_click,
-    trigger_reports_open,
+    trigger_open_state,
 )
 
 # Re-export pure helpers for existing callers / tests.
@@ -84,20 +91,38 @@ async def current_model_label(page) -> str:
     ).strip()
 
 
+async def _read_chip(page) -> str:
+    """Bounded chip read for picker steps; an unreadable chip reads as empty."""
+    try:
+        label = await bounded(current_model_label(page), what="chip_label")
+    except Exception:
+        return ""
+    return str(label or "").strip()
+
+
+async def _settle_chip(page, accept) -> LabelPoll:
+    """Poll the chip until ``accept(label)``; the end state of a selection click."""
+    return await poll_label(page, read=lambda: current_model_label(page), accept=accept)
+
+
 async def _ensure_picker(page) -> bool:
-    """Focus composer and wait until model dropdown exists. Return True if found."""
+    """Focus composer and wait until model dropdown exists. Return True if found.
+
+    Deadline is three step deadlines (12 s): compose chrome can mount late.
+    Worst case 12 s plus one composer-click guard (1.1 s).
+    """
     btn = page.locator('[data-testid="model-selector-dropdown"]')
     composer = page.locator('[data-testid="chat-input"]')
 
     async def _focus_composer(_: int) -> None:
-        if await composer.count():
+        if await locator_count(composer, what="composer_count"):
             try:
                 await composer.first.click(force=True)
             except Exception:
                 pass
 
     async def _dropdown_ready() -> bool:
-        return bool(await btn.count())
+        return bool(await locator_count(btn, what="dropdown_count"))
 
     poll = await poll_step(
         page,
@@ -113,19 +138,21 @@ async def _ensure_picker(page) -> bool:
 async def _open_picker(page) -> PollResult:
     """Open the model dropdown; poll until ``menuitemradio`` rows mount."""
     btn = page.locator('[data-testid="model-selector-dropdown"]')
-    if not await btn.count():
+    try:
+        present = bool(await locator_count(btn, what="dropdown_count"))
+    except Exception as exc:
+        return PollResult(False, 0, 0, 0, str(exc))
+    if not present:
         return PollResult(False, 0, 0, 0, None)
 
     async def _radios_ready() -> bool:
         return bool(await list_picker_radios(page))
 
-    async def _menu_open() -> bool:
-        if await _radios_ready():
-            return True
-        return await trigger_reports_open(btn)
+    async def _content_present() -> bool:
+        return await menu_content_count(page) > 0
 
-    async def _menu_closed() -> bool:
-        return not await trigger_reports_open(btn)
+    async def _trigger_state() -> bool | None:
+        return await trigger_open_state(btn)
 
     async def _click_dropdown() -> None:
         await safe_locator_click(btn)
@@ -136,33 +163,42 @@ async def _open_picker(page) -> PollResult:
     return await open_toggle_step(
         page,
         is_ready=_radios_ready,
-        is_open=_menu_open,
-        is_closed=_menu_closed,
+        trigger_state=_trigger_state,
+        content_present=_content_present,
         click=_click_dropdown,
         recovery_before_reclick=_recovery,
     )
 
 
 async def _expand_more_models(page) -> PollResult:
-    """Cowork Project nests some models under More models."""
+    """Cowork Project nests some models under More models.
+
+    ``ok`` when there is no such row, when it is already expanded, or once
+    the submenu adds radios.
+    """
     more = page.locator("[role=menuitem]").filter(
         has_text=re.compile(r"More models", re.I)
     )
-    if not await more.count():
-        return PollResult(True, 0, 0, 0, None)
-    before = len(await list_picker_radios(page))
+    try:
+        if not await locator_count(more, what="more_models_count"):
+            return PollResult(True, 0, 0, 0, None)
+        before = len(await list_picker_radios(page))
+    except Exception as exc:
+        return PollResult(False, 0, 1, 0, str(exc) or type(exc).__name__)
+    try:
+        already_expanded = await trigger_open_state(more) is True
+    except Exception:
+        already_expanded = False
+    if already_expanded:
+        return PollResult(True, 0, 1, 0, None)
+    submenu_present = await menu_content_grew(page)
 
     async def _expanded() -> bool:
         radios = await list_picker_radios(page)
         return len(radios) > before
 
-    async def _submenu_open() -> bool:
-        if await _expanded():
-            return True
-        return await trigger_reports_open(more)
-
-    async def _submenu_closed() -> bool:
-        return not await trigger_reports_open(more)
+    async def _trigger_state() -> bool | None:
+        return await trigger_open_state(more)
 
     async def _click_more() -> None:
         await safe_locator_click(more)
@@ -170,25 +206,36 @@ async def _expand_more_models(page) -> PollResult:
     return await open_toggle_step(
         page,
         is_ready=_expanded,
-        is_open=_submenu_open,
-        is_closed=_submenu_closed,
+        trigger_state=_trigger_state,
+        content_present=submenu_present,
         click=_click_more,
     )
 
 
-async def _await_picker_radios(page, *, min_count: int = 1) -> PollResult:
-    async def _ready() -> bool:
-        return len(await list_picker_radios(page)) >= min_count
+async def _await_picker_radios(
+    page, *, min_count: int = 1
+) -> tuple[PollResult, list[str]]:
+    """Poll for picker radios; return the poll and the labels it last read."""
+    seen: list[str] = []
 
-    return await poll_step(page, ready=_ready, act=None, max_acts=0)
+    async def _ready() -> bool:
+        nonlocal seen
+        seen = await list_picker_radios(page)
+        return len(seen) >= min_count
+
+    poll = await poll_step(page, ready=_ready, act=None, max_acts=0)
+    return poll, seen
 
 
 async def list_picker_radios(page) -> list[str]:
     """Return live menuitemradio labels from the open picker (UI SOT)."""
-    labels = await page.evaluate(
-        """() => [...document.querySelectorAll('[role=menuitemradio]')]
+    labels = await bounded(
+        page.evaluate(
+            """() => [...document.querySelectorAll('[role=menuitemradio]')]
             .map(el => (el.getAttribute('aria-label') || el.textContent || '').trim())
             .filter(Boolean)"""
+        ),
+        what="picker_radios",
     )
     return [str(x) for x in (labels or []) if str(x).strip()]
 
@@ -222,7 +269,11 @@ _CLICK_INDEX_JS = """(index) => {
 
 
 async def _radio_rows(page) -> list[dict[str, str]]:
-    raw = await page.evaluate(_LIST_RADIOS_JS)
+    """Radio rows of the open picker; empty when the read fails or overruns."""
+    try:
+        raw = await bounded(page.evaluate(_LIST_RADIOS_JS), what="radio_rows")
+    except Exception:
+        return []
     rows: list[dict[str, str]] = []
     for item in raw or []:
         if not isinstance(item, dict):
@@ -236,36 +287,17 @@ async def _radio_rows(page) -> list[dict[str, str]]:
     return rows
 
 
-async def _click_radio_index(
-    page,
-    index: int,
-    *,
-    before: str | None = None,
-) -> bool:
-    clicked = await page.evaluate(_CLICK_INDEX_JS, index)
-    if clicked is not True:
+async def _click_radio_index(page, index: int) -> bool:
+    """Click radio ``index``. The caller polls the chip for the end state."""
+    try:
+        clicked = await bounded(
+            page.evaluate(_CLICK_INDEX_JS, index),
+            timeout_ms=PICKER_CLICK_TIMEOUT_MS,
+            what="radio_click",
+        )
+    except Exception:
         return False
-    if before is None:
-        await page.wait_for_timeout(PICKER_POLL_INTERVAL_MS)
-        return True
-
-    async def _chip_ready() -> bool:
-        try:
-            label = (await current_model_label(page)).strip()
-        except (AttributeError, TypeError):
-            return True
-        if not label:
-            return False
-        return label != before
-
-    await poll_step(
-        page,
-        ready=_chip_ready,
-        act=None,
-        max_acts=0,
-        deadline_ms=PICKER_STEP_DEADLINE_MS,
-    )
-    return True
+    return clicked is True
 
 
 async def _click_family_radio(page, family: str) -> str | None:
@@ -324,13 +356,14 @@ async def _discover_and_click(
     predicted: str | None,
     effort: str | None = None,
 ) -> tuple[str | None, list[str], dict | None]:
-    """Live UI SOT path. Returns (matched, available, error_dict|None)."""
-    await page.keyboard.press("Escape")
-    await page.wait_for_timeout(300)
+    """Live UI SOT path. Returns (matched, available, error_dict|None).
+
+    Clicks only; ``select_from_ui`` polls the chip after the click.
+    """
+    await close_menus_step(page)
     open_poll = await _open_picker(page)
     await _expand_more_models(page)
-    radio_poll = await _await_picker_radios(page)
-    available = await list_picker_radios(page)
+    radio_poll, available = await _await_picker_radios(page)
     qualified = match_effort_qualified_radio(family, available, effort=effort)
     if qualified and await _click_radio_named(page, qualified) is not None:
         return qualified, available, None
@@ -358,19 +391,23 @@ async def _discover_and_click(
     if clicked is None and matched:
         rows = await _radio_rows(page)
         index = index_for_named_radio(rows, matched)
-        if index is not None and await _click_radio_index(page, index, before=before):
+        if index is not None and await _click_radio_index(page, index):
             clicked = str(rows[index].get("own") or matched).strip() or matched
     if clicked is None:
         return (
             matched,
             available,
-            {
-                "ok": False,
-                "step": "model_radio_unclickable",
-                "before": before,
-                "matched": matched,
-                "available_models": available,
-            },
+            await _attach_picker_failure(
+                page,
+                {
+                    "ok": False,
+                    "step": "model_radio_unclickable",
+                    "before": before,
+                    "matched": matched,
+                    "available_models": available,
+                },
+                radio_poll,
+            ),
         )
     return clicked, available, None
 
@@ -385,7 +422,7 @@ async def select_from_ui(
     family, parsed_effort = parse_model_request(requested)
     if effort is None:
         effort = parsed_effort
-    before = await current_model_label(page)
+    before = await _read_chip(page)
     if label_satisfies_request(requested, before, effort=effort):
         return {
             "ok": True,
@@ -406,8 +443,13 @@ async def select_from_ui(
             None,
         )
 
-    await page.keyboard.press("Escape")
-    await page.wait_for_timeout(400)
+    def _family_on_chip(label: str) -> bool:
+        return family_attested(requested, label)
+
+    def _request_on_chip(label: str) -> bool:
+        return label_satisfies_request(requested, label, effort=effort)
+
+    await close_menus_step(page)
     open_poll = await _open_picker(page)
     if family_nested_in_more_models(family):
         await _expand_more_models(page)
@@ -415,8 +457,7 @@ async def select_from_ui(
     predicted = match_model_request(family, list(PREDICTED_MODEL_LABELS))
     path = "discover"
     matched: str | None = None
-    radio_poll = await _await_picker_radios(page)
-    available: list[str] = await list_picker_radios(page)
+    radio_poll, available = await _await_picker_radios(page)
     if not available and not radio_poll.ok and not open_poll.ok:
         return await _attach_picker_failure(
             page,
@@ -465,7 +506,13 @@ async def select_from_ui(
         if err is not None:
             return err
 
-    after_click = await current_model_label(page)
+    # End state of the radio click: the chip names the family. An
+    # effort-qualified radio must also put its effort on the chip.
+    settle = await _settle_chip(
+        page,
+        _request_on_chip if path == "effort_qualified_radio" else _family_on_chip,
+    )
+    after_click = settle.label
     if not family_attested(requested, after_click) and path in {
         "predicted",
         "effort_qualified_radio",
@@ -481,16 +528,21 @@ async def select_from_ui(
         if err is not None:
             return err
         path = "discover_after_predict_miss"
-        after_click = await current_model_label(page)
+        settle = await _settle_chip(page, _family_on_chip)
+        after_click = settle.label
 
     if not family_attested(requested, after_click):
-        return select_no_attest_status(
-            requested=requested,
-            before=before,
-            after=after_click,
-            matched=matched,
-            path=path,
-            available=available,
+        return await _attach_picker_failure(
+            page,
+            select_no_attest_status(
+                requested=requested,
+                before=before,
+                after=after_click,
+                matched=matched,
+                path=path,
+                available=available,
+            ),
+            settle.poll,
         )
 
     effort_result, effort_err = await _effort_after_click(
@@ -499,20 +551,29 @@ async def select_from_ui(
         effort=effort,
         matched=matched,
         before=before,
+        after_click=after_click,
+        path=path,
+        available=available,
     )
     if effort_err is not None:
         return effort_err
 
-    after = await current_model_label(page)
-    if not label_satisfies_request(requested, after, effort=effort):
-        return select_no_attest_status(
-            requested=requested,
-            before=before,
-            after=after,
-            matched=matched,
-            path=path,
-            available=available,
-            effort=effort_result if isinstance(effort_result, dict) else None,
+    # Menus are closed; the verdict is this poll's label, not a second read.
+    verdict = await _settle_chip(page, _request_on_chip)
+    after = verdict.label
+    if not verdict.ok:
+        return await _attach_picker_failure(
+            page,
+            select_no_attest_status(
+                requested=requested,
+                before=before,
+                after=after,
+                matched=matched,
+                path=path,
+                available=available,
+                effort=effort_result if isinstance(effort_result, dict) else None,
+            ),
+            verdict.poll,
         )
     return {
         "ok": True,

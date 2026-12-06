@@ -1,4 +1,10 @@
-"""Hermetic polls for chat/code model picker mount races and toggle discipline."""
+"""Hermetic polls for chat/code model picker mount races and toggle discipline.
+
+Fakes run on real time and are shaped like the live claude.ai DOM observed
+2026-12-06: the trigger carries ``aria-expanded``, no menu node is attached
+while the picker is closed, a model radio click closes the menu, and the chip
+follows the click.
+"""
 
 from __future__ import annotations
 
@@ -20,258 +26,475 @@ from claude_bundles.chat_picker_poll import (
     PICKER_STEP_DEADLINE_MS,
     PollResult,
     collect_chat_picker_failure_evidence,
-    open_toggle_step,
     poll_step,
 )
 from claude_bundles.project_ask import (
+    _apply_code_surface_model_picker,
     _open_code_surface_model_menu,
 )
 
 pytestmark = pytest.mark.offline
 
+_MOUNTS_MS = [300, 600, 1200, 2500]
+_CHIP_DELAYS_MS = [300, 900, 2000]
+_EFFORTS = ["Low", "Medium", "High", "Extra", "Max"]
 
-class _ToggleMenuState:
-    """Models a toggle: click while open closes; content mounts after ``mount_after_ms``."""
 
-    def __init__(self, *, mount_after_ms: int | None) -> None:
+def _is_content_census(script: str) -> bool:
+    """The menu-content count probe, as opposed to the evidence census."""
+    return (
+        '[role="menuitem"]' in script
+        and ".length" in script
+        and "menu_count" not in script
+    )
+
+
+class _Toggle:
+    """A toggle menu on real time.
+
+    A click opens it; a second click or Escape closes it. Its shell (content
+    still mounting) is attached ``shell_after_ms`` after the opening click and
+    its rows ``mount_after_ms`` after (``None``: never). ``attr`` is what the
+    trigger attests: ``live`` follows the state, ``never`` stays "false",
+    ``lag`` turns true ``lag_ms`` late, ``hang`` blocks ``hang_s`` first.
+    """
+
+    def __init__(
+        self,
+        *,
+        mount_after_ms: int | None,
+        shell_after_ms: int = 0,
+        attr: str = "live",
+        lag_ms: int = 0,
+        hang_s: float = 3.0,
+    ) -> None:
         self.mount_after_ms = mount_after_ms
-        self._t0 = time.monotonic()
+        self.shell_after_ms = shell_after_ms
+        self.attr = attr
+        self.lag_ms = lag_ms
+        self.hang_s = hang_s
         self.open = False
-        self.mounted = False
-        self.click_count = 0
+        self.opened_at = 0.0
+        self.clicks = 0
 
-    def _elapsed_ms(self) -> float:
-        return (time.monotonic() - self._t0) * 1000
+    def _age_ms(self) -> float:
+        return (time.monotonic() - self.opened_at) * 1000
 
     def click(self) -> None:
-        self.click_count += 1
+        self.clicks += 1
         if self.open:
             self.open = False
-            self.mounted = False
         else:
             self.open = True
-            self._t0 = time.monotonic()
+            self.opened_at = time.monotonic()
 
-    def _maybe_mount(self) -> None:
-        if not self.open or self.mount_after_ms is None:
-            return
-        if self._elapsed_ms() >= self.mount_after_ms:
-            self.mounted = True
+    def escape(self) -> None:
+        self.open = False
 
     @property
-    def aria_expanded(self) -> str:
+    def shell(self) -> bool:
+        return self.open and self._age_ms() >= self.shell_after_ms
+
+    @property
+    def mounted(self) -> bool:
+        return (
+            self.open
+            and self.mount_after_ms is not None
+            and self._age_ms() >= self.mount_after_ms
+        )
+
+    async def get_attribute(self, name: str) -> str | None:
+        if self.attr == "hang":
+            await asyncio.sleep(self.hang_s)
+        if name != "aria-expanded":
+            return None
+        if self.attr == "never":
+            return "false"
+        if self.attr == "lag":
+            return "true" if self.open and self._age_ms() >= self.lag_ms else "false"
         return "true" if self.open else "false"
 
 
-class _OpenPickerPage:
-    def __init__(self, *, mount_after_ms: int) -> None:
-        self.state = _ToggleMenuState(mount_after_ms=mount_after_ms)
+def _missing() -> MagicMock:
+    loc = MagicMock()
+    loc.count = AsyncMock(return_value=0)
+    return loc
 
-        async def _wait_for_timeout(ms: int) -> None:
-            await asyncio.sleep(max(int(ms), 0) / 1000.0)
 
-        self.wait_for_timeout = AsyncMock(side_effect=_wait_for_timeout)
-        self.keyboard = MagicMock()
-        self.keyboard.press = AsyncMock()
+def _trigger(toggle: _Toggle) -> MagicMock:
+    loc = MagicMock()
+    loc.count = AsyncMock(return_value=1)
 
-    async def evaluate(self, script: str, _arg: object | None = None) -> object:
-        if "menuitemradio" in script and "menu_count" not in script:
-            self.state._maybe_mount()
-            return ["Fable 5.2", "Opus 5"] if self.state.mounted else []
+    async def _click(**_kwargs: object) -> None:
+        toggle.click()
+
+    loc.first = MagicMock()
+    loc.first.click = AsyncMock(side_effect=_click)
+    loc.first.hover = AsyncMock()
+    loc.first.get_attribute = AsyncMock(side_effect=toggle.get_attribute)
+    return loc
+
+
+def _page(toggle: _Toggle | None = None) -> MagicMock:
+    page = MagicMock()
+
+    async def _sleep(ms: int) -> None:
+        await asyncio.sleep(max(int(ms), 0) / 1000.0)
+
+    async def _press(key: str) -> None:
+        if toggle is not None and key == "Escape":
+            toggle.escape()
+
+    page.wait_for_timeout = AsyncMock(side_effect=_sleep)
+    page.keyboard = MagicMock()
+    page.keyboard.press = AsyncMock(side_effect=_press)
+    return page
+
+
+def _dropdown_page(toggle: _Toggle) -> MagicMock:
+    """Site 1: chat model dropdown. Ready = radios; mounting = menu shell."""
+    radios = ["Fable 5.2", "Opus 5"]
+    page = _page(toggle)
+
+    async def _evaluate(script: str, _arg: object | None = None) -> object:
         if "menu_count" in script:
-            self.state._maybe_mount()
             return {
-                "menu_count": 1 if self.state.mounted else 0,
-                "menuitemradio_count": 2 if self.state.mounted else 0,
+                "menu_count": int(toggle.shell),
+                "menuitemradio_count": len(radios) if toggle.mounted else 0,
                 "visibility_state": "visible",
                 "has_focus": True,
                 "page_url": "https://claude.ai/new",
             }
+        if _is_content_census(script):
+            return int(toggle.shell) + (len(radios) if toggle.mounted else 0)
+        if "menuitemradio" in script:
+            return list(radios) if toggle.mounted else []
         return []
 
-    def locator(self, sel: str):
-        loc = MagicMock()
-        page = self
-        if 'data-testid="model-selector-dropdown"' in sel:
-            loc.count = AsyncMock(return_value=1)
-
-            async def _click(**_kwargs: object) -> None:
-                page.state.click()
-
-            btn = MagicMock()
-            btn.click = AsyncMock(side_effect=_click)
-            btn.get_attribute = AsyncMock(
-                side_effect=lambda name: (
-                    page.state.aria_expanded if name == "aria-expanded" else None
-                )
-            )
-            loc.first = btn
-        else:
-            loc.count = AsyncMock(return_value=0)
-        return loc
+    page.evaluate = AsyncMock(side_effect=_evaluate)
+    trigger = _trigger(toggle)
+    page.locator = MagicMock(
+        side_effect=lambda sel: (
+            trigger if "model-selector-dropdown" in sel else _missing()
+        )
+    )
+    return page
 
 
-@pytest.mark.parametrize("mount_after_ms", [300, 600, 1200, 2500])
+def _more_models_page(toggle: _Toggle) -> MagicMock:
+    """Site 2: More models submenu under an open picker (7 nodes attached)."""
+    base = ["Fable 5.2", "Opus 5.5", "Sonnet 5.5", "Haiku 5.5"]
+    extra = ["Fable 5.1", "Opus 5"]
+    page = _page(toggle)
+
+    async def _evaluate(script: str, _arg: object | None = None) -> object:
+        if _is_content_census(script):
+            return 7 + int(toggle.shell) + (len(extra) if toggle.mounted else 0)
+        if "menuitemradio" in script:
+            return [*base, *(extra if toggle.mounted else [])]
+        return []
+
+    page.evaluate = AsyncMock(side_effect=_evaluate)
+    menuitems = MagicMock()
+    menuitems.filter.return_value = _trigger(toggle)
+    page.locator = MagicMock(
+        side_effect=lambda sel: menuitems if sel == "[role=menuitem]" else _missing()
+    )
+    return page
+
+
+def _effort_flyout_page(toggle: _Toggle) -> MagicMock:
+    """Site 3: chat Effort flyout under an open picker; hover reveals nothing."""
+    page = _page(toggle)
+
+    async def _evaluate(script: str, _arg: object | None = None) -> object:
+        if _is_content_census(script):
+            return 7 + int(toggle.shell) + (len(_EFFORTS) if toggle.mounted else 0)
+        return []
+
+    page.evaluate = AsyncMock(side_effect=_evaluate)
+    return page
+
+
+def _code_menu_page(toggle: _Toggle) -> MagicMock:
+    """Site 4: /code model menu. Ready = a ``role=menu`` is attached.
+
+    Mounting is modelled as rows attached before the ``role=menu`` count
+    flips; the live DOM shows both in one sample.
+    """
+    page = _page(toggle)
+
+    async def _evaluate(script: str, _arg: object | None = None) -> object:
+        if _is_content_census(script):
+            return (6 if toggle.shell else 0) + int(toggle.mounted)
+        return []
+
+    async def _menu_count() -> int:
+        return int(toggle.mounted)
+
+    page.evaluate = AsyncMock(side_effect=_evaluate)
+    menu = MagicMock()
+    menu.count = AsyncMock(side_effect=_menu_count)
+    trigger = _trigger(toggle)
+
+    def _locator(sel: str) -> MagicMock:
+        if sel == '[role="menu"]':
+            return menu
+        if "Model" in sel:
+            return trigger
+        return _missing()
+
+    page.locator = MagicMock(side_effect=_locator)
+    return page
+
+
+async def _open_site(site: str, toggle: _Toggle) -> tuple[bool, MagicMock]:
+    """Run one of the four toggle sites; return ``(ok, page)``."""
+    if site == "chat_dropdown":
+        page = _dropdown_page(toggle)
+        return (await _open_picker(page)).ok, page
+    if site == "more_models":
+        page = _more_models_page(toggle)
+        return (await _expand_more_models(page)).ok, page
+    if site == "code_menu":
+        page = _code_menu_page(toggle)
+        ok, _poll = await _open_code_surface_model_menu(page)
+        return ok, page
+    page = _effort_flyout_page(toggle)
+
+    async def _radios(_page: object) -> bool:
+        return toggle.mounted
+
+    with patch.object(cme, "_any_effort_radio_visible", side_effect=_radios):
+        via = await cme._open_effort_flyout(page, _trigger(toggle))
+    return via is not None, page
+
+
+_SITES = ["chat_dropdown", "more_models", "effort_flyout", "code_menu"]
+
+
+@pytest.mark.parametrize("site", _SITES)
+@pytest.mark.parametrize("mount_after_ms", _MOUNTS_MS)
 @pytest.mark.asyncio
-async def test_open_picker_one_click_survives_mount_delay(mount_after_ms: int) -> None:
-    page = _OpenPickerPage(mount_after_ms=mount_after_ms)
-    poll = await _open_picker(page)
-    assert poll.ok is True
-    assert page.state.click_count == 1
-    assert await list_picker_radios(page) == ["Fable 5.2", "Opus 5"]
-    assert poll.elapsed_ms <= PICKER_STEP_DEADLINE_MS
+async def test_toggle_one_click_survives_mount_delay(
+    site: str, mount_after_ms: int
+) -> None:
+    toggle = _Toggle(mount_after_ms=mount_after_ms)
+    ok, page = await _open_site(site, toggle)
+    assert ok is True
+    assert toggle.clicks == 1
+    assert page.keyboard.press.await_count == 0
+
+
+@pytest.mark.parametrize("site", _SITES)
+@pytest.mark.parametrize("attr", ["never", "lag"])
+@pytest.mark.asyncio
+async def test_toggle_lagging_attribute_never_escapes_mounting_menu(
+    site: str, attr: str
+) -> None:
+    """Finding 1: the trigger says closed past 1200 ms while content mounts."""
+    toggle = _Toggle(mount_after_ms=2500, shell_after_ms=100, attr=attr, lag_ms=3000)
+    ok, page = await _open_site(site, toggle)
+    assert ok is True
+    assert toggle.clicks == 1
+    assert page.keyboard.press.await_count == 0
+
+
+@pytest.mark.parametrize("site", _SITES)
+@pytest.mark.asyncio
+async def test_toggle_hanging_get_attribute_keeps_deadline(site: str) -> None:
+    """Finding 2: a trigger read that hangs 3 s costs one read timeout."""
+    toggle = _Toggle(mount_after_ms=300, attr="hang")
+    t0 = time.monotonic()
+    ok, _page_ = await _open_site(site, toggle)
+    elapsed_ms = (time.monotonic() - t0) * 1000
+    assert elapsed_ms <= PICKER_STEP_DEADLINE_MS + 1000
+    assert ok is True
+    assert toggle.clicks == 1
 
 
 @pytest.mark.asyncio
-async def test_open_toggle_click_while_open_would_fail_without_guard() -> None:
-    """Direct double-click closes; ``open_toggle_step`` must keep clicks at 1."""
+async def test_open_toggle_unknown_never_reclicks_or_recovers() -> None:
+    """Finding 2: a probe that raises is unknown — no Escape, no second click."""
+    from claude_bundles.chat_picker_poll import open_toggle_step
 
-    state = _ToggleMenuState(mount_after_ms=400)
-    page = MagicMock()
-    page.wait_for_timeout = AsyncMock()
+    page = _page()
+    clicks = 0
+    recoveries = 0
 
     async def is_ready() -> bool:
-        state._maybe_mount()
-        return state.mounted
+        return False
 
-    async def is_open() -> bool:
-        return state.open or state.mounted
+    async def closed() -> bool | None:
+        return False
 
-    async def is_closed() -> bool:
-        return not state.open
+    async def broken() -> bool:
+        raise RuntimeError("probe_broken")
 
     async def click() -> None:
-        state.click()
+        nonlocal clicks
+        clicks += 1
+
+    async def recovery() -> None:
+        nonlocal recoveries
+        recoveries += 1
+
+    # Content unknown, trigger closed: the first click is allowed, no more.
+    poll = await open_toggle_step(
+        page,
+        is_ready=is_ready,
+        trigger_state=closed,
+        content_present=broken,
+        click=click,
+        recovery_before_reclick=recovery,
+        deadline_ms=2000,
+    )
+    assert poll.ok is False
+    assert (clicks, recoveries) == (1, 0)
+    assert poll.last_error == "probe_broken"
+    assert poll.elapsed_ms <= 2000 + 1000
+
+    # Both unknown: nothing is observed, so nothing is clicked.
+    clicks = 0
+    poll = await open_toggle_step(
+        page,
+        is_ready=is_ready,
+        trigger_state=broken,
+        content_present=broken,
+        click=click,
+        recovery_before_reclick=recovery,
+        deadline_ms=600,
+    )
+    assert poll.ok is False
+    assert (clicks, recoveries) == (0, 0)
+
+
+@pytest.mark.asyncio
+async def test_open_toggle_reclicks_after_escape_when_confirmed_closed() -> None:
+    """A lost click is retried: closed on both probes, 1200 ms, Escape first."""
+    from claude_bundles.chat_picker_poll import (
+        PICKER_TOGGLE_RECLICK_MIN_MS,
+        open_toggle_step,
+    )
+
+    page = _page()
+    events: list[str] = []
+    opened = False
+
+    async def is_ready() -> bool:
+        return opened
+
+    async def trigger_state() -> bool | None:
+        return opened
+
+    async def content_present() -> bool:
+        return opened
+
+    async def click() -> None:
+        nonlocal opened
+        events.append("click")
+        opened = len([e for e in events if e == "click"]) >= 2
+
+    async def recovery() -> None:
+        events.append("escape")
 
     poll = await open_toggle_step(
         page,
         is_ready=is_ready,
-        is_open=is_open,
-        is_closed=is_closed,
+        trigger_state=trigger_state,
+        content_present=content_present,
         click=click,
-        interval_ms=50,
+        recovery_before_reclick=recovery,
     )
     assert poll.ok is True
-    assert state.click_count == 1
+    assert events == ["click", "escape", "click"]
+    assert poll.elapsed_ms >= PICKER_TOGGLE_RECLICK_MIN_MS
 
 
-@pytest.mark.parametrize("mount_after_ms", [300, 600, 1200, 2500])
 @pytest.mark.asyncio
-async def test_expand_more_models_one_click_mount_delay(mount_after_ms: int) -> None:
-    page = MagicMock()
+async def test_close_menus_step_polls_until_content_is_gone() -> None:
+    from claude_bundles.chat_picker_poll import close_menus_step
 
-    async def _wto(ms: int) -> None:
-        await asyncio.sleep(max(int(ms), 0) / 1000.0)
+    page = _page()
+    closed_at: list[float] = []
 
-    page.wait_for_timeout = AsyncMock(side_effect=_wto)
-    state = _ToggleMenuState(mount_after_ms=mount_after_ms)
+    async def _press(_key: str) -> None:
+        closed_at.append(time.monotonic())
 
-    async def radios(_page: object) -> list[str]:
-        state._maybe_mount()
-        extra = ["Fable 5.2"] if state.mounted else []
-        return ["A", "B", *extra]
+    async def _evaluate(_script: str) -> int:
+        if not closed_at:
+            return 7
+        return 0 if (time.monotonic() - closed_at[0]) * 1000 >= 300 else 7
 
-    more = MagicMock()
-    more.count = AsyncMock(return_value=1)
+    page.keyboard.press = AsyncMock(side_effect=_press)
+    page.evaluate = AsyncMock(side_effect=_evaluate)
+    poll = await close_menus_step(page)
+    assert poll.ok is True
+    assert 250 <= poll.elapsed_ms < 1500
 
-    async def _more_click(**_k: object) -> None:
-        state.click()
+    assert poll.act_clicks <= 3
 
-    more.first = MagicMock()
-    more.first.click = AsyncMock(side_effect=_more_click)
-    more.first.get_attribute = AsyncMock(
-        side_effect=lambda n: state.aria_expanded if n == "aria-expanded" else None
-    )
-    menuitem_loc = MagicMock()
-    menuitem_loc.filter.return_value = more
+    # Nothing open: one read, no wait.
+    idle = _page()
+    idle.evaluate = AsyncMock(return_value=0)
+    poll = await close_menus_step(idle)
+    assert poll.ok is True
+    assert poll.attempts == 1
+    assert idle.wait_for_timeout.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_close_menus_step_sends_one_escape_per_menu_level() -> None:
+    """Live 2026-12-06: with a submenu open the first Escape closes only it."""
+    from claude_bundles.chat_picker_poll import close_menus_step
+
+    page = _page()
+    levels = [7, 10]  # main menu, then the submenu on top
+
+    async def _press(_key: str) -> None:
+        if levels:
+            levels.pop()
+
+    page.keyboard.press = AsyncMock(side_effect=_press)
+    page.evaluate = AsyncMock(side_effect=lambda _script: sum(levels))
+    poll = await close_menus_step(page)
+    assert poll.ok is True
+    assert poll.act_clicks == 2
+    assert poll.elapsed_ms < 1000
+
+
+@pytest.mark.asyncio
+async def test_expand_more_models_already_expanded_is_ok_without_click() -> None:
+    """Finding 4: an expanded More models row is success, not a 4 s failure."""
+    toggle = _Toggle(mount_after_ms=0)
+    toggle.open = True
+    toggle.opened_at = time.monotonic() - 10
+    page = _more_models_page(toggle)
+    t0 = time.monotonic()
+    poll = await _expand_more_models(page)
+    assert poll.ok is True
+    assert toggle.clicks == 0
+    assert (time.monotonic() - t0) * 1000 < 1000
+
+
+@pytest.mark.asyncio
+async def test_effort_failure_reports_real_poll_stats() -> None:
+    """Finding 4: ``effort_trigger_missing`` carries the poll's own numbers."""
+    page = _page()
+    page.locator = MagicMock(side_effect=lambda _sel: _missing())
+    menuitems = MagicMock()
+    menuitems.filter.return_value = _missing()
     page.locator = MagicMock(
-        side_effect=lambda sel: menuitem_loc if "[role=menuitem]" in sel else more
+        side_effect=lambda sel: menuitems if sel == "[role=menuitem]" else _missing()
     )
-
-    with patch(
-        "claude_bundles.chat_model_select.list_picker_radios", side_effect=radios
-    ):
-        poll = await _expand_more_models(page)
-    assert poll.ok is True
-    assert state.click_count == 1
-
-
-@pytest.mark.parametrize("mount_after_ms", [300, 600, 1200, 2500])
-@pytest.mark.asyncio
-async def test_code_surface_menu_open_one_click_mount_delay(
-    mount_after_ms: int,
-) -> None:
-    state = _ToggleMenuState(mount_after_ms=mount_after_ms)
-    page = MagicMock()
-
-    async def _wto(ms: int) -> None:
-        await asyncio.sleep(max(int(ms), 0) / 1000.0)
-
-    page.wait_for_timeout = AsyncMock(side_effect=_wto)
-    btn = MagicMock()
-    btn.count = AsyncMock(return_value=1)
-
-    async def _btn_click(**_k: object) -> None:
-        state.click()
-
-    btn.first = MagicMock()
-    btn.first.click = AsyncMock(side_effect=_btn_click)
-    btn.first.get_attribute = AsyncMock(
-        side_effect=lambda n: state.aria_expanded if n == "aria-expanded" else None
-    )
-    menu = MagicMock()
-
-    async def menu_count() -> int:
-        state._maybe_mount()
-        return 1 if state.mounted else 0
-
-    menu.count = AsyncMock(side_effect=menu_count)
-
-    def locator(sel: str):
-        if sel == '[role="menu"]':
-            return menu
-        if "Model" in sel:
-            return btn
-        return MagicMock(count=AsyncMock(return_value=0))
-
-    page.locator = MagicMock(side_effect=locator)
-
-    ok, poll = await _open_code_surface_model_menu(page)
-    assert ok is True
-    assert state.click_count == 1
-
-
-@pytest.mark.parametrize("mount_after_ms", [300, 600, 1200, 2500])
-@pytest.mark.asyncio
-async def test_effort_flyout_open_one_click_mount_delay(mount_after_ms: int) -> None:
-    state = _ToggleMenuState(mount_after_ms=mount_after_ms)
-    page = MagicMock()
-
-    async def _wto(ms: int) -> None:
-        await asyncio.sleep(max(int(ms), 0) / 1000.0)
-
-    page.wait_for_timeout = AsyncMock(side_effect=_wto)
-    trigger = MagicMock()
-
-    async def _tr_click(**_k: object) -> None:
-        state.click()
-
-    trigger.count = AsyncMock(return_value=1)
-    trigger.first = MagicMock()
-    trigger.first.hover = AsyncMock()
-    trigger.first.click = AsyncMock(side_effect=_tr_click)
-    trigger.first.get_attribute = AsyncMock(
-        side_effect=lambda n: state.aria_expanded if n == "aria-expanded" else None
-    )
-
-    async def any_radio(_page: object) -> bool:
-        state._maybe_mount()
-        return state.mounted
-
-    with patch.object(cme, "_any_effort_radio_visible", side_effect=any_radio):
-        via = await cme._open_effort_flyout(page, trigger)
-    assert via in {"click", "hover"}
-    assert state.click_count <= 1
+    page.get_by_role = MagicMock(return_value=_missing())
+    page.evaluate = AsyncMock(return_value=0)
+    with patch.object(cme, "PICKER_STEP_DEADLINE_MS", 600):
+        result = await cme.set_effort(page, "high")
+    assert result["ok"] is False
+    assert result["step"] == "effort_trigger_missing"
+    assert result["attempts"] >= 2
+    assert 600 <= result["elapsed_ms"] < 600 + 1000
 
 
 @pytest.mark.asyncio
@@ -328,8 +551,9 @@ async def test_collect_evidence_chip_raises_still_lists_error() -> None:
 
 @pytest.mark.asyncio
 async def test_poll_step_slow_mount_succeeds_within_deadline() -> None:
-    page = _OpenPickerPage(mount_after_ms=300)
-    page.state.open = True
+    toggle = _Toggle(mount_after_ms=300)
+    toggle.click()
+    page = _dropdown_page(toggle)
 
     async def ready() -> bool:
         return bool(await list_picker_radios(page))
@@ -347,18 +571,34 @@ async def test_poll_step_slow_mount_succeeds_within_deadline() -> None:
 
 
 @pytest.mark.asyncio
+async def test_poll_step_hanging_ready_ends_at_deadline_plus_one_read() -> None:
+    page = _page()
+
+    async def ready() -> bool:
+        await asyncio.sleep(30)
+        return True
+
+    t0 = time.monotonic()
+    result = await poll_step(page, ready=ready, act=None, max_acts=0, deadline_ms=500)
+    assert result.ok is False
+    assert (time.monotonic() - t0) * 1000 <= 500 + 1000
+    assert result.last_error
+
+
+@pytest.mark.asyncio
 async def test_open_picker_never_mounts_returns_empty_radios() -> None:
-    page = _OpenPickerPage(mount_after_ms=999_999)
+    toggle = _Toggle(mount_after_ms=None)
+    page = _dropdown_page(toggle)
     poll = await _open_picker(page)
     assert poll.ok is False
+    assert toggle.clicks == 1
+    assert page.keyboard.press.await_count == 0
     assert await list_picker_radios(page) == []
 
 
 @pytest.mark.asyncio
 async def test_select_from_ui_model_not_in_ui_includes_evidence() -> None:
-    page = _OpenPickerPage(mount_after_ms=None)
-    page.state.mounted = False
-    page.state.open = False
+    page = _dropdown_page(_Toggle(mount_after_ms=None))
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(
@@ -382,3 +622,291 @@ async def test_select_from_ui_model_not_in_ui_includes_evidence() -> None:
     assert result["ok"] is False
     assert result["step"] == "model_not_in_ui"
     assert "chip_label" in result
+
+
+class _PickerDom:
+    """Chat or /code picker on real time, shaped like the live DOM.
+
+    Main menu: four model radios plus the Effort and More models rows. A model
+    radio click closes the menu and the chip names that model
+    ``model_delay_ms`` later. An effort radio click leaves the menu open and
+    the chip shows that effort ``effort_delay_ms`` later (``None``: never).
+    ``early_escapes`` counts Escape presses while a chip update is pending.
+    """
+
+    models = ["Opus 5.5", "Fable 5.2", "Sonnet 5.5", "Haiku 5.5"]
+
+    def __init__(
+        self,
+        *,
+        surface: str,
+        family: str,
+        effort: str,
+        model_delay_ms: int | None = 0,
+        effort_delay_ms: int | None = 0,
+    ) -> None:
+        self.surface = surface
+        self.family = family
+        self.effort = effort
+        self.model_delay_ms = model_delay_ms
+        self.effort_delay_ms = effort_delay_ms
+        self.menu_open = False
+        self.flyout_open = False
+        self.pending: tuple[float, str, str] | None = None
+        self.early_escapes = 0
+        self.escapes = 0
+        self.page = self._build_page()
+
+    # -- state -------------------------------------------------------------
+    def label(self) -> str:
+        if self.pending is not None and time.monotonic() >= self.pending[0]:
+            _due, self.family, self.effort = self.pending
+            self.pending = None
+        return f"Model: {self.family} {self.effort}"
+
+    def _schedule(self, family: str, effort: str, delay_ms: int | None) -> None:
+        self.label()
+        due = float("inf") if delay_ms is None else time.monotonic() + delay_ms / 1000
+        self.pending = (due, family, effort)
+
+    def _pick_model(self, index: int) -> bool:
+        if not self.menu_open or not 0 <= index < len(self.models):
+            return False
+        self.menu_open = self.flyout_open = False
+        self._schedule(self.models[index], self.effort, self.model_delay_ms)
+        return True
+
+    def _pick_effort(self, effort: str) -> None:
+        self._schedule(self.family, effort, self.effort_delay_ms)
+
+    def _escape(self) -> None:
+        self.escapes += 1
+        self.label()
+        if self.pending is not None:
+            self.early_escapes += 1
+        # Live: one Escape closes one menu level.
+        if self.flyout_open:
+            self.flyout_open = False
+        else:
+            self.menu_open = False
+
+    def _content_count(self) -> int:
+        count = 1 + len(self.models) + 2 if self.menu_open else 0
+        return count + (1 + len(_EFFORTS) if self.flyout_open else 0)
+
+    # -- locators ----------------------------------------------------------
+    def _loc(self, count, *, click=None, hover=None, attrs=None) -> MagicMock:
+        loc = MagicMock()
+        loc.count = AsyncMock(side_effect=lambda: int(count()))
+
+        async def _click(**_kwargs: object) -> None:
+            if click is not None:
+                click()
+
+        async def _hover(**_kwargs: object) -> None:
+            if hover is not None:
+                hover()
+
+        async def _attr(name: str) -> str | None:
+            return (attrs or (lambda _n: None))(name)
+
+        loc.first = MagicMock()
+        loc.first.click = AsyncMock(side_effect=_click)
+        loc.first.hover = AsyncMock(side_effect=_hover)
+        loc.first.get_attribute = AsyncMock(side_effect=_attr)
+        loc.first.inner_text = AsyncMock(return_value="")
+        return loc
+
+    def _model_button(self) -> MagicMock:
+        def _toggle() -> None:
+            self.menu_open = not self.menu_open
+            self.flyout_open = False
+
+        def _attrs(name: str) -> str | None:
+            if name == "aria-label":
+                return self.label()
+            if name == "aria-expanded":
+                return "true" if self.menu_open else "false"
+            return None
+
+        return self._loc(lambda: 1, click=_toggle, attrs=_attrs)
+
+    def _effort_row(self) -> MagicMock:
+        def _open() -> None:
+            self.flyout_open = self.menu_open
+
+        def _attrs(name: str) -> str | None:
+            if name == "aria-expanded":
+                return "true" if self.flyout_open else "false"
+            return None
+
+        return self._loc(lambda: self.menu_open, click=_open, hover=_open, attrs=_attrs)
+
+    def _effort_option(self, matches) -> MagicMock:
+        def _hits() -> list[str]:
+            return [e for e in _EFFORTS if matches(e)] if self.flyout_open else []
+
+        return self._loc(
+            lambda: len(_hits()), click=lambda: self._pick_effort(_hits()[0])
+        )
+
+    def _build_page(self) -> MagicMock:
+        page = _page()
+
+        async def _press(key: str) -> None:
+            if key == "Escape":
+                self._escape()
+
+        page.keyboard.press = AsyncMock(side_effect=_press)
+
+        async def _evaluate(script: str, arg: object | None = None) -> object:
+            if isinstance(arg, int):
+                return self._pick_model(arg)
+            if "menu_count" in script:
+                return {
+                    "menu_count": int(self.menu_open) + int(self.flyout_open),
+                    "menuitemradio_count": len(self.models) if self.menu_open else 0,
+                    "visibility_state": "visible",
+                    "has_focus": True,
+                    "page_url": f"https://claude.ai/{self.surface}",
+                }
+            if _is_content_census(script):
+                return self._content_count()
+            if not self.menu_open:
+                return []
+            if "ownLabel" in script:
+                return [{"own": name, "full": name} for name in self.models]
+            return list(self.models)
+
+        page.evaluate = AsyncMock(side_effect=_evaluate)
+        button = self._model_button()
+
+        def _locator(sel: str) -> MagicMock:
+            if "model-selector-dropdown" in sel and self.surface == "new":
+                return button
+            if 'aria-label*="Model"' in sel and self.surface == "code":
+                return button
+            if sel == '[role="menu"]':
+                return self._loc(lambda: int(self.menu_open) + int(self.flyout_open))
+            if sel == "[role=menuitem]":
+                rows = MagicMock()
+                rows.filter.side_effect = lambda has_text=None, **_k: (
+                    self._effort_row() if has_text.search("Effort") else _missing()
+                )
+                return rows
+            if sel == "[role=menuitemradio]":
+                radios = MagicMock()
+                radios.filter.side_effect = lambda has_text=None, **_k: (
+                    self._effort_option(lambda e: bool(has_text.search(e)))
+                )
+                return radios
+            return _missing()
+
+        def _get_by_role(role: str, name: object = None, **_k: object) -> MagicMock:
+            if self.surface != "code" or not isinstance(name, str):
+                return _missing()
+            if role == "menuitem" and name == "Effort":
+                return self._effort_row()
+            if role == "menuitemradio":
+                return self._effort_option(lambda e: e == name)
+            return _missing()
+
+        page.locator = MagicMock(side_effect=_locator)
+        page.get_by_role = MagicMock(side_effect=_get_by_role)
+        return page
+
+
+def _assert_failure_evidence(result: dict) -> None:
+    assert result["ok"] is False
+    assert result["elapsed_ms"] >= PICKER_STEP_DEADLINE_MS - 200
+    assert result["attempts"] >= 2
+    assert "chip_label" in result
+    assert "menu_count" in result
+
+
+@pytest.mark.parametrize("delay_ms", _CHIP_DELAYS_MS)
+@pytest.mark.asyncio
+async def test_chat_model_select_waits_for_chip(delay_ms: int) -> None:
+    """Finding 3: the chip names the model ``delay_ms`` after the radio click."""
+    dom = _PickerDom(
+        surface="new", family="Opus 5.5", effort="High", model_delay_ms=delay_ms
+    )
+    result = await select_from_ui(dom.page, "sonnet-5.5", effort=None)
+    assert result["ok"] is True
+    assert result["current_model"] == "Model: Sonnet 5.5 High"
+    assert dom.early_escapes == 0
+
+
+@pytest.mark.asyncio
+async def test_chat_model_select_chip_never_updates_is_select_no_attest() -> None:
+    dom = _PickerDom(
+        surface="new", family="Opus 5.5", effort="High", model_delay_ms=None
+    )
+    result = await select_from_ui(dom.page, "sonnet-5.5", effort=None)
+    assert result["step"] == "select_no_attest"
+    assert result["after"] == "Model: Opus 5.5 High"
+    _assert_failure_evidence(result)
+
+
+@pytest.mark.parametrize("delay_ms", _CHIP_DELAYS_MS)
+@pytest.mark.asyncio
+async def test_chat_effort_waits_for_chip_before_closing(delay_ms: int) -> None:
+    """Finding 3: the chip shows the effort ``delay_ms`` after the option click."""
+    dom = _PickerDom(
+        surface="new", family="Opus 5.5", effort="Medium", effort_delay_ms=delay_ms
+    )
+    result = await select_from_ui(dom.page, "opus-5.5", effort="high")
+    assert result["ok"] is True
+    assert result["current_model"] == "Model: Opus 5.5 High"
+    assert result["effort"]["step"] == "effort_set"
+    assert dom.early_escapes == 0
+
+
+@pytest.mark.asyncio
+async def test_chat_effort_chip_never_updates_is_select_no_attest() -> None:
+    dom = _PickerDom(
+        surface="new", family="Opus 5.5", effort="Medium", effort_delay_ms=None
+    )
+    result = await select_from_ui(dom.page, "opus-5.5", effort="high")
+    assert result["step"] == "select_no_attest"
+    assert result["after"] == "Model: Opus 5.5 Medium"
+    assert result["effort"]["step"] == "effort_set"
+    _assert_failure_evidence(result)
+
+
+@pytest.mark.parametrize("delay_ms", _CHIP_DELAYS_MS)
+@pytest.mark.asyncio
+async def test_code_surface_effort_waits_for_label_before_closing(
+    delay_ms: int,
+) -> None:
+    """Finding 3: the /code label shows the effort ``delay_ms`` after the click."""
+    dom = _PickerDom(
+        surface="code", family="Fable 5.2", effort="Medium", effort_delay_ms=delay_ms
+    )
+    result = await _apply_code_surface_model_picker(dom.page, "fable-5.2-high")
+    assert result["ok"] is True
+    assert result["step"] == "code_surface_model_picked"
+    assert result["current_model"] == "Model: Fable 5.2 High"
+    assert dom.early_escapes == 0
+
+
+@pytest.mark.asyncio
+async def test_code_surface_effort_label_never_updates_fails_with_evidence() -> None:
+    dom = _PickerDom(
+        surface="code", family="Fable 5.2", effort="Medium", effort_delay_ms=None
+    )
+    result = await _apply_code_surface_model_picker(dom.page, "fable-5.2-high")
+    assert result["step"] == "code_surface_effort_menu_failed"
+    assert result["effort"] == "high"
+    _assert_failure_evidence(result)
+
+
+@pytest.mark.asyncio
+async def test_code_surface_model_label_never_updates_is_pick_unverified() -> None:
+    dom = _PickerDom(
+        surface="code", family="Sonnet 5.5", effort="High", model_delay_ms=None
+    )
+    result = await _apply_code_surface_model_picker(dom.page, "fable-5.2-high")
+    assert result["step"] == "code_surface_model_pick_unverified"
+    assert result["after"] == "Model: Sonnet 5.5 High"
+    _assert_failure_evidence(result)
