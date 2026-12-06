@@ -258,18 +258,137 @@ def test_fleet_liveness_bad_argument_has_structured_error() -> None:
     assert text is not None
 
 
-def test_fleet_liveness_tool_raise_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
+_PREFIX_RUNTIME_WIRE_TEXT = "Error calling tool 'fleet_liveness': synthetic boom"
+_PREFIX_TOOL_ERROR_WIRE_TEXT = "direct synthetic ToolError"
+_MANAGE_RUNTIME_WIRE_TEXT = "Error calling tool 'manage': manage synthetic boom"
+
+
+def _http_call_tool(
+    monkeypatch: pytest.MonkeyPatch,
+    tool_name: str,
+    arguments: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    from server import _build_server  # noqa: PLC0415
+
+    life_mcp, _, _ = _build_server("life")
+    code_mcp, _, _ = _build_server("code")
+    with TestClient(build_dual_endpoint_app(life_mcp, code_mcp)) as client:
+        response = client.post(
+            f"{MCP_CODE_PATH}/",
+            json={
+                "jsonrpc": "2.0",
+                "id": 42,
+                "method": "tools/call",
+                "params": {
+                    "_meta": _modern_meta(),
+                    "name": tool_name,
+                    "arguments": arguments or {},
+                },
+            },
+            headers={
+                "accept": _ACCEPT,
+                "mcp-protocol-version": _MODERN,
+                "mcp-method": "tools/call",
+                "mcp-name": tool_name,
+            },
+        )
+    assert response.status_code == 200, response.text
+    return response.json()["result"]
+
+
+def test_http_fleet_liveness_runtime_error_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import tools.fleet_liveness as fl  # noqa: PLC0415
 
     def _boom(*_a, **_k):
         raise RuntimeError("synthetic boom")
 
     monkeypatch.setattr(fl, "_call_manage", _boom)
+    schema = advertised_output_schema("fleet_liveness")
+    assert schema is not None
+    result = _http_call_tool(monkeypatch, "fleet_liveness")
+    assert result.get("isError") is True
+    assert result["content"][0]["text"] == _PREFIX_RUNTIME_WIRE_TEXT
+    structured = result.get("structuredContent")
+    assert isinstance(structured, dict)
+    jsonschema.validate(instance=structured, schema=schema)
+    assert structured["status"] == "failed"
+    assert structured["message"] == _PREFIX_RUNTIME_WIRE_TEXT
+
+
+def test_http_fleet_liveness_tool_error_has_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tools.fleet_liveness as fl  # noqa: PLC0415
+
+    def _raise_tool_error(*_a, **_k):
+        raise ToolError("direct synthetic ToolError")
+
+    monkeypatch.setattr(fl, "_call_manage", _raise_tool_error)
+    schema = advertised_output_schema("fleet_liveness")
+    assert schema is not None
+    result = _http_call_tool(monkeypatch, "fleet_liveness")
+    assert result.get("isError") is True
+    assert result["content"][0]["text"] == _PREFIX_TOOL_ERROR_WIRE_TEXT
+    structured = result.get("structuredContent")
+    assert isinstance(structured, dict)
+    jsonschema.validate(instance=structured, schema=schema)
+
+
+def test_http_non_allowlisted_raise_unchanged_no_structured_content(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tools.manage as manage_mod  # noqa: PLC0415
+
+    def _boom(*_a, **_k):
+        raise RuntimeError("manage synthetic boom")
+
+    monkeypatch.setattr(manage_mod, "_call_manage", _boom)
+    result = _http_call_tool(
+        monkeypatch, "manage", {"action": "status", "service": "gateway"}
+    )
+    assert result.get("isError") is True
+    assert result["content"][0]["text"] == _MANAGE_RUNTIME_WIRE_TEXT
+    assert result.get("structuredContent") is None
+
+
+def test_http_unknown_jsonrpc_method_stays_jsonrpc_error() -> None:
     from server import _build_server  # noqa: PLC0415
 
-    mcp, _, _ = _build_server("code")
-    with pytest.raises(ToolError, match="synthetic boom"):
-        asyncio.run(mcp.call_tool("fleet_liveness", {}))
+    life_mcp, _, _ = _build_server("life")
+    code_mcp, _, _ = _build_server("code")
+    with TestClient(build_dual_endpoint_app(life_mcp, code_mcp)) as client:
+        response = client.post(
+            f"{MCP_CODE_PATH}/",
+            json={
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "not_a_real_method",
+                "params": {"_meta": _modern_meta()},
+            },
+            headers={
+                "accept": _ACCEPT,
+                "mcp-protocol-version": _MODERN,
+                "mcp-method": "not_a_real_method",
+            },
+        )
+    payload = response.json()
+    assert "error" in payload
+    assert "result" not in payload
+
+
+def test_multiblock_error_envelope_message_joins_text() -> None:
+    original = ToolResult(
+        content=[
+            mt.TextContent(type="text", text="line-one"),
+            mt.TextContent(type="text", text="line-two"),
+        ],
+        is_error=True,
+    )
+    conformed = conform_allowlisted_tool_result("fleet_liveness", original)
+    assert conformed.structured_content is not None
+    assert conformed.structured_content["message"] == "line-one\nline-two"
 
 
 def test_non_json_text_gets_conforming_structured_envelope() -> None:
