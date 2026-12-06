@@ -321,7 +321,9 @@ async def _run_native_tool_loop_body(
             prior_content = (
                 result.get("content", "") if isinstance(result, dict) else ""
             )
-            content = f"{prior_content}\n\n{notice}".strip() if prior_content else notice
+            content = (
+                f"{prior_content}\n\n{notice}".strip() if prior_content else notice
+            )
             return NativeLoopResult(
                 content=content,
                 reasoning=(
@@ -417,6 +419,40 @@ async def _run_native_tool_loop_body(
                 usage_acc, result.get("usage") if isinstance(result, dict) else None
             )
             tool_calls = result.get("tool_calls")
+
+        if provider == "anthropic" and result.get("finish_reason") == "refusal":
+            # Anthropic HTTP 200 + stop_reason=refusal is a terminal policy stop,
+            # not a successful completion. Do not retry, do not fall through to
+            # the empty-tool-calls break (callers would treat partial text as a
+            # finished answer), and do not continue the tool loop.
+            stop_details = None
+            if isinstance(result, dict) and "stop_details" in result:
+                stop_details = result.get("stop_details")
+            elif isinstance(raw, dict) and "stop_details" in raw:
+                stop_details = raw.get("stop_details")
+            notice = (
+                "[Anthropic refusal] The model refused this request "
+                "(block_reason=anthropic_refusal)."
+            )
+            if stop_details is not None:
+                notice = f"{notice} stop_details={json.dumps(stop_details)}"
+            return NativeLoopResult(
+                content=notice,
+                reasoning=(
+                    result.get("reasoning") or result.get("thinking")
+                    if isinstance(result, dict)
+                    else None
+                ),
+                tool_calls=captured,
+                turns_used=turns_used,
+                exhausted=False,
+                cancelled=False,
+                usage=usage_acc,
+                finish_reason="refusal",
+                block_reason="anthropic_refusal",
+                provider=provider,
+                raw=raw if isinstance(raw, dict) else None,
+            )
 
         if (
             provider == "anthropic"

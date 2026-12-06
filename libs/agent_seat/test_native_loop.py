@@ -54,6 +54,26 @@ def _anthropic_terminal(text: str = "done") -> dict[str, Any]:
     }
 
 
+def _anthropic_refusal(
+    text: str = "I cannot help with that.",
+    *,
+    stop_details: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Synthetic Anthropic Messages response with ``stop_reason=refusal``."""
+    payload: dict[str, Any] = {
+        "id": "msg_refusal",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-fable-5-2",
+        "content": [{"type": "text", "text": text}],
+        "usage": {"input_tokens": 10, "output_tokens": 5},
+        "stop_reason": "refusal",
+    }
+    if stop_details is not None:
+        payload["stop_details"] = stop_details
+    return payload
+
+
 def _anthropic_tool_use(
     name: str, args: dict[str, Any], call_id: str = "tool_1"
 ) -> dict[str, Any]:
@@ -89,7 +109,92 @@ async def test_native_loop_terminal_response_no_tools(
     assert result.content == "hello"
     assert result.tool_calls_made == 0
     assert result.provider == "anthropic"
+    assert result.finish_reason == "end_turn"
+    assert result.block_reason is None
     assert send.calls[0][0] == "/api/v1/providers/anthropic/messages"
+
+
+@pytest.mark.asyncio
+async def test_native_loop_anthropic_refusal_turn_one_sets_block_reason(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HTTP 200 + stop_reason=refusal must end as anthropic_refusal, not success."""
+    send = _FakeSend(
+        [
+            _anthropic_refusal(
+                "partial refusal text",
+                stop_details={"category": "policy", "explanation": "blocked"},
+            )
+        ]
+    )
+    req = FrontierRequest(
+        messages=[{"role": "user", "content": "hi"}],
+        model="claude-fable-5-2",
+        max_tokens=100,
+        system="",
+        mcp_tool_loop=False,
+    )
+    result = await run_native_tool_loop(
+        model="anthropic/claude-fable-5-2",
+        req=req,
+        send_native=send,
+        max_turns=5,
+    )
+    assert result.finish_reason == "refusal"
+    assert result.block_reason == "anthropic_refusal"
+    assert result.provider == "anthropic"
+    assert result.tool_calls_made == 0
+    assert result.turns_used == 1
+    assert len(send.calls) == 1
+    assert "partial refusal text" not in result.content
+    assert "block_reason=anthropic_refusal" in result.content
+    assert "stop_details=" in result.content
+    assert "policy" in result.content
+
+
+@pytest.mark.asyncio
+async def test_native_loop_anthropic_refusal_after_tool_round(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refusal after one tool round must stop the loop with anthropic_refusal."""
+
+    async def fake_execute(name: str, args: dict[str, Any]) -> str:
+        return json.dumps({"ok": True, "echo": args})
+
+    monkeypatch.setattr(_nl_tools_mod, "execute_tool", fake_execute)
+
+    send = _FakeSend(
+        [
+            _anthropic_tool_use("cortex", {"tool": "entities"}, "t1"),
+            _anthropic_refusal("should not surface as the answer"),
+        ]
+    )
+    req = FrontierRequest(
+        messages=[{"role": "user", "content": "query cortex"}],
+        model="claude-fable-5-2",
+        max_tokens=100,
+        tools=[
+            {
+                "type": "function",
+                "function": {"name": "cortex", "parameters": {"type": "object"}},
+            }
+        ],
+        mcp_tool_loop=True,
+    )
+    result = await run_native_tool_loop(
+        model="anthropic/claude-fable-5-2",
+        req=req,
+        send_native=send,
+        max_turns=5,
+    )
+    assert result.finish_reason == "refusal"
+    assert result.block_reason == "anthropic_refusal"
+    assert result.tool_calls_made == 1
+    assert result.tool_calls[0].name == "cortex"
+    assert result.turns_used == 2
+    assert len(send.calls) == 2
+    assert "should not surface as the answer" not in result.content
+    assert "block_reason=anthropic_refusal" in result.content
 
 
 @pytest.mark.asyncio
@@ -106,7 +211,9 @@ async def test_native_loop_anthropic_pause_turn_continues_without_mcp_tool_loop(
         messages=[{"role": "user", "content": "hi"}],
         model="claude-sonnet-4-6",
         max_tokens=100,
-        remote_mcp=True,
+        # remote_mcp=False keeps this hermetic: pause_turn continuation does not
+        # require MCP connector env, and resolve_mcp_env would otherwise raise.
+        remote_mcp=False,
         mcp_tool_loop=False,
     )
     result = await run_native_tool_loop(
@@ -116,6 +223,8 @@ async def test_native_loop_anthropic_pause_turn_continues_without_mcp_tool_loop(
         max_turns=3,
     )
     assert result.content == "opening\n\nfinal answer"
+    assert result.finish_reason == "end_turn"
+    assert result.block_reason is None
     assert len(send.calls) == 2
     _path, second_body = send.calls[1]
     assert second_body["messages"][-1]["role"] == "assistant"
@@ -820,8 +929,12 @@ def test_accumulate_usage_sums_cache_write_tokens() -> None:
     from agent_seat.native_loop_tools import accumulate_usage
 
     acc: dict[str, Any] = {}
-    accumulate_usage(acc, {"input_tokens": 1, "output_tokens": 1, "cache_write_tokens": 10})
-    accumulate_usage(acc, {"input_tokens": 2, "output_tokens": 3, "cache_write_tokens": 5})
+    accumulate_usage(
+        acc, {"input_tokens": 1, "output_tokens": 1, "cache_write_tokens": 10}
+    )
+    accumulate_usage(
+        acc, {"input_tokens": 2, "output_tokens": 3, "cache_write_tokens": 5}
+    )
     assert acc["cache_write_tokens"] == 15
     assert acc["input_tokens"] == 3
 

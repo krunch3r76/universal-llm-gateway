@@ -371,7 +371,7 @@ class AnthropicAdapter:
             cid = container_raw.get("id")
             container_id = str(cid) if cid else None
 
-        return {
+        parsed: dict[str, Any] = {
             "content": _join_content_text_segments(response_data.get("content")),
             "model": str(response_data.get("model", "")),
             "provider": "anthropic",
@@ -384,6 +384,11 @@ class AnthropicAdapter:
             "container_id": container_id,
             "raw": response_data,
         }
+        # Forward provider-supplied stop_details when present (e.g. refusal
+        # category/explanation). Do not invent the field when absent.
+        if "stop_details" in response_data:
+            parsed["stop_details"] = response_data["stop_details"]
+        return parsed
 
     def append_pause_turn_continuation(
         self,
