@@ -20,12 +20,19 @@ logger = logging.getLogger(__name__)
 TRIAGE_CONFIRM_INPUT_KEY = "confirm"
 
 
-def _preview_digest(preview: dict[str, Any]) -> str:
-    candidates = preview.get("candidates") or []
+def triage_arguments_digest(
+    *,
+    from_agent: str,
+    older_than: str,
+    status: str | None,
+    action: str,
+) -> str:
+    """Digest of material triage filter args (MCP-layer bind; not candidate-set)."""
     material = {
-        "total_candidates": preview.get("total_candidates"),
-        "capped": preview.get("capped"),
-        "candidate_ids": [c.get("id") for c in candidates if isinstance(c, dict)],
+        "action": action,
+        "from_agent": from_agent,
+        "older_than": older_than,
+        "status": status,
     }
     blob = json.dumps(material, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()
@@ -41,9 +48,9 @@ def _preview_message(preview: dict[str, Any]) -> str:
     )
 
 
-def _encode_request_state(*, confirm_token: str, preview_digest: str) -> str:
+def _encode_request_state(*, confirm_token: str, arguments_digest: str) -> str:
     return json.dumps(
-        {"confirm_token": confirm_token, "preview_digest": preview_digest},
+        {"confirm_token": confirm_token, "arguments_digest": arguments_digest},
         separators=(",", ":"),
     )
 
@@ -58,7 +65,7 @@ def _decode_request_state(request_state: str | None) -> dict[str, str] | None:
     if not isinstance(parsed, dict):
         return None
     token = parsed.get("confirm_token")
-    digest = parsed.get("preview_digest")
+    digest = parsed.get("arguments_digest")
     if (
         not isinstance(token, str)
         or not token
@@ -66,14 +73,54 @@ def _decode_request_state(request_state: str | None) -> dict[str, str] | None:
         or not digest
     ):
         return None
-    return {"confirm_token": token, "preview_digest": digest}
+    return {"confirm_token": token, "arguments_digest": digest}
+
+
+def _approval_state_mismatch() -> dict[str, Any]:
+    return {
+        "error": (
+            "triage: requestState does not match this call's triage parameters; "
+            "run dry_run again for a fresh confirmation"
+        ),
+        "reason": "approval_state_mismatch",
+        "code": "approval_state_mismatch",
+    }
+
+
+def _verify_arguments_digest(
+    state: dict[str, str],
+    *,
+    from_agent: str,
+    older_than: str,
+    status: str | None,
+    action: str,
+) -> dict[str, Any] | None:
+    expected = triage_arguments_digest(
+        from_agent=from_agent,
+        older_than=older_than,
+        status=status,
+        action=action,
+    )
+    if state["arguments_digest"] != expected:
+        return _approval_state_mismatch()
+    return None
 
 
 def _input_required_for_preview(
     preview: dict[str, Any],
+    *,
+    from_agent: str,
+    older_than: str,
+    status: str | None,
+    action: str,
 ) -> mcp_types.InputRequiredResult:
     confirm_token = str(preview["confirm_token"])
-    digest = _preview_digest(preview)
+    digest = triage_arguments_digest(
+        from_agent=from_agent,
+        older_than=older_than,
+        status=status,
+        action=action,
+    )
     schema = mcp_types.ElicitRequestedSchema(
         type="object",
         properties={
@@ -99,7 +146,7 @@ def _input_required_for_preview(
         input_requests={TRIAGE_CONFIRM_INPUT_KEY: elicit},
         request_state=_encode_request_state(
             confirm_token=confirm_token,
-            preview_digest=digest,
+            arguments_digest=digest,
         ),
     )
 
@@ -135,6 +182,7 @@ def _triage_mrtr_retry(
     input_responses: mcp_types.InputResponses | None,
     request_state: str | None,
 ) -> dict[str, Any] | mcp_types.InputRequiredResult:
+    _ = dry_run, confirm_token
     state = _decode_request_state(request_state)
     if state is None:
         return {
@@ -142,6 +190,16 @@ def _triage_mrtr_retry(
             "reason": "approval_invalid",
             "code": "approval_invalid",
         }
+
+    mismatch = _verify_arguments_digest(
+        state,
+        from_agent=from_agent,
+        older_than=older_than,
+        status=status,
+        action=action,
+    )
+    if mismatch is not None:
+        return mismatch
 
     response = None
     if input_responses:
@@ -200,7 +258,13 @@ def _triage_mrtr_initial_execute(
         return preview
     if "confirm_token" not in preview:
         return preview
-    return _input_required_for_preview(preview)
+    return _input_required_for_preview(
+        preview,
+        from_agent=from_agent,
+        older_than=older_than,
+        status=status,
+        action=action,
+    )
 
 
 def _resolve_triage_kwargs(

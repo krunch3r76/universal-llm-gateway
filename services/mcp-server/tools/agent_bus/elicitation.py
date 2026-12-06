@@ -32,7 +32,12 @@ def request_is_modern_era(ctx: Context) -> bool:
 
 
 def _request_declares_form_elicitation(ctx: Context) -> bool:
-    """True when this request's ``_meta`` declares form elicitation (E-7 gate)."""
+    """True when this request's ``_meta`` declares form elicitation (E-7 gate).
+
+      MCP 2026-07-28 ``Elicitation.form`` is ``JSONObject | None`` — declared only when
+      the ``form`` key is present with an object value (``{}`` included); booleans and
+    other non-objects do not count.
+    """
     if not request_is_modern_era(ctx):
         return False
     caps = _client_capabilities_from_ctx(ctx)
@@ -43,4 +48,5 @@ def _request_declares_form_elicitation(ctx: Context) -> bool:
         return False
     if "form" not in elicitation:
         return False
-    return elicitation.get("form") is not None
+    form = elicitation.get("form")
+    return isinstance(form, Mapping)
