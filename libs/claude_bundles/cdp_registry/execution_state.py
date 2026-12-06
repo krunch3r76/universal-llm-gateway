@@ -46,6 +46,7 @@ from __future__ import annotations
 import contextlib
 import os
 import time
+from collections.abc import Callable
 from typing import Any, Literal
 
 from claude_bundles import cdp_registry_store as _store
@@ -335,11 +336,19 @@ def set_execution_state(
     return entry
 
 
-def expire_stale_in_flight(*, now: float | None = None) -> list[str]:
+def expire_stale_in_flight(
+    *,
+    now: float | None = None,
+    should_retain: Callable[[dict[str, Any]], bool],
+) -> list[str]:
     """Settle in-flight entries past their TTL as ``expired``; return execution ids.
 
     Read-side expiry already ignores them; this write keeps the journal honest
     so a later reader sees an explicit end, not an entry that silently aged out.
+
+    *should_retain* is evaluated under ``ports.lock`` on the same snapshot that
+    would be written, before each row's first durable mutation (the journal
+    append). There is no default — callers must supply the V6 custody predicate.
     """
     ts = time.time() if now is None else now
     expired: list[tuple[str, dict[str, Any], str | None]] = []
@@ -355,6 +364,8 @@ def expire_stale_in_flight(*, now: float | None = None) -> list[str]:
             if not isinstance(started, (int, float)):
                 continue
             if ts - float(started) < _ttl_for(entry):
+                continue
+            if should_retain(row):
                 continue
             settled = {**entry, "state": "expired", "updated_at": ts, "reason": "ttl"}
             updated = dict(row)
