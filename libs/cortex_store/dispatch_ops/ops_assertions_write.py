@@ -122,6 +122,8 @@ def _op_assert(
     session_id: str | None = None,
     related: list[dict[str, Any]] | None = None,
     agent: str | None = None,
+    resolution_status: str | None = None,
+    fulfillment_assertion_id: int | None = None,
     **_: object,
 ) -> dict[str, Any]:
     missing = collect_missing_required(
@@ -222,6 +224,8 @@ def _op_assert(
         ("artifact_uri", artifact_uri),
         ("artifact_storage", artifact_storage),
         ("predicate_form", predicate_form),
+        ("resolution_status", resolution_status),
+        ("fulfillment_assertion_id", fulfillment_assertion_id),
     ]:
         if val is not None:
             body[key] = val
