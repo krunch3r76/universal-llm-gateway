@@ -9,12 +9,14 @@ import os
 import re
 import subprocess
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from browser_governance.contract import (
     admission_preflight_mode,
@@ -39,6 +41,20 @@ logger = logging.getLogger(__name__)
 
 _CDP_PROBE_TIMEOUT_S = 0.8
 _JUPITER_PROBE_TIMEOUT_S = 2.0
+
+_BUILTIN_FIXED_PORT_LANES: tuple[tuple[str, int, str], ...] = (
+    ("fleet", 9222, ":2"),
+    ("messages", 9250, ":3"),
+    ("ess", 9260, ":3"),
+    ("gopuff", 9270, ":3"),
+    ("uber", 9280, ":3"),
+    ("calendar", 9290, ":3"),
+    ("general-web", 9360, ":3"),
+)
+_BLANK_PAGE_URLS = frozenset(
+    {"", "about:blank", "chrome://newtab/", "chrome://new-tab-page/"}
+)
+_CLAUDE_AI_SECTION_RE = re.compile(r"^[a-z][a-z-]{0,31}$")
 _JUPITER_CDP_PORT_RANGE = range(9222, 9291)
 _JUPITER_TUNNEL_BASE = 10_000
 
@@ -204,6 +220,209 @@ def _enumerate_processes(
         )
 
     return dict(profiles), dict(xvfb_rss)
+
+
+def _url_has_forbidden_chars(url: str) -> bool:
+    for ch in url:
+        if ch == "\\" or ord(ch) <= 0x20 or ord(ch) == 0x7F:
+            return True
+    return False
+
+
+def _host_matches_claude_ai(hostname: str) -> bool:
+    host = hostname.lower().rstrip(".")
+    return host == "claude.ai" or host.endswith(".claude.ai")
+
+
+def _claude_ai_section_from_url(url: str) -> str:
+    try:
+        path = urlsplit(url).path or ""
+    except ValueError:
+        return "other"
+    path = path.lstrip("/")
+    if not path:
+        return "root"
+    segment = path.split("/", 1)[0].lower()
+    if _CLAUDE_AI_SECTION_RE.fullmatch(segment):
+        return segment
+    return "other"
+
+
+def _non_claude_ai_host_key(url: str) -> str:
+    if _url_has_forbidden_chars(url):
+        return "unparseable"
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "unparseable"
+    if parts.hostname:
+        return parts.hostname.lower().rstrip(".")
+    if parts.scheme:
+        return f"{parts.scheme}:"
+    return "unparseable"
+
+
+def _classify_page_url(url: str) -> tuple[str, str | None, str | None]:
+    """Classify a CDP page target URL into blank, claude_ai, or non_claude_ai."""
+    if url in _BLANK_PAGE_URLS:
+        return "blank", None, None
+    if _url_has_forbidden_chars(url):
+        return "non_claude_ai", None, "unparseable"
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "non_claude_ai", None, "unparseable"
+    if parts.scheme == "https" and parts.hostname:
+        hostname = parts.hostname.lower().rstrip(".")
+        if _host_matches_claude_ai(hostname):
+            return "claude_ai", _claude_ai_section_from_url(url), None
+    return "non_claude_ai", None, _non_claude_ai_host_key(url)
+
+
+def _pins_path_from_ulg_repo() -> Path | None:
+    repo = os.environ.get("ULG_REPO", "").strip()
+    if not repo:
+        return None
+    return Path(repo) / "services" / "jupiter-cdp" / "pins.toml"
+
+
+def _lanes_from_pins_toml(path: Path) -> list[tuple[str, int, str]] | None:
+    try:
+        with path.open("rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, ValueError, tomllib.TOMLDecodeError):
+        return None
+    lanes_table = data.get("lanes")
+    if not isinstance(lanes_table, dict):
+        return None
+    lanes: list[tuple[str, int, str]] = []
+    for lane_name, raw in lanes_table.items():
+        if not isinstance(lane_name, str) or not isinstance(raw, dict):
+            continue
+        port = raw.get("port")
+        if not isinstance(port, int):
+            continue
+        display = raw.get("display")
+        lanes.append((lane_name, port, str(display) if display is not None else ""))
+    lanes.sort(key=lambda row: row[1])
+    return lanes if lanes else None
+
+
+def _resolve_fixed_port_lanes(
+    lanes: Sequence[tuple[str, int, str]] | None,
+) -> tuple[str, list[tuple[str, int, str]]]:
+    if lanes is not None:
+        ordered = sorted(((str(n), int(p), str(d)) for n, p, d in lanes), key=lambda r: r[1])
+        return "builtin", ordered
+    pins = _pins_path_from_ulg_repo()
+    if pins is not None and pins.is_file():
+        from_pins = _lanes_from_pins_toml(pins)
+        if from_pins:
+            return "pins.toml", from_pins
+    return "builtin", list(_BUILTIN_FIXED_PORT_LANES)
+
+
+def _fetch_fixed_port_cdp_json_list(
+    host: str,
+    port: int,
+    *,
+    timeout: float = _CDP_PROBE_TIMEOUT_S,
+) -> list[dict[str, Any]] | None:
+    """Return ``/json/list`` targets for a fixed CDP port, or ``None`` when unreachable."""
+    url = f"http://{host}:{port}/json/list"
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception:
+        return None
+    if not isinstance(payload, list):
+        return []
+    return [item for item in payload if isinstance(item, dict)]
+
+
+def _empty_fixed_port_record(
+    lane: str, display: str, *, live: bool
+) -> dict[str, Any]:
+    return {
+        "lane": lane,
+        "display": display,
+        "live": live,
+        "targets": 0,
+        "page_targets": 0,
+        "claude_ai": 0,
+        "non_claude_ai": 0,
+        "blank": 0,
+        "claude_ai_by_section": {},
+        "non_claude_ai_hosts": {},
+    }
+
+
+def _summarize_fixed_port_targets(
+    lane: str,
+    display: str,
+    targets: list[dict[str, Any]],
+) -> dict[str, Any]:
+    record = _empty_fixed_port_record(lane, display, live=True)
+    record["targets"] = len(targets)
+    by_section: dict[str, int] = defaultdict(int)
+    by_host: dict[str, int] = defaultdict(int)
+    for item in targets:
+        if item.get("type") != "page":
+            continue
+        record["page_targets"] += 1
+        url = item.get("url")
+        if not isinstance(url, str):
+            url = ""
+        bucket, section, host_key = _classify_page_url(url)
+        if bucket == "blank":
+            record["blank"] += 1
+        elif bucket == "claude_ai":
+            record["claude_ai"] += 1
+            if section is not None:
+                by_section[section] += 1
+        else:
+            record["non_claude_ai"] += 1
+            if host_key is not None:
+                by_host[host_key] += 1
+    record["claude_ai_by_section"] = dict(by_section)
+    record["non_claude_ai_hosts"] = dict(by_host)
+    return record
+
+
+def collect_fixed_port_tab_inventory(
+    *,
+    host: str = "127.0.0.1",
+    lanes: Sequence[tuple[str, int, str]] | None = None,
+    timeout: float = _CDP_PROBE_TIMEOUT_S,
+) -> dict[str, Any]:
+    """Inventory open page targets on Jupiter fixed-port CDP lanes (privacy-safe aggregates)."""
+    ports_source, lane_rows = _resolve_fixed_port_lanes(lanes)
+    ports: dict[str, Any] = {}
+    totals = {
+        "page_targets": 0,
+        "claude_ai": 0,
+        "non_claude_ai": 0,
+        "blank": 0,
+        "ports_live": 0,
+    }
+    for lane_name, port, display in lane_rows:
+        payload = _fetch_fixed_port_cdp_json_list(host, port, timeout=timeout)
+        key = str(port)
+        if payload is None:
+            ports[key] = _empty_fixed_port_record(lane_name, display, live=False)
+            continue
+        record = _summarize_fixed_port_targets(lane_name, display, payload)
+        ports[key] = record
+        totals["ports_live"] += 1
+        totals["page_targets"] += int(record["page_targets"])
+        totals["claude_ai"] += int(record["claude_ai"])
+        totals["non_claude_ai"] += int(record["non_claude_ai"])
+        totals["blank"] += int(record["blank"])
+    return {
+        "ports_source": ports_source,
+        "ports": ports,
+        "totals": totals,
+    }
 
 
 def _probe_cdp_json_list(
@@ -421,6 +640,12 @@ def run_census_and_emit(
     if cdp_ports is not None:
         collect_kwargs["cdp_ports"] = cdp_ports
     census = collect_local_browser_census(**collect_kwargs)
+    details = census.setdefault("details", {})
+    try:
+        details["fixed_port_tabs"] = collect_fixed_port_tab_inventory()
+    except Exception as exc:
+        logger.exception("fixed_port_tab_inventory failed")
+        details["fixed_port_tabs"] = {"error": exc.__class__.__name__}
     event = browser_resource_census(
         host=str(census["host"]),
         mem_available_mib=census.get("mem_available_mib"),

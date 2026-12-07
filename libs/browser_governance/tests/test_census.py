@@ -191,6 +191,10 @@ def test_run_census_and_emit_enabled(
             "details": {},
         },
     )
+    monkeypatch.setattr(
+        "browser_governance.census._fetch_fixed_port_cdp_json_list",
+        lambda *_a, **_k: None,
+    )
     emitted: list[Any] = []
     monkeypatch.setattr(
         "browser_governance.census.emit_browser_event",

@@ -82,6 +82,10 @@ def test_census_emit_forwards_custody_fields(tmp_path: Path, monkeypatch: pytest
     monkeypatch.setenv("ULG_EVENTS_ENABLE", "1")
     monkeypatch.setenv("EVENTS_INGEST_SOCK", str(sock_path))
     monkeypatch.delenv("EVENTS_INGEST_TCP", raising=False)
+    monkeypatch.setattr(
+        "browser_governance.census._fetch_fixed_port_cdp_json_list",
+        lambda *_a, **_k: None,
+    )
     chunks: list[bytes] = []
     srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
