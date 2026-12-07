@@ -33,6 +33,7 @@ from endpoint_surface import (
 from fastmcp import FastMCP
 from fs_description import build_fs_tool_description
 from fs_impl import fs_impl
+from house_meta import register_house_meta
 from list_cache_hints import fastmcp_list_cache_kwargs
 from mcp_events import flush, record
 from mcp_request_middleware import McpRequestEventsMiddleware
@@ -289,6 +290,13 @@ def _build_server(
             "Failed to initialize tool error enricher — proceeding without it"
         )
         record("mcp.tool.enricher.init.failed", error="see server logs")
+    try:
+        register_house_meta(mcp)
+    except Exception:
+        logger.exception(
+            "Failed to initialize house meta middleware — proceeding without it"
+        )
+        record("mcp.house_meta.init.failed", error="see server logs")
     try:
         register_response_guard(mcp)
     except Exception:
