@@ -306,7 +306,7 @@ def _refusal_host(url: str) -> str:
             return parts.scheme
     except ValueError:
         pass
-    return url or ""
+    return ""
 
 
 def fleet_url_permitted(url: str, allowed_hosts: tuple[str, ...]) -> bool:

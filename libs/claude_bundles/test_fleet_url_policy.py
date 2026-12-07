@@ -195,3 +195,19 @@ def test_committed_pins_has_url_policy_fleet() -> None:
     policy = table["url_policy"]["fleet"]
     assert policy["allowed_hosts"] == ["claude.ai"]
     assert policy["refer_to_lane"] == "general-web"
+
+
+@pytest.mark.parametrize(
+    "url",
+    ("example.com/secret?token=abc", "https://[claude.ai/secret?token=abc"),
+)
+def test_refusal_message_omits_path_when_host_unparsable(
+    url: str, ulg_repo_pins: Path
+) -> None:
+    with patch.object(cdp_lane, "_cdp_http_json") as http_json:
+        with pytest.raises(cdp_lane.FleetUrlRefused) as excinfo:
+            cdp_lane.open_cdp_tab_target(9222, url)
+        http_json.assert_not_called()
+    msg = str(excinfo.value)
+    assert "/secret" not in msg
+    assert "token=abc" not in msg
