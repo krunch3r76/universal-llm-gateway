@@ -15,12 +15,16 @@ from playwright.async_api import (
     async_playwright,
 )
 
+from claude_bundles.owned_pages import PlaywrightStopWrapper, new_owned_page
 from claude_bundles.skills_ui_menu import (
     PreflightMenuError,
     assert_add_menu_upload_ready,
     stability_guarded_add_click,
 )
-from claude_bundles.skills_ui_yours import ensure_plugins_skills_tab, yours_created_slugs
+from claude_bundles.skills_ui_yours import (
+    ensure_plugins_skills_tab,
+    yours_created_slugs,
+)
 
 SKILLS_URL = "https://claude.ai/plugins/yours"
 SKILLS_URL_LEGACY = "https://claude.ai/customize/skills"
@@ -135,9 +139,7 @@ async def _is_composer_add(btn: Locator) -> bool:
 
 async def _visible_skills_add_button(page: Page) -> Locator | None:
     """Plugins → Skills or Customize → Skills Add, ¬ composer Add."""
-    patterns: tuple[re.Pattern[str] | Locator, ...] = (
-        re.compile(r"add skill", re.I),
-    )
+    patterns: tuple[re.Pattern[str] | Locator, ...] = (re.compile(r"add skill", re.I),)
     for pat in patterns:
         for loc in (
             page.get_by_role("button", name=pat),
@@ -196,7 +198,7 @@ async def _pick_best_page(context: BrowserContext) -> Page:
             return page
     if context.pages:
         return context.pages[0]
-    return await context.new_page()
+    return await new_owned_page(context)
 
 
 def _tab_list(context: BrowserContext) -> str:
@@ -223,7 +225,7 @@ async def connect_cdp(cdp_url: str) -> tuple[object, Browser, BrowserContext, Pa
         raise RuntimeError(f"No browser contexts on {cdp_url}")
     context = browser.contexts[0]
     page = await _pick_best_page(context)
-    return pw, browser, context, page
+    return PlaywrightStopWrapper(pw, context), browser, context, page
 
 
 async def _page_blocked(page: Page) -> bool:

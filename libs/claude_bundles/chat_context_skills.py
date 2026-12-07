@@ -33,6 +33,7 @@ from claude_bundles.chat_context_disclosure import (
     _CONTEXT_HEADER_MATCH_JS,
     expand_context_frame,
 )
+from claude_bundles.owned_pages import new_owned_page
 from claude_bundles.skills_ui_panel import DEFAULT_CDP_URL, connect_cdp
 
 _SLUG_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)+$")
@@ -503,7 +504,7 @@ async def _pick_chat_page(context: BrowserContext, *, chat_url: str | None) -> P
             if page.url.rstrip("/") == want or want in page.url:
                 await page.bring_to_front()
                 return page
-        page = context.pages[0] if context.pages else await context.new_page()
+        page = context.pages[0] if context.pages else await new_owned_page(context)
         await page.goto(chat_url, wait_until="domcontentloaded")
         await page.wait_for_timeout(2000)
         return page

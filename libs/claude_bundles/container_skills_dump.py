@@ -38,6 +38,7 @@ from claude_bundles.liveness_wait import (
     liveness_wait,
     signature_progressed,
 )
+from claude_bundles.owned_pages import new_owned_page
 from claude_bundles.project_ask import send_prompt
 from claude_bundles.reply_completion import fatal_error_banner
 from claude_bundles.skills_ui_panel import DEFAULT_CDP_URL, connect_cdp
@@ -175,14 +176,14 @@ async def _reuse_or_open(ctx, chat_url: str) -> Page:
         if chat_url in (page.url or ""):
             await page.bring_to_front()
             return page
-    page = await ctx.new_page()
+    page = await new_owned_page(ctx)
     await _navigate(page, chat_url)
     await page.bring_to_front()
     return page
 
 
 async def _fresh_chat(ctx) -> Page:
-    page = await ctx.new_page()
+    page = await new_owned_page(ctx)
     await _navigate(page, NEW_CHAT_URL)
     await page.bring_to_front()
     await _wait_composer(page)

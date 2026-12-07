@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 
+from claude_bundles.owned_pages import new_owned_page
 from claude_bundles.project_chrome import project_url
 
 HEADER_POLL_MS = 4000
@@ -138,7 +139,7 @@ async def pick_chat_page(ctx, *, prefer_url_substr: str | None = None):
         page = scored[0][1]
         await page.bring_to_front()
         return page
-    page = await ctx.new_page()
+    page = await new_owned_page(ctx)
     await page.bring_to_front()
     return page
 
