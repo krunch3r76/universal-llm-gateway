@@ -51,6 +51,7 @@ def test_validate_allows_commitment_valid_from_thirty_days_before_observed_at() 
         observed_at="2026-12-07T16:45:09Z",
     )
     result = validate_assertion(body)
+    assert not result.rejected
     assert not any(d.field == "observed_at" for d in result.hard_reject)
 
 

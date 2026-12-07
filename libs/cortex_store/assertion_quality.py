@@ -149,9 +149,9 @@ def _claim_observed_date_mismatch(
 ) -> bool:
     """True when valid_from and observed_at calendar dates exceed allowed slack.
 
-    user_statement and commitment allow any gap where valid_from is on or before
-    observed_at so late-recorded rulings keep the true claim date; other types
-    reject a symmetric >1 calendar day skew in either direction.
+    user_statement and commitment reject only when valid_from is more than one
+    calendar day after observed_at so late-recorded rulings keep the true claim
+    date; other types reject a symmetric >1 calendar day skew in either direction.
     """
     if not _has_valid_from(valid_from) or not observed_at:
         return False
