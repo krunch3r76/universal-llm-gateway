@@ -14,7 +14,11 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.tools.base import InputRequiredToolResult, RawStructuredToolResult, ToolResult
+from fastmcp.tools.base import (
+    InputRequiredToolResult,
+    RawStructuredToolResult,
+    ToolResult,
+)
 from mcp import types as mcp_types
 from mcp.types import CallToolRequestParams, TextContent
 
@@ -29,9 +33,9 @@ from house_meta import (
     register_house_meta,
     reset_house_meta_state_for_tests,
 )
-from schema_compact import advertised_output_schema
 from request_profile import bind_request
 from response_size_guard import register_response_guard
+from schema_compact import advertised_output_schema
 from structured_output_emit import register_structured_output_middleware
 
 pytestmark = pytest.mark.offline
@@ -569,6 +573,7 @@ async def test_existing_house_key_text_only_keyed_false(
         result = await client.call_tool("preset_tool", {})
     assert result.structured_content == preset
     assert len(result.content) == 2
+    assert result.content[-1].text.startswith("[house] ")  # type: ignore[union-attr]
     assert captured[0]["keyed"] is False
 
 
@@ -588,18 +593,23 @@ async def test_no_structured_content_text_block_only_keyed_false(
 
     @mcp.tool()
     def bare() -> ToolResult:
-        return ToolResult(content=[TextContent(type="text", text="only")], structured_content=None)
+        return ToolResult(
+            content=[TextContent(type="text", text="only")], structured_content=None
+        )
 
     client = Client(mcp)
     async with client:
         result = await client.call_tool("bare", {})
     assert result.structured_content is None
     assert len(result.content) == 2
+    assert result.content[-1].text.startswith("[house] ")  # type: ignore[union-attr]
     assert captured[0]["keyed"] is False
 
 
 @pytest.mark.asyncio
-async def test_fs_read_structured_with_house_validates_schema(cortex_root: Path) -> None:
+async def test_fs_read_structured_with_house_validates_schema(
+    cortex_root: Path,
+) -> None:
     import jsonschema
 
     _write_ledger(cortex_root, _ledger_fixture())
@@ -619,6 +629,10 @@ async def test_fs_read_structured_with_house_validates_schema(cortex_root: Path)
     client = Client(mcp)
     async with client:
         result = await client.call_tool("fs_read", {})
+    house_line = result.content[-1].text  # type: ignore[union-attr]
+    assert isinstance(result.structured_content, dict)
+    assert result.structured_content.get("_house") == house_line
+    assert list(result.structured_content.keys())[0] == "_house"
     schema = advertised_output_schema("fs_read")
     assert schema is not None
     jsonschema.Draft202012Validator(schema).validate(result.structured_content)
