@@ -59,13 +59,24 @@ Bibliography-only hits (citation or related-work mention, no primary content) â†
 5. **Null yield and reuse.** A yield whose chunks do not bear on the question is `null (off-topic)`; either null is a finding: no re-query of that scope this job past the one reformulation; report nulls with hits. Reuse results tied to the same `search_id` for the rest of this job, including after local post-retrieval failures; if the id expired or the result is stale, retrieve again and say why. A new job inherits no searches.
    Falsifier: on that step: re-queried a null scope beyond the one reformulation, omitted nulls from the report, filed off-topic chunks as a scope defect, re-fetched despite a valid same-job reuse, or reused a stale id without refresh and reason.
 
-6. **Author.** Name the form (genre), not just the reader; keep stance/target from drowning in constraint bulk. A prompt that commissions a change ends with this block, in full; conductor commissions (packets that say "Use the conductor skill") are the exception:
+6. **Author.**
+
+   **Present and observe; do not direct or correct.** This is Kaywan's observation, held without corpus support (2026-12-07). It may run against what research reports, and it is not a retrieved finding, so do not cite it as one. The decision behind it is `decision:reflection-voice-observe-not-correct` (proposed): a reflection is not a criticism. In Kaywan's words: correction is noisy because of sycophancy, models do poorly at finding their own mistakes, and ideally no model points out mistakes. Models use information well when it arrives as if freshly presented. So:
+   - Give the reader the situation, the facts and the goal, and let it choose the route.
+   - When a seat reflects on another's work, it opens with what the work builds well. It writes each difference as an observation: what the work says, what was read and where, and what carrying it in would let the work do. It never says a claim was wrong, and it grades nothing. The evidence keeps it accurate, so no observation is dropped to keep the tone.
+   - When earlier output goes back to the model that wrote it, present it as the current draft plus those observations, for a seat whose job is to carry them in. Never present it as that model's error. The consensus pipeline's `review_coherence_revise` (pipelines/consensus/v8.0/prompts.yaml:1145) has the same structure, a current draft handed to a fix applier, though its own wording still reads "ISSUES TO FIX".
+   - When observations go to whoever adjudicates or synthesizes, send them without attribution: the facts and their evidence, not who proposed what. The pipeline's synthesizer sees only verified facts, never the proposers' drafts (chain-v8.0.yaml, synthesize step).
+   - Do not ask a model to find the mistakes in its own output. Where you can, give the revision to a fresh session that holds the facts.
+
+   Keep the few hard limits the job needs, written as concrete actions (see `constitutional_ai` above). In step 7, mark a choice made on this ground `Kaywan's observation`.
+
+   Name the form (genre), not just the reader; keep stance/target from drowning in constraint bulk. A prompt that commissions a change ends with this block, in full; conductor commissions (packets that say "Use the conductor skill") are the exception:
 
 **Before you post.** For each change, name the input or state where it breaks (service down, concurrency, partial failure, wrong ordering, install or staging path) and the test that covers it. Change only what the brief names; anything else you think should change goes in the review request as a proposal, not in the diff. Run `git diff --stat <base>..HEAD` and account for every file. Once the request is posted, stop committing.
 
    Delegated executable work only: if the genre has a verification harness or matrix, pin and require it (a substitute run fails acceptance); the bus completion post/receipt the advertised contract requires is part of the work, exact failures recorded; reserve turns for verification and closeout before optional recon; distinguish stored child result, root bus receipt, and originating-conversation wake. Skip when neither applies.
 
-   Falsifier: on that step: genre omitted; constraint-heavy compliance prose; a change-commissioning prompt without the block, or with it paraphrased or pointed to; on executable work with a harness, an ad-hoc substitute check or a missing bus receipt/closeout.
+   Falsifier: on that step: genre omitted; constraint-heavy compliance prose; a change-commissioning prompt without the block, or with it paraphrased or pointed to; on executable work with a harness, an ad-hoc substitute check or a missing bus receipt/closeout; a packet that tells a reader its earlier output was wrong, asks a model to find its own mistakes, grades the work, attributes observations to their proposers when sending them to an adjudicator, or dictates a route where stating the goal would do.
    Specimen: rag-quality branch 861a74a6 widened the stale-catalog window without checking the rag-down path, G6 12286#1504.
 
 7. **Justify.** Cite the retrieved finding behind each design choice, mark a read chunk that moved no choice `noncontributory`, or mark `my judgment, no corpus support`. Scores judge fit to the query string, not to the question, efficacy, or savings.
