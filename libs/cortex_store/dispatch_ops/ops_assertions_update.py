@@ -69,6 +69,8 @@ _ASSERTION_UPDATE_ACCEPTED_KEYS: frozenset[str] = frozenset(
         "predicate_form",
         "prospective_summary",
         "events_json",
+        "resolution_status",
+        "fulfillment_assertion_id",
     }
 )
 
@@ -234,6 +236,8 @@ def _op_assertion_update(
     predicate_form: Any = _UNSET,
     prospective_summary: str | None = None,
     events_json: str | None = None,
+    resolution_status: str | None = None,
+    fulfillment_assertion_id: int | None = None,
     force: bool = False,
     session_id: str | None = None,
     **extra: object,
@@ -259,6 +263,8 @@ def _op_assertion_update(
             ("reasoning_summary", reasoning_summary),
             ("prospective_summary", prospective_summary),
             ("events_json", events_json),
+            ("resolution_status", resolution_status),
+            ("fulfillment_assertion_id", fulfillment_assertion_id),
         ]
         if val is not None
     }
