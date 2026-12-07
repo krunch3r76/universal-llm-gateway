@@ -223,9 +223,10 @@ async def test_structured_content_unchanged_with_trailing_block(
     async with client:
         before = await client.call_tool("fs_read", {})
         after = await client.call_tool("fs_read", {})
-    sc_before = json.dumps(before.structured_content, sort_keys=True)
-    sc_after = json.dumps(after.structured_content, sort_keys=True)
-    assert sc_before == sc_after
+    assert before.structured_content == payload
+    assert after.structured_content == payload
+    assert len(before.content) == 2
+    assert before.content[0].text == json.dumps(payload)  # type: ignore[union-attr]
     assert before.content[-1].text.startswith("[house] ")  # type: ignore[union-attr]
 
 
@@ -374,23 +375,38 @@ async def test_fs_lean_minified_then_house_block(cortex_root: Path) -> None:
         "valid_until": None,
     }
 
-    @mcp.tool()
-    def fs() -> ToolResult:
+    def _fs_fat_result() -> ToolResult:
         text = json.dumps(payload, indent=2, ensure_ascii=False)
         return ToolResult(
             content=[TextContent(type="text", text=text)],
             structured_content=dict(payload),
         )
 
+    @mcp.tool()
+    def fs() -> ToolResult:
+        return _fs_fat_result()
+
     client = Client(mcp)
     async with client:
         result = await client.call_tool("fs", {})
+    baseline_mcp = FastMCP("house-meta-baseline")
+    baseline_mcp.add_middleware(_BindClaudeCode())
+    register_response_guard(baseline_mcp)
+
+    @baseline_mcp.tool(name="fs")
+    def fs_without_house() -> ToolResult:
+        return _fs_fat_result()
+
     lean_text = result.content[0].text  # type: ignore[union-attr]
     assert json.loads(lean_text) == payload
     assert len(lean_text.encode("utf-8")) < len(
         json.dumps(payload, indent=2, ensure_ascii=False).encode("utf-8")
     )
-    assert result.content[1].text.startswith("[house] ")  # type: ignore[union-attr]
+    async with Client(baseline_mcp) as baseline_client:
+        baseline = await baseline_client.call_tool("fs", {})
+    assert lean_text == baseline.content[0].text  # type: ignore[union-attr]
+    assert len(result.content) == len(baseline.content) + 1
+    assert result.content[-1].text.startswith("[house] ")  # type: ignore[union-attr]
 
 
 @pytest.mark.asyncio
@@ -418,3 +434,7 @@ async def test_integration_changed_form_after_ledger_rewrite(cortex_root: Path) 
     assert "Second next." in tail
     assert "+delta" in tail
     assert f"{_MINUS}beta" in tail
+    assert "changed:  ·" not in tail
+    async with client:
+        third = await client.call_tool("ping", {})
+    assert third.content[-1].text == tail  # type: ignore[union-attr]

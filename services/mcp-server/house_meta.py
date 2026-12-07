@@ -62,6 +62,7 @@ class _LedgerCache:
 class _ProcessState:
     prev: LedgerView | None = None
     changed_at: datetime | None = None
+    diff_base: LedgerView | None = None
     has_parsed: bool = False
 
 
@@ -202,7 +203,7 @@ def _format_changed_line(
         groups.append(", ".join(f"+{key}" for key in added))
     if removed:
         groups.append(", ".join(f"{_MINUS}{key}" for key in removed))
-    line = "[house] changed: " + " ".join(groups)
+    line = "[house] changed:" + (" " + " ".join(groups) if groups else "")
     if prev.next_text != view.next_text and view.next_text:
         line += f" · Next: {view.next_text} · "
     else:
@@ -258,7 +259,7 @@ def _load_ledger_view(path: Path) -> LedgerView | None:
         return _ledger_cache.view
     try:
         text = _read_ledger_bytes(path)
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     view = parse_ledger(text)
     _ledger_cache.mtime_ns = stat.st_mtime_ns
@@ -279,13 +280,16 @@ def _house_line_at(now: datetime) -> str | None:
     changed = (
         not first_parse
         and prev is not None
-        and (view.ask_keys != prev.ask_keys or view.next_text != prev.next_text)
+        and (
+            set(view.ask_keys) != set(prev.ask_keys) or view.next_text != prev.next_text
+        )
     )
     if changed:
         _process_state.changed_at = now
+        _process_state.diff_base = prev
     line = format_line(
         view,
-        prev,
+        _process_state.diff_base,
         now,
         _process_state.changed_at,
         ledger_rel=rel,
@@ -322,6 +326,7 @@ def reset_house_meta_state_for_tests() -> None:
     """Clear process memory and ledger cache (tests only)."""
     _process_state.prev = None
     _process_state.changed_at = None
+    _process_state.diff_base = None
     _process_state.has_parsed = False
     _ledger_cache.mtime_ns = None
     _ledger_cache.size = None
