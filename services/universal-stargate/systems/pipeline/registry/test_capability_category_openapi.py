@@ -333,6 +333,12 @@ def test_root_model_over_base_model_document_resolves(tmp_path: Path) -> None:
         doc = build_category_openapi_document(registry.pipelines, "demo", "d")
         validate_href = capability_url("demo", "root-base-pipe", "validate")
         assert validate_href in doc["paths"]
+        op = doc["paths"][validate_href]["post"]
+        request_schema = op["requestBody"]["content"]["application/json"]["schema"]
+        assert request_schema["$ref"] == (
+            "#/components/schemas/"
+            + openapi_component_key("root-base-pipe", "_NestedInner")
+        )
         schemas = doc.get("components", {}).get("schemas", {})
         assert openapi_component_key("root-base-pipe", "_NestedInner") in schemas
         assert_document_refs_resolve(doc)

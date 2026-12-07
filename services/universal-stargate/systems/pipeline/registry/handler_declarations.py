@@ -304,6 +304,7 @@ def declaration_sha256(handler_class: type) -> str:
 
 
 def null_declaration_fields(authority: str) -> dict[str, object]:
+    """Null L1 describe fields for an undeclared or unreadable member; carries no paths key (D2)."""  # noqa: E501
     return {
         "mutates": None,
         "end_states": None,

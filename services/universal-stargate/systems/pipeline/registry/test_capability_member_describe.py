@@ -19,7 +19,10 @@ from pydantic import BaseModel, Field, RootModel
 from systems.pipeline.core.handlers.registry import HandlerRegistry
 from systems.pipeline.registry.capability_source import build_tree
 from systems.pipeline.registry.core import PipelineRegistry
-from systems.pipeline.registry.handler_declarations import declaration_sha256
+from systems.pipeline.registry.handler_declarations import (
+    declaration_sha256,
+    null_declaration_fields,
+)
 from systems.proxy.dependencies import get_auth_dependency, get_proxy
 from systems.proxy.routers.api import capabilities as capability_routes
 
@@ -292,8 +295,6 @@ def test_declared_fixture_handler_serves_schema_mutates_and_stable_hash(
         registry = _registry(root)
         summary = _member_summary(registry, "declared-pipe")
         assert summary["mutates"] == "read"
-        expected_schema = _FixtureArgs.model_json_schema()
-        assert expected_schema["properties"]["limit"]["default"] == 3
         _summary_must_not_expose_removed_d2_key(summary)
         _summary_must_not_expose_removed_n1_key(summary)
         assert summary["end_states"] is None
@@ -579,15 +580,77 @@ def test_no_listing_or_member_get_carries_removed_d2_wire_key(tmp_path: Path) ->
 
         listing = client.get("/api/v1/capabilities/demo")
         assert listing.status_code == 200, listing.text
-        for row in listing.json()["members"].values():
+        members = listing.json()["members"]
+        assert members
+        for row in members.values():
+            assert isinstance(row, dict)
             _summary_must_not_expose_removed_d2_key(row)
 
         for path in (
             "/api/v1/capabilities/demo/demo-pipe",
             "/api/v1/capabilities/demo/declared-pipe",
         ):
-            body = client.get(path).json()
-            _summary_must_not_expose_removed_d2_key(body)
+            response = client.get(path)
+            assert response.status_code == 200, response.text
+            _summary_must_not_expose_removed_d2_key(response.json())
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
+def test_declaration_summary_fallback_when_payload_raises_tree_still_complete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "declared.yaml",
+        _declared_yaml("declared-pipe", _FIXTURE_STEP),
+    )
+    try:
+        _register(_DescribeFixtureHandler)
+        registry = _registry(root)
+        import systems.pipeline.registry.handler_declarations as decl_mod
+
+        def _payload_boom(_handler_class: type) -> dict[str, Any]:
+            raise RuntimeError("_declaration_payload failed")
+
+        monkeypatch.setattr(decl_mod, "_declaration_payload", _payload_boom)
+
+        tree = build_tree(SimpleNamespace(pipeline_registry=registry))
+        assert set(tree.members) == {"demo-pipe", "declared-pipe"}
+
+        app = FastAPI()
+        app.include_router(capability_routes.router, prefix="/api/v1")
+        app.dependency_overrides[get_proxy] = lambda: SimpleNamespace(
+            pipeline_registry=registry,
+            is_pipeline_system_ready=True,
+        )
+        app.dependency_overrides[get_auth_dependency] = lambda: {}
+        client = TestClient(app)
+
+        listing = client.get("/api/v1/capabilities/demo")
+        assert listing.status_code == 200, listing.text
+        members = listing.json()["members"]
+        assert set(members) == {"demo-pipe", "declared-pipe"}
+
+        declared_authority = capability_url("demo", "declared-pipe")
+        declared_row = members["declared-pipe"]
+        for key, value in null_declaration_fields(declared_authority).items():
+            assert declared_row[key] == value
+        _summary_must_not_expose_removed_d2_key(declared_row)
+        assert declared_row["links"] == {
+            "validate": {"href": capability_url("demo", "declared-pipe", "validate")}
+        }
+
+        member_get = client.get("/api/v1/capabilities/demo/declared-pipe")
+        assert member_get.status_code == 200, member_get.text
+        body = member_get.json()
+        for key, value in null_declaration_fields(declared_authority).items():
+            assert body[key] == value
+        _summary_must_not_expose_removed_d2_key(body)
+        assert body["links"] == {
+            "validate": {"href": capability_url("demo", "declared-pipe", "validate")}
+        }
     finally:
         _unregister(_FIXTURE_STEP)
 
