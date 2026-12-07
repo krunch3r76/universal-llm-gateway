@@ -67,3 +67,11 @@ extra_args = [
     "--disable-background-timer-throttling",
     "https://calendar.google.com/calendar/u/0/r/week",
 ]
+
+[lanes.general-web]
+port = 9360
+display = ":3"
+profile = "~/.gateway/general-web-chrome-profile"
+standing = true
+lapsed_url_prefixes = []
+extra_args = ["--ozone-platform=x11", "--disable-background-timer-throttling"]

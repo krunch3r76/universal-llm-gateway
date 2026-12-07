@@ -48,7 +48,7 @@ dispatch(tool="browse", ...)   ← agent call
 MCP server container
     ↓  HTTP POST /fetch
 web-fetcher service on Jupiter  (port 8765, FastAPI, libs/web_fetcher/)
-    ↓  CDP  BROWSER_CDP_URL=http://127.0.0.1:9222
+    ↓  CDP  BROWSER_CDP_URL=http://127.0.0.1:9360
 Chrome on Jupiter  (DISPLAY=:2 fleet, :3 messages/ess/doordash/calendar/uber — Xvfb-backed)
 ```
 
@@ -144,10 +144,10 @@ Typical output: `Chrome/147.0.7727.101`
 
 ## Bring Up web-fetcher
 
-web-fetcher is a systemd user unit; it requires the fleet lane (9222) to be up first.
+web-fetcher is a systemd user unit; it requires the general-web lane (9360) to be up first.
 
 ```bash
-ssh <user>@jupiter 'cdp-lane-ensure fleet && systemctl --user start web-fetcher.service'
+ssh <user>@jupiter 'cdp-lane-ensure general-web && systemctl --user start web-fetcher.service'
 ```
 
 Status / restart:
@@ -264,9 +264,9 @@ If `"method": "browser"` appears — Chrome via CDP is working.
 | Symptom | Cause | Fix |
 |---|---|---|
 | `dispatch(tool="browse")` → `WEB_FETCHER_URL not configured` | Env var missing in MCP container | Check `~/.gateway/mcp.yaml` has `WEB_FETCHER_URL: "http://jupiter:8765"` and rebuild MCP |
-| `dispatch(tool="browse")` → connection error to `jupiter:8765` | web-fetcher not running | `systemctl --user start web-fetcher.service` (after `cdp-lane-ensure fleet`) |
-| `BrowserType.connect_over_cdp: connect ECONNREFUSED 127.0.0.1:9222` | Fleet lane not running | `cdp-lane-ensure fleet`; then restart web-fetcher |
-| `cdp_url_configured: true` but browser fetches fail | web-fetcher env var set but Chrome is down | The health field is misleading — check CDP directly with `curl http://localhost:9222/json/version` |
+| `dispatch(tool="browse")` → connection error to `jupiter:8765` | web-fetcher not running | `systemctl --user start web-fetcher.service` (after `cdp-lane-ensure general-web`) |
+| `BrowserType.connect_over_cdp: connect ECONNREFUSED 127.0.0.1:9360` | general-web lane not running | `cdp-lane-ensure general-web`; then restart web-fetcher |
+| `cdp_url_configured: true` but browser fetches fail | web-fetcher env var set but Chrome is down | The health field is misleading — check CDP directly with `curl http://localhost:9360/json/version` |
 | Chrome crashes or becomes unresponsive | Memory pressure or JS crash | `systemctl --user restart cdp-lane@fleet.service` (or the affected lane) |
 | SSH session drops mid-launch | Network blip | Units survive via systemd user session; verify with `systemctl --user status cdp-lane@fleet.service` |
 | Stale Chrome occupying port 9222 | Previous lane unit wedged | `systemctl --user restart cdp-lane@fleet.service` |

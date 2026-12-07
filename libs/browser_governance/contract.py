@@ -389,6 +389,7 @@ STANDING_HOUSES: Mapping[str, str] = {
     "messages-web": "jupiter:cdp-lane@messages:9250",
     "ess-walgreens": "jupiter:cdp-lane@ess:9260",
     "chrome-messages": "jupiter:cdp-lane@calendar:9290",
+    "general-web-chrome-profile": "jupiter:cdp-lane@general-web:9360",
 }
 
 

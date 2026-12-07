@@ -96,7 +96,7 @@ def test_v1_4b_standing_house_catalog_from_pins():
     jupiter_rows = standing_house_catalog(host="jupiter", pins_path=_PINS_PATH)
 
     assert len(io_rows) == len(io_expected) == 5
-    assert len(jupiter_rows) == len(jupiter_expected) == 4
+    assert len(jupiter_rows) == len(jupiter_expected) == 5
     assert {r["owner_id"] for r in io_rows} == set(io_expected)
     assert {r["owner_id"] for r in jupiter_rows} == set(jupiter_expected)
 

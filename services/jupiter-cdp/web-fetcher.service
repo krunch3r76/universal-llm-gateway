@@ -1,12 +1,12 @@
 [Unit]
-Description=Jupiter web-fetcher (CDP attach to fleet)
-After=cdp-lane@fleet.service
-Requires=cdp-lane@fleet.service
+Description=Jupiter web-fetcher (CDP attach to general-web)
+After=cdp-lane@general-web.service
+Requires=cdp-lane@general-web.service
 PartOf=jupiter-cdp.target
 
 [Service]
 Type=simple
-Environment=BROWSER_CDP_URL=http://127.0.0.1:9222
+Environment=BROWSER_CDP_URL=http://127.0.0.1:9360
 ExecStart=%h/.local/bin/jupiter-web-fetcher
 Restart=always
 RestartSec=5

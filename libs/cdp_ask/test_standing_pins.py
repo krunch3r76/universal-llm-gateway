@@ -21,11 +21,11 @@ from cdp_ask.standing_pins import (
 _REPO = Path(__file__).resolve().parents[2]
 _PINS = _REPO / "services" / "jupiter-cdp" / "pins.toml"
 
-_EXPECTED_LANES = frozenset({"fleet", "messages", "ess", "calendar", "gopuff", "uber"})
+_EXPECTED_LANES = frozenset({"fleet", "messages", "ess", "calendar", "gopuff", "uber", "general-web"})
 _REQUIRED_KEYS = frozenset(
     {"port", "display", "profile", "standing", "lapsed_url_prefixes", "extra_args"}
 )
-_STANDING_LANES = frozenset({"fleet", "messages", "ess", "calendar"})
+_STANDING_LANES = frozenset({"fleet", "messages", "ess", "calendar", "general-web"})
 
 
 @pytest.mark.offline
@@ -47,6 +47,18 @@ def test_load_pins_uses_binary_file_load(monkeypatch: pytest.MonkeyPatch) -> Non
     assert set(lanes) == _EXPECTED_LANES
     assert lanes["fleet"]["port"] == 9222
     assert lanes["fleet"]["standing"] is True
+
+
+@pytest.mark.offline
+def test_general_web_port_outside_lane_range_and_unique() -> None:
+    with _PINS.open("rb") as f:
+        lanes = tomllib.load(f)["lanes"]
+    row = lanes["general-web"]
+    port = int(row["port"])
+    assert port == 9360
+    assert port not in range(9223, 9350)
+    others = {int(lanes[name]["port"]) for name in lanes if name != "general-web"}
+    assert port not in others
 
 
 @pytest.mark.offline

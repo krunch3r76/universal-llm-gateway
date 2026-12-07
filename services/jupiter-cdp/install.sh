@@ -56,7 +56,7 @@ chmod +x "$LOCAL_BIN/cdp-lane-ensure"
 
 cat >"$LOCAL_BIN/jupiter-web-fetcher" <<'WRAP'
 #!/bin/sh
-exec "$HOME/.venvs/universal/bin/python" "$ULG_REPO/scripts/web-fetcher" --port 8765 --cdp-url http://127.0.0.1:9222
+exec "$HOME/.venvs/universal/bin/python" "$ULG_REPO/scripts/web-fetcher" --port 8765 --cdp-url http://127.0.0.1:9360
 WRAP
 chmod +x "$LOCAL_BIN/jupiter-web-fetcher"
 
