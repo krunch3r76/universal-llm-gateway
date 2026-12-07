@@ -96,9 +96,13 @@ def resolve_claude_surface_for_dispatch(
         model=model,
         entry=entry,
     )
-    mode = ccd_policy.load_claude_code_dispatch_mode()
     requested = _normalize_requested(claude_surface)
-    effective_raw = ccd_policy.effective_claude_surface(claude_surface, mode=mode)
+    if is_claude_code_surface(requested):
+        mode = ccd_policy.load_claude_code_dispatch_mode()
+        effective_raw = ccd_policy.effective_claude_surface(claude_surface, mode=mode)
+    else:
+        mode = None
+        effective_raw = requested
     effective_report = effective_raw if effective_raw is not None else "cowork"
 
     report: dict[str, Any] = {
