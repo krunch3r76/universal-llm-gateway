@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.tools.base import ToolResult
+from fastmcp.tools.base import InputRequiredToolResult, ToolResult
 from mcp import types as mt
 from mcp_events import record
 from request_profile import current_request_metadata
@@ -37,6 +37,7 @@ _WRITTEN_AT_RE = re.compile(
     re.IGNORECASE,
 )
 _ASK_BULLET_RE = re.compile(r"^- `ask-open-([^`]+)`")
+_HOUSE_KEY = "_house"
 _ENV_HOUSE_META = "ULG_HOUSE_META"
 _ENV_LEDGER_REL = "ULG_HOUSE_LEDGER_REL"
 _NEXT_MAX_LEN = 160
@@ -300,15 +301,25 @@ def _house_line_at(now: datetime) -> str | None:
     return line
 
 
-def _append_house_block(result: ToolResult, line: str) -> ToolResult:
+def _inject_house_key(structured: object, line: str) -> tuple[object, bool]:
+    """Return structured content with ``_house`` first when safe to add."""
+    if structured is None:
+        return None, False
+    if not isinstance(structured, dict):
+        return structured, False
+    if _HOUSE_KEY in structured:
+        return structured, False
+    return {_HOUSE_KEY: line, **structured}, True
+
+
+def _append_house_block(result: ToolResult, line: str) -> tuple[ToolResult, bool]:
     blocks = list(result.content or [])
     blocks.append(mt.TextContent(type="text", text=line))
-    return ToolResult(
-        content=blocks,
-        structured_content=result.structured_content,
-        meta=result.meta,
-        is_error=result.is_error,
-    )
+    new_structured, keyed = _inject_house_key(result.structured_content, line)
+    update: dict[str, Any] = {"content": blocks}
+    if keyed:
+        update["structured_content"] = new_structured
+    return result.model_copy(update=update), keyed
 
 
 def _qualifies(tool_name: str, metadata: dict[str, Any]) -> bool:
@@ -345,6 +356,8 @@ class HouseMetaMiddleware(Middleware):
         tool_name = getattr(context.message, "name", "") or ""
         metadata = current_request_metadata()
         result = await call_next(context)
+        if isinstance(result, InputRequiredToolResult):
+            return result
         if result.is_error:
             return result
         if not _qualifies(tool_name, metadata):
@@ -354,7 +367,7 @@ class HouseMetaMiddleware(Middleware):
             if line is None:
                 line = "[house] ledger unreadable"
             blocks_before = len(result.content or [])
-            appended = _append_house_block(result, line)
+            appended, keyed = _append_house_block(result, line)
             record(
                 "mcp.house_meta.appended",
                 tool=tool_name,
@@ -362,6 +375,7 @@ class HouseMetaMiddleware(Middleware):
                 blocks_after=len(appended.content or []),
                 structured=appended.structured_content is not None,
                 line=line[:200],
+                keyed=keyed,
             )
             return appended
         except Exception:

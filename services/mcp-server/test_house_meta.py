@@ -2,27 +2,34 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware.middleware import CallNext, Middleware, MiddlewareContext
-from fastmcp.tools.base import ToolResult
-from mcp.types import TextContent
+from fastmcp.tools.base import InputRequiredToolResult, RawStructuredToolResult, ToolResult
+from mcp import types as mcp_types
+from mcp.types import CallToolRequestParams, TextContent
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from house_meta import (
+    HouseMetaMiddleware,
+    _append_house_block,
+    _inject_house_key,
     format_line,
     parse_ledger,
     register_house_meta,
     reset_house_meta_state_for_tests,
 )
+from schema_compact import advertised_output_schema
 from request_profile import bind_request
 from response_size_guard import register_response_guard
 from structured_output_emit import register_structured_output_middleware
@@ -201,7 +208,7 @@ async def test_plain_tool_appends_trailing_house_block(cortex_root: Path) -> Non
 
 
 @pytest.mark.asyncio
-async def test_structured_content_unchanged_with_trailing_block(
+async def test_structured_content_gets_house_key_first_with_trailing_block(
     cortex_root: Path,
 ) -> None:
     _write_ledger(cortex_root, _ledger_fixture())
@@ -221,13 +228,14 @@ async def test_structured_content_unchanged_with_trailing_block(
 
     client = Client(mcp)
     async with client:
-        before = await client.call_tool("fs_read", {})
-        after = await client.call_tool("fs_read", {})
-    assert before.structured_content == payload
-    assert after.structured_content == payload
-    assert len(before.content) == 2
-    assert before.content[0].text == json.dumps(payload)  # type: ignore[union-attr]
-    assert before.content[-1].text.startswith("[house] ")  # type: ignore[union-attr]
+        result = await client.call_tool("fs_read", {})
+    house_line = result.content[-1].text  # type: ignore[union-attr]
+    expected = {"_house": house_line, **payload}
+    assert result.structured_content == expected
+    assert list(result.structured_content.keys())[0] == "_house"  # type: ignore[union-attr]
+    assert len(result.content) == 2
+    assert result.content[0].text == json.dumps(payload)  # type: ignore[union-attr]
+    assert house_line.startswith("[house] ")
 
 
 @pytest.mark.asyncio
@@ -437,6 +445,7 @@ async def test_appended_event_on_qualifying_call_only(
     assert fields["blocks_after"] == 2
     assert fields["structured"] == (result.structured_content is not None)
     assert fields["line"].startswith("[house] ")
+    assert fields["keyed"] is True
 
     captured.clear()
     mcp_cursor = FastMCP("house-cursor")
@@ -489,3 +498,164 @@ async def test_integration_changed_form_after_ledger_rewrite(cortex_root: Path) 
     async with client:
         third = await client.call_tool("ping", {})
     assert third.content[-1].text == tail  # type: ignore[union-attr]
+
+
+def test_inject_house_key_pure() -> None:
+    original = {"status": "ok", "value": 1}
+    payload = dict(original)
+    line = "[house] test line"
+    merged, keyed = _inject_house_key(payload, line)
+    assert keyed is True
+    assert merged == {"_house": line, **original}
+    assert list(merged.keys())[0] == "_house"  # type: ignore[union-attr]
+    assert payload == original
+
+    none_out, none_keyed = _inject_house_key(None, line)
+    assert none_out is None
+    assert none_keyed is False
+
+    as_list = [1, 2]
+    list_out, list_keyed = _inject_house_key(as_list, line)
+    assert list_out is as_list
+    assert list_keyed is False
+
+    with_key = {"_house": "keep", "x": 1}
+    keep_out, keep_keyed = _inject_house_key(with_key, line)
+    assert keep_out is with_key
+    assert keep_keyed is False
+
+
+def test_append_house_block_raw_structured_list() -> None:
+    line = "[house] ledger 1m old"
+    structured = [{"a": 1}]
+    raw = RawStructuredToolResult(
+        content=[TextContent(type="text", text="body")],
+        structured_content=structured,
+    )
+    updated, keyed = _append_house_block(raw, line)
+    assert isinstance(updated, RawStructuredToolResult)
+    assert updated.structured_content is structured
+    assert keyed is False
+    assert len(updated.content) == 2
+    assert updated.content[-1].text == line  # type: ignore[union-attr]
+
+
+@pytest.mark.asyncio
+async def test_existing_house_key_text_only_keyed_false(
+    cortex_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[dict[str, Any]] = []
+
+    def _record(signal: str, **kwargs: Any) -> None:
+        if signal == "mcp.house_meta.appended":
+            captured.append(kwargs)
+
+    monkeypatch.setattr("house_meta.record", _record)
+    _write_ledger(cortex_root, _ledger_fixture())
+    mcp = FastMCP("house-preset")
+    mcp.add_middleware(_BindClaudeCode())
+    register_house_meta(mcp)
+    preset = {"_house": "preset", "ok": True}
+
+    @mcp.tool()
+    def preset_tool() -> ToolResult:
+        return ToolResult(
+            content=[TextContent(type="text", text="x")],
+            structured_content=dict(preset),
+        )
+
+    client = Client(mcp)
+    async with client:
+        result = await client.call_tool("preset_tool", {})
+    assert result.structured_content == preset
+    assert len(result.content) == 2
+    assert captured[0]["keyed"] is False
+
+
+@pytest.mark.asyncio
+async def test_no_structured_content_text_block_only_keyed_false(
+    cortex_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[dict[str, Any]] = []
+
+    def _record(signal: str, **kwargs: Any) -> None:
+        if signal == "mcp.house_meta.appended":
+            captured.append(kwargs)
+
+    monkeypatch.setattr("house_meta.record", _record)
+    _write_ledger(cortex_root, _ledger_fixture())
+    mcp = _stack_mcp()
+
+    @mcp.tool()
+    def bare() -> ToolResult:
+        return ToolResult(content=[TextContent(type="text", text="only")], structured_content=None)
+
+    client = Client(mcp)
+    async with client:
+        result = await client.call_tool("bare", {})
+    assert result.structured_content is None
+    assert len(result.content) == 2
+    assert captured[0]["keyed"] is False
+
+
+@pytest.mark.asyncio
+async def test_fs_read_structured_with_house_validates_schema(cortex_root: Path) -> None:
+    import jsonschema
+
+    _write_ledger(cortex_root, _ledger_fixture())
+    mcp = FastMCP("schema-house")
+    mcp.add_middleware(_BindClaudeCode())
+    register_house_meta(mcp)
+    register_structured_output_middleware(mcp)
+    payload = {"path": "cortex://x", "ok": True}
+
+    @mcp.tool()
+    def fs_read() -> ToolResult:
+        return ToolResult(
+            content=[TextContent(type="text", text=json.dumps(payload))],
+            structured_content=dict(payload),
+        )
+
+    client = Client(mcp)
+    async with client:
+        result = await client.call_tool("fs_read", {})
+    schema = advertised_output_schema("fs_read")
+    assert schema is not None
+    jsonschema.Draft202012Validator(schema).validate(result.structured_content)
+
+
+def test_input_required_passthrough_no_append(
+    cortex_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[tuple[str, dict[str, Any]]] = []
+
+    def _record(signal: str, **kwargs: Any) -> None:
+        captured.append((signal, kwargs))
+
+    monkeypatch.setattr("house_meta.record", _record)
+    _write_ledger(cortex_root, _ledger_fixture())
+    ask = mcp_types.InputRequiredResult(
+        result_type="input_required",
+        request_state="{}",
+    )
+    inner = InputRequiredToolResult(ask)
+
+    async def call_next(_ctx: object) -> InputRequiredToolResult:
+        return inner
+
+    ctx = MagicMock()
+    ctx.message = CallToolRequestParams(name="needs_input", arguments={})
+    middleware = HouseMetaMiddleware()
+
+    async def _run() -> object:
+        with bind_request(
+            "default",
+            surface="code",
+            caller_identity="oauth:test(Claude)",
+        ):
+            return await middleware.on_call_tool(ctx, call_next)
+
+    out = asyncio.run(_run())
+    assert out is inner
+    assert out.content == []
+    assert not any(signal == "mcp.house_meta.appended" for signal, _ in captured)
