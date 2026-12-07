@@ -476,7 +476,9 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             Field(
                 description=(
                     "Explicit Cowork Project UUID on model=cdp/… generate. "
-                    "Invalid UUID → 422. Ignored on claude_surface=code/non-CDP."
+                    "Invalid UUID → 422. Ignored on non-CDP, and on "
+                    "claude_surface=code unless route_policy "
+                    "`claude_code_dispatch: chat` redirects the call to cowork."
                 ),
             ),
         ] = None,
@@ -485,7 +487,9 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             Field(
                 description=(
                     "Key into config/cdp/projects.yaml bindings when project_uuid "
-                    "omitted. Missing key → 422. Ignored on code/non-CDP."
+                    "omitted. Missing key → 422. Ignored on non-CDP, and on "
+                    "claude_surface=code unless route_policy "
+                    "`claude_code_dispatch: chat` redirects the call to cowork."
                 ),
             ),
         ] = None,
@@ -494,7 +498,9 @@ def register_frontier_tools(mcp: FastMCP) -> None:
             Field(
                 description=(
                     "Cowork Project display name (lowest precedence after uuid/"
-                    "binding). Ignored on claude_surface=code/non-CDP."
+                    "binding). Ignored on non-CDP, and on claude_surface=code unless "
+                    "route_policy `claude_code_dispatch: chat` redirects the call "
+                    "to cowork."
                 ),
             ),
         ] = None,

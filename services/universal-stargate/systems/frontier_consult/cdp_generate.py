@@ -563,9 +563,9 @@ async def dispatch_cdp_generate(
         model=model,
         request_id=request_id,
     )
-    from .claude_code_dispatch_gate import reject_claude_code_dispatch_if_prohibited
+    from .claude_code_dispatch_gate import resolve_claude_surface_for_dispatch
 
-    reject_claude_code_dispatch_if_prohibited(
+    effective_surface, surface_report = resolve_claude_surface_for_dispatch(
         request_id=request_id,
         claude_surface=getattr(body, "claude_surface", None),
         model=model,
@@ -584,7 +584,7 @@ async def dispatch_cdp_generate(
     # refuses without leaving admit residue.
     dispatch_project = resolve_cdp_dispatch_project(
         request_id=request_id,
-        claude_surface=getattr(body, "claude_surface", None),
+        claude_surface=effective_surface,
         server_project_uuid=project_uuid,
         project_uuid=getattr(body, "project_uuid", None),
         project_binding=getattr(body, "project_binding", None),
@@ -964,9 +964,12 @@ async def dispatch_cdp_generate(
             worker_kwargs["project_uuid"] = dispatch_project.project_uuid
         elif dispatch_project.claude_project_name:
             worker_kwargs["claude_project_name"] = dispatch_project.claude_project_name
-        surface_raw = getattr(body, "claude_surface", None)
-        if isinstance(surface_raw, str) and surface_raw.strip() in {"cowork", "code"}:
-            worker_kwargs["claude_surface"] = surface_raw.strip()
+        if effective_surface == "code":
+            worker_kwargs["claude_surface"] = "code"
+        elif effective_surface == "cowork" and getattr(body, "claude_surface", None):
+            requested_surface = str(body.claude_surface).strip().lower()
+            if requested_surface == "cowork":
+                worker_kwargs["claude_surface"] = "cowork"
         worker_task = asyncio.create_task(
             run_cdp_worker(**worker_kwargs),
             name=f"cdp-worker-{execution_id[:8]}",
@@ -1076,6 +1079,7 @@ async def dispatch_cdp_generate(
             "tool_access": True,
         },
         "terminal": False,
+        **surface_report,
     }
     from services.git_integration_worker.cursor_sdk_work_registry_admit import (
         build_cdp_registry_address,

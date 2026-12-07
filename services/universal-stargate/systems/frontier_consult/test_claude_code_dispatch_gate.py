@@ -28,6 +28,10 @@ async def test_claude_surface_code_refused_by_default(
         lambda *_a, **_k: "prohibit",
     )
     monkeypatch.setattr(
+        "implement_admission.claude_code_dispatch.claude_code_dispatch_prohibited",
+        lambda *_a, **_k: True,
+    )
+    monkeypatch.setattr(
         "systems.frontier_consult.claude_code_dispatch_gate.publish_frontier_event",
         lambda event: published.append(event),
     )
