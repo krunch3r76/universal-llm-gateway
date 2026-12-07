@@ -13,7 +13,7 @@ import pytest
 from capability_tree.capability_urls import capability_url
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
+from pydantic import BaseModel, RootModel
 
 from systems.pipeline.core.handlers.registry import HandlerRegistry
 from systems.pipeline.registry.capability_source import build_tree
@@ -38,6 +38,7 @@ _COLLISION_STEP_B = "d1_collision_b_fixture_v1"
 _CHARSET_STEP = "d1_charset_openapi_fixture_v1"
 _ENCODE_COLLISION_STEP_A = "d1_encode_collision_a_fixture_v1"
 _ENCODE_COLLISION_STEP_B = "d1_encode_collision_b_fixture_v1"
+_ROOT_OVER_BASE_STEP = "d1_root_over_base_openapi_fixture_v1"
 
 _OAS_COMPONENT_KEY_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
 _DEFS_POINTER_TRAP_TEXT = "prose only: #/$defs/TrapModel is not a ref"
@@ -64,6 +65,16 @@ class _NestedArgs(BaseModel):
 class _NestedOpenApiHandler:
     step_type = _NESTED_STEP
     args_model = _NestedArgs
+    mutates = "read"
+
+
+class _RootOverBaseArgs(RootModel[_NestedInner]):
+    pass
+
+
+class _RootOverBaseOpenApiHandler:
+    step_type = _ROOT_OVER_BASE_STEP
+    args_model = _RootOverBaseArgs
     mutates = "read"
 
 
@@ -305,6 +316,34 @@ def test_nested_recursive_and_generic_schemas_resolve(tmp_path: Path) -> None:
     finally:
         for step in (_NESTED_STEP, _RECURSIVE_STEP, _GENERIC_STEP):
             _unregister(step)
+
+
+def test_root_model_over_base_model_document_resolves(tmp_path: Path) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "root-base.yaml",
+        _declared_yaml("root-base-pipe", _ROOT_OVER_BASE_STEP),
+    )
+    try:
+        _register(_RootOverBaseOpenApiHandler)
+        registry = _registry(root)
+        doc = build_category_openapi_document(registry.pipelines, "demo", "d")
+        validate_href = capability_url("demo", "root-base-pipe", "validate")
+        assert validate_href in doc["paths"]
+        op = doc["paths"][validate_href]["post"]
+        request_schema = op["requestBody"]["content"]["application/json"]["schema"]
+        assert request_schema["$ref"] == (
+            "#/components/schemas/"
+            + openapi_component_key("root-base-pipe", "_NestedInner")
+        )
+        schemas = doc.get("components", {}).get("schemas", {})
+        assert openapi_component_key("root-base-pipe", "_NestedInner") in schemas
+        assert_document_refs_resolve(doc)
+    finally:
+        _unregister(_ROOT_OVER_BASE_STEP)
 
 
 def test_two_members_same_model_name_both_prefixed(tmp_path: Path) -> None:

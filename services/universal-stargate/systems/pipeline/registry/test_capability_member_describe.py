@@ -19,7 +19,10 @@ from pydantic import BaseModel, Field, RootModel
 from systems.pipeline.core.handlers.registry import HandlerRegistry
 from systems.pipeline.registry.capability_source import build_tree
 from systems.pipeline.registry.core import PipelineRegistry
-from systems.pipeline.registry.handler_declarations import declaration_sha256
+from systems.pipeline.registry.handler_declarations import (
+    declaration_sha256,
+    null_declaration_fields,
+)
 from systems.proxy.dependencies import get_auth_dependency, get_proxy
 from systems.proxy.routers.api import capabilities as capability_routes
 
@@ -27,6 +30,7 @@ pytestmark = pytest.mark.offline
 
 _FIXTURE_STEP = "l1_describe_fixture_v1"
 _REMOVED_N1_SUMMARY_KEY = "args_schema"
+_REMOVED_D2_SUMMARY_KEY = "paths"
 
 _FIXTURE_ARGS_SCHEMA_LITERAL: dict[str, Any] = {
     "properties": {
@@ -42,28 +46,12 @@ _FIXTURE_ARGS_SCHEMA_LITERAL: dict[str, Any] = {
 }
 
 
-def _literal_paths_for_member(member_id: str) -> dict[str, Any]:
-    validate_href = capability_url("demo", member_id, "validate")
-    return {
-        validate_href: {
-            "post": {
-                "operationId": f"{member_id}_validate",
-                "requestBody": {
-                    "required": True,
-                    "content": {
-                        "application/json": {
-                            "schema": _FIXTURE_ARGS_SCHEMA_LITERAL,
-                        }
-                    },
-                },
-                "responses": {"200": {"description": "validation answer"}},
-            }
-        }
-    }
-
-
 def _summary_must_not_expose_removed_n1_key(summary: dict[str, Any]) -> None:
     assert _REMOVED_N1_SUMMARY_KEY not in summary
+
+
+def _summary_must_not_expose_removed_d2_key(summary: dict[str, Any]) -> None:
+    assert _REMOVED_D2_SUMMARY_KEY not in summary
 
 
 class _FixtureArgs(BaseModel):
@@ -278,7 +266,7 @@ def test_undeclared_member_summary_keeps_legacy_keys_and_null_declarations(
     assert summary["timeout_seconds"] == 60
     assert summary["category"] == "demo"
     assert summary["url"] == canonical
-    assert summary["paths"] is None
+    _summary_must_not_expose_removed_d2_key(summary)
     _summary_must_not_expose_removed_n1_key(summary)
     assert summary["mutates"] is None
     assert summary["end_states"] is None
@@ -307,18 +295,7 @@ def test_declared_fixture_handler_serves_schema_mutates_and_stable_hash(
         registry = _registry(root)
         summary = _member_summary(registry, "declared-pipe")
         assert summary["mutates"] == "read"
-        validate_href = capability_url("demo", "declared-pipe", "validate")
-        assert summary["paths"] is not None
-        assert set(summary["paths"]) == {validate_href}
-        post = summary["paths"][validate_href]["post"]
-        assert post["operationId"] == "declared-pipe_validate"
-        expected_schema = _FixtureArgs.model_json_schema()
-        assert (
-            post["requestBody"]["content"]["application/json"]["schema"]
-            == expected_schema
-        )
-        assert summary["paths"] == _literal_paths_for_member("declared-pipe")
-        assert expected_schema["properties"]["limit"]["default"] == 3
+        _summary_must_not_expose_removed_d2_key(summary)
         _summary_must_not_expose_removed_n1_key(summary)
         assert summary["end_states"] is None
         assert summary["next"] is None
@@ -442,12 +419,8 @@ def test_nested_args_model_still_loads(tmp_path: Path) -> None:
         registry = _registry(root)
         assert "nested-pipe" in registry.pipelines
         summary = _member_summary(registry, "nested-pipe")
-        validate_href = capability_url("demo", "nested-pipe", "validate")
-        schema = summary["paths"][validate_href]["post"]["requestBody"]["content"][
-            "application/json"
-        ]["schema"]
-        assert schema["type"] == "object"
-        assert schema == _NestedArgs.model_json_schema()
+        _summary_must_not_expose_removed_d2_key(summary)
+        assert summary["mutates"] == "read"
     finally:
         _unregister("l1_nested_args_fixture_v1")
 
@@ -468,11 +441,8 @@ def test_recursive_args_model_still_loads(tmp_path: Path) -> None:
         registry = _registry(root)
         assert "recursive-pipe" in registry.pipelines
         summary = _member_summary(registry, "recursive-pipe")
-        validate_href = capability_url("demo", "recursive-pipe", "validate")
-        schema = summary["paths"][validate_href]["post"]["requestBody"]["content"][
-            "application/json"
-        ]["schema"]
-        assert schema == model_schema
+        _summary_must_not_expose_removed_d2_key(summary)
+        assert summary["mutates"] == "read"
     finally:
         _unregister("l1_recursive_args_fixture_v1")
 
@@ -493,11 +463,8 @@ def test_root_model_over_base_model_still_loads(tmp_path: Path) -> None:
         registry = _registry(root)
         assert "root-base-pipe" in registry.pipelines
         summary = _member_summary(registry, "root-base-pipe")
-        validate_href = capability_url("demo", "root-base-pipe", "validate")
-        schema = summary["paths"][validate_href]["post"]["requestBody"]["content"][
-            "application/json"
-        ]["schema"]
-        assert schema == model_schema
+        _summary_must_not_expose_removed_d2_key(summary)
+        assert summary["mutates"] == "read"
     finally:
         _unregister("l1_root_over_base_args_fixture_v1")
 
@@ -548,13 +515,13 @@ def test_two_step_declared_handler_gets_null_declaration_fields(
         summary = _member_summary(_registry(root), "two-step-pipe")
         assert summary["declaration_sha256"] is None
         assert summary["mutates"] is None
-        assert summary["paths"] is None
+        _summary_must_not_expose_removed_d2_key(summary)
         _summary_must_not_expose_removed_n1_key(summary)
     finally:
         _unregister(_FIXTURE_STEP)
 
 
-def test_declared_without_args_model_has_paths_none(tmp_path: Path) -> None:
+def test_declared_without_args_model_omits_summary_paths_key(tmp_path: Path) -> None:
     root = tmp_path / "pipelines"
     domain = root / "demo"
     domain.mkdir(parents=True)
@@ -567,8 +534,8 @@ def test_declared_without_args_model_has_paths_none(tmp_path: Path) -> None:
         _register(_MutatesOnlyHandler)
         summary = _member_summary(_registry(root), "mutates-only-pipe")
         assert summary["mutates"] == "read"
-        assert summary["paths"] is None
         assert summary["declaration_sha256"] is not None
+        _summary_must_not_expose_removed_d2_key(summary)
         _summary_must_not_expose_removed_n1_key(summary)
     finally:
         _unregister("l1_mutates_only_fixture_v1")
@@ -585,7 +552,105 @@ def test_no_member_summary_contains_removed_n1_wire_key(tmp_path: Path) -> None:
         _register(_DescribeFixtureHandler)
         tree = build_tree(SimpleNamespace(pipeline_registry=_registry(root)))
         for member in tree.members.values():
-            _summary_must_not_expose_removed_n1_key(dict(member.summary))
+            row = dict(member.summary)
+            _summary_must_not_expose_removed_n1_key(row)
+            _summary_must_not_expose_removed_d2_key(row)
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
+def test_no_listing_or_member_get_carries_removed_d2_wire_key(tmp_path: Path) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "declared.yaml",
+        _declared_yaml("declared-pipe", _FIXTURE_STEP),
+    )
+    try:
+        _register(_DescribeFixtureHandler)
+        registry = _registry(root)
+        app = FastAPI()
+        app.include_router(capability_routes.router, prefix="/api/v1")
+        app.dependency_overrides[get_proxy] = lambda: SimpleNamespace(
+            pipeline_registry=registry,
+            is_pipeline_system_ready=True,
+        )
+        app.dependency_overrides[get_auth_dependency] = lambda: {}
+        client = TestClient(app)
+
+        listing = client.get("/api/v1/capabilities/demo")
+        assert listing.status_code == 200, listing.text
+        members = listing.json()["members"]
+        assert members
+        for row in members.values():
+            assert isinstance(row, dict)
+            _summary_must_not_expose_removed_d2_key(row)
+
+        for path in (
+            "/api/v1/capabilities/demo/demo-pipe",
+            "/api/v1/capabilities/demo/declared-pipe",
+        ):
+            response = client.get(path)
+            assert response.status_code == 200, response.text
+            _summary_must_not_expose_removed_d2_key(response.json())
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
+def test_declaration_summary_fallback_when_payload_raises_tree_still_complete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "pipelines"
+    _write_minimal_root(root)
+    _write(
+        root / "demo" / "declared.yaml",
+        _declared_yaml("declared-pipe", _FIXTURE_STEP),
+    )
+    try:
+        _register(_DescribeFixtureHandler)
+        registry = _registry(root)
+        import systems.pipeline.registry.handler_declarations as decl_mod
+
+        def _payload_boom(_handler_class: type) -> dict[str, Any]:
+            raise RuntimeError("_declaration_payload failed")
+
+        monkeypatch.setattr(decl_mod, "_declaration_payload", _payload_boom)
+
+        tree = build_tree(SimpleNamespace(pipeline_registry=registry))
+        assert set(tree.members) == {"demo-pipe", "declared-pipe"}
+
+        app = FastAPI()
+        app.include_router(capability_routes.router, prefix="/api/v1")
+        app.dependency_overrides[get_proxy] = lambda: SimpleNamespace(
+            pipeline_registry=registry,
+            is_pipeline_system_ready=True,
+        )
+        app.dependency_overrides[get_auth_dependency] = lambda: {}
+        client = TestClient(app)
+
+        listing = client.get("/api/v1/capabilities/demo")
+        assert listing.status_code == 200, listing.text
+        members = listing.json()["members"]
+        assert set(members) == {"demo-pipe", "declared-pipe"}
+
+        declared_authority = capability_url("demo", "declared-pipe")
+        declared_row = members["declared-pipe"]
+        for key, value in null_declaration_fields(declared_authority).items():
+            assert declared_row[key] == value
+        _summary_must_not_expose_removed_d2_key(declared_row)
+        assert declared_row["links"] == {
+            "validate": {"href": capability_url("demo", "declared-pipe", "validate")}
+        }
+
+        member_get = client.get("/api/v1/capabilities/demo/declared-pipe")
+        assert member_get.status_code == 200, member_get.text
+        body = member_get.json()
+        for key, value in null_declaration_fields(declared_authority).items():
+            assert body[key] == value
+        _summary_must_not_expose_removed_d2_key(body)
+        assert body["links"] == {
+            "validate": {"href": capability_url("demo", "declared-pipe", "validate")}
+        }
     finally:
         _unregister(_FIXTURE_STEP)
 
@@ -632,35 +697,6 @@ def test_declaration_sha256_uses_args_model_schema_payload_key(
         _unregister(_FIXTURE_STEP)
 
 
-def test_paths_null_when_member_validate_href_fails_tree_still_complete(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    root = tmp_path / "pipelines"
-    _write_minimal_root(root)
-    _write(
-        root / "demo" / "declared.yaml",
-        _declared_yaml("declared-pipe", _FIXTURE_STEP),
-    )
-    try:
-        _register(_DescribeFixtureHandler)
-        registry = _registry(root)
-        import systems.pipeline.registry.handler_declarations as decl_mod
-
-        def _href_boom(_category: str, _member_id: str) -> str:
-            raise RuntimeError("member_validate_href failed")
-
-        monkeypatch.setattr(decl_mod, "member_validate_href", _href_boom)
-        tree = build_tree(SimpleNamespace(pipeline_registry=registry))
-        assert set(tree.members) == {"demo-pipe", "declared-pipe"}
-        summary = dict(tree.members["declared-pipe"].summary)
-        assert summary["paths"] is None
-        assert summary["mutates"] == "read"
-        expected_sha = declaration_sha256(_DescribeFixtureHandler)
-        assert summary["declaration_sha256"] == expected_sha
-    finally:
-        _unregister(_FIXTURE_STEP)
-
-
 def test_declaration_sha256_identical_under_different_link_bases(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -681,7 +717,7 @@ def test_declaration_sha256_identical_under_different_link_bases(
             "/api/v1/capabilities",
         )
         first = _member_summary(registry, "declared-pipe")
-        first_paths_key = next(iter(first["paths"]))
+        first_validate_href = first["links"]["validate"]["href"]
         first_hash = first["declaration_sha256"]
 
         monkeypatch.setattr(
@@ -690,10 +726,10 @@ def test_declaration_sha256_identical_under_different_link_bases(
             "/alt-root/capabilities",
         )
         second = _member_summary(registry, "declared-pipe")
-        second_paths_key = next(iter(second["paths"]))
+        second_validate_href = second["links"]["validate"]["href"]
         assert second["declaration_sha256"] == first_hash
-        assert second_paths_key != first_paths_key
-        assert second_paths_key.startswith("/alt-root/capabilities")
+        assert second_validate_href != first_validate_href
+        assert second_validate_href.startswith("/alt-root/capabilities")
     finally:
         _unregister(_FIXTURE_STEP)
 
@@ -732,7 +768,7 @@ def test_member_get_preserves_legacy_key_values(tmp_path: Path) -> None:
         assert body["timeout_seconds"] == 60
         assert body["category"] == "demo"
         assert body["url"] == undeclared_url
-        assert body["paths"] is None
+        _summary_must_not_expose_removed_d2_key(body)
         _summary_must_not_expose_removed_n1_key(body)
         assert body["mutates"] is None
         assert body["end_states"] is None
@@ -748,13 +784,7 @@ def test_member_get_preserves_legacy_key_values(tmp_path: Path) -> None:
         assert declared.status_code == 200, declared.text
         declared_body = declared.json()
         assert declared_body["mutates"] == "read"
-        validate_href = capability_url("demo", "declared-pipe", "validate")
-        assert set(declared_body["paths"]) == {validate_href}
-        schema = declared_body["paths"][validate_href]["post"]["requestBody"][
-            "content"
-        ]["application/json"]["schema"]
-        assert schema == _FixtureArgs.model_json_schema()
-        assert declared_body["paths"] == _literal_paths_for_member("declared-pipe")
+        _summary_must_not_expose_removed_d2_key(declared_body)
         _summary_must_not_expose_removed_n1_key(declared_body)
         assert declared_body["end_states"] is None
         assert declared_body["next"] is None

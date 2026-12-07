@@ -48,24 +48,7 @@ _VALIDATE_ARGS_SCHEMA_LITERAL: dict[str, Any] = {
 }
 
 
-def _literal_paths_for_declared_pipe() -> dict[str, Any]:
-    validate_href = capability_url("demo", "declared-pipe", "validate")
-    return {
-        validate_href: {
-            "post": {
-                "operationId": "declared-pipe_validate",
-                "requestBody": {
-                    "required": True,
-                    "content": {
-                        "application/json": {
-                            "schema": _VALIDATE_ARGS_SCHEMA_LITERAL,
-                        }
-                    },
-                },
-                "responses": {"200": {"description": "validation answer"}},
-            }
-        }
-    }
+_REMOVED_D2_SUMMARY_KEY = "paths"
 
 
 class _ValidateArgs(BaseModel):
@@ -581,9 +564,7 @@ def test_validate_wrong_category_redirects_before_vocab_404(
         get_resp = client.get(mismatched, follow_redirects=False)
         assert get_resp.status_code == 308, get_resp.text
         assert get_resp.headers["location"].endswith(expected)
-        post_resp = client.post(
-            mismatched, json={"limit": 1}, follow_redirects=False
-        )
+        post_resp = client.post(mismatched, json={"limit": 1}, follow_redirects=False)
         assert post_resp.status_code == 308, post_resp.text
         assert post_resp.headers["location"].endswith(expected)
     finally:
@@ -675,9 +656,11 @@ def test_member_summary_includes_validate_link(tmp_path: Path) -> None:
     _write_minimal_root(root)
     from systems.pipeline.registry.capability_source import build_tree
 
-    summary = build_tree(
-        SimpleNamespace(pipeline_registry=_registry(root))
-    ).members["demo-pipe"].summary
+    summary = (
+        build_tree(SimpleNamespace(pipeline_registry=_registry(root)))
+        .members["demo-pipe"]
+        .summary
+    )
     expected = capability_url("demo", "demo-pipe", "validate")
     assert summary["links"] == {"validate": {"href": expected}}
     assert summary["steps"] == 1
@@ -708,14 +691,7 @@ def test_member_get_links_validate_legacy_keys_unchanged(tmp_path: Path) -> None
             "demo", "declared-pipe", "validate"
         )
         assert body["mutates"] == "read"
-        validate_href = capability_url("demo", "declared-pipe", "validate")
-        schema = body["paths"][validate_href]["post"]["requestBody"]["content"][
-            "application/json"
-        ]["schema"]
-        expected_schema = _ValidateArgs.model_json_schema()
-        assert schema == expected_schema
-        assert body["paths"] == _literal_paths_for_declared_pipe()
-        assert "limit" in schema["properties"]
+        assert _REMOVED_D2_SUMMARY_KEY not in body
         assert "args_schema" not in body
         payload = {
             "args_model_schema": _VALIDATE_ARGS_SCHEMA_LITERAL,
