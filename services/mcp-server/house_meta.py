@@ -353,7 +353,17 @@ class HouseMetaMiddleware(Middleware):
             line = _house_line_at(datetime.now(UTC))
             if line is None:
                 line = "[house] ledger unreadable"
-            return _append_house_block(result, line)
+            blocks_before = len(result.content or [])
+            appended = _append_house_block(result, line)
+            record(
+                "mcp.house_meta.appended",
+                tool=tool_name,
+                blocks_before=blocks_before,
+                blocks_after=len(appended.content or []),
+                structured=appended.structured_content is not None,
+                line=line[:200],
+            )
+            return appended
         except Exception:
             logger.warning("house meta middleware failed", exc_info=True)
             record("mcp.house_meta.failed", tool=tool_name)

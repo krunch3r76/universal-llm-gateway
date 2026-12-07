@@ -410,6 +410,57 @@ async def test_fs_lean_minified_then_house_block(cortex_root: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_appended_event_on_qualifying_call_only(
+    cortex_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[tuple[str, dict[str, Any]]] = []
+
+    def _record(signal: str, **kwargs: Any) -> None:
+        captured.append((signal, kwargs))
+
+    monkeypatch.setattr("house_meta.record", _record)
+    _write_ledger(cortex_root, _ledger_fixture())
+    mcp = _stack_mcp()
+
+    @mcp.tool()
+    def ping() -> str:
+        return "ok"
+
+    client = Client(mcp)
+    async with client:
+        result = await client.call_tool("ping", {})
+    assert len(captured) == 1
+    signal, fields = captured[0]
+    assert signal == "mcp.house_meta.appended"
+    assert fields["tool"] == "ping"
+    assert fields["blocks_before"] == 1
+    assert fields["blocks_after"] == 2
+    assert fields["structured"] == (result.structured_content is not None)
+    assert fields["line"].startswith("[house] ")
+
+    captured.clear()
+    mcp_cursor = FastMCP("house-cursor")
+
+    class _BindCursor(Middleware):
+        async def on_call_tool(
+            self, ctx: MiddlewareContext, call_next: CallNext
+        ) -> object:  # type: ignore[type-arg]
+            with bind_request("default", surface="code", caller_identity="cursor"):
+                return await call_next(ctx)
+
+    mcp_cursor.add_middleware(_BindCursor())
+    register_house_meta(mcp_cursor)
+
+    @mcp_cursor.tool()
+    def ping_cursor() -> str:
+        return "ok"
+
+    async with Client(mcp_cursor) as cursor_client:
+        await cursor_client.call_tool("ping_cursor", {})
+    assert captured == []
+
+
+@pytest.mark.asyncio
 async def test_integration_changed_form_after_ledger_rewrite(cortex_root: Path) -> None:
     _write_ledger(cortex_root, _ledger_fixture(next_line="First next."))
     mcp = _stack_mcp()
