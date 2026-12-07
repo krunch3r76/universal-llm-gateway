@@ -211,25 +211,6 @@ def _validate_operation_path_item(
     }
 
 
-def _validate_operation_request_schema(handler_class: type) -> dict[str, Any] | None:
-    if "args_model" not in handler_class.__dict__:
-        return None
-    model_cls = handler_class.__dict__["args_model"]
-    if not isinstance(model_cls, type) or not issubclass(model_cls, BaseModel):
-        return None
-    return model_cls.model_json_schema()
-
-
-def _member_paths(
-    category: str, member_id: str, handler_class: type
-) -> dict[str, Any] | None:
-    request_schema = _validate_operation_request_schema(handler_class)
-    if request_schema is None:
-        return None
-    validate_href = member_validate_href(category, member_id)
-    return {validate_href: _validate_operation_path_item(member_id, request_schema)}
-
-
 def _member_openapi_path_item(
     category: str,
     member_id: str,
@@ -324,7 +305,6 @@ def declaration_sha256(handler_class: type) -> str:
 
 def null_declaration_fields(authority: str) -> dict[str, object]:
     return {
-        "paths": None,
         "mutates": None,
         "end_states": None,
         "next": None,
@@ -477,7 +457,12 @@ def declaration_summary_fields(
     category: str,
     member_id: str,
 ) -> dict[str, object]:
-    """Build L1 describe fields for one capability member summary."""
+    """Build L1 describe fields for one capability member summary.
+
+    ``category`` and ``member_id`` are unused by the summary body but kept so
+    callers (for example ``capability_source``) do not churn before L2 links.
+    """
+    _ = (category, member_id)
     try:
         if len(pipeline.steps) != 1:
             return null_declaration_fields(authority)
@@ -487,17 +472,7 @@ def declaration_summary_fields(
             return null_declaration_fields(authority)
 
         payload = _declaration_payload(handler_class)
-        try:
-            paths = _member_paths(category, member_id, handler_class)
-        except Exception:
-            logger.warning(
-                "Failed to build paths for pipeline %s; using paths=null",
-                getattr(pipeline, "id", member_id),
-                exc_info=True,
-            )
-            paths = None
         return {
-            "paths": paths,
             "mutates": payload["mutates"],
             "end_states": payload["end_states"],
             "next": payload["next"],
