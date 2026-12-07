@@ -1,4 +1,4 @@
-"""Offline tests for fixed-port CDP tab inventory on browser census."""
+"""Offline checks that the browser census counts claude.ai, other-site and blank page tabs on each fixed Chrome debugging port without opening any socket."""
 
 from __future__ import annotations
 
@@ -98,9 +98,10 @@ def test_pins_toml_lanes_from_ulg_repo(tmp_path: Path, monkeypatch: pytest.Monke
     inv = collect_fixed_port_tab_inventory()
     assert inv["ports_source"] == "pins.toml"
     assert set(inv["ports"].keys()) == {str(p) for p in _EXPECTED_PORTS}
-    for port in _EXPECTED_PORTS:
+    for name, port, display in _lane_rows_from_pins(_COMMITTED_PINS):
         rec = inv["ports"][str(port)]
-        assert "lane" in rec and "display" in rec
+        assert rec["lane"] == name
+        assert rec["display"] == display
     assert "doordash" not in json.dumps(inv)
     assert "url_policy" not in json.dumps(inv)
 
@@ -181,7 +182,7 @@ def test_privacy_no_secrets_in_json(monkeypatch: pytest.MonkeyPatch) -> None:
     for forbidden in ("secret", "token", "abc", "0123abcd", "0123456789abcdef"):
         assert forbidden not in dumped
     sections = collect_fixed_port_tab_inventory()["ports"]["9222"]["claude_ai_by_section"]
-    assert sections.get("other", 0) >= 1
+    assert sections == {"chat": 1, "other": 1}
 
 
 def test_one_port_dead_others_live(monkeypatch: pytest.MonkeyPatch) -> None:

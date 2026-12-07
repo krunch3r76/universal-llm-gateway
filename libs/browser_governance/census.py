@@ -336,7 +336,7 @@ def _fetch_fixed_port_cdp_json_list(
     except Exception:
         return None
     if not isinstance(payload, list):
-        return []
+        return None
     return [item for item in payload if isinstance(item, dict)]
 
 
