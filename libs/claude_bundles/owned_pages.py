@@ -34,10 +34,11 @@ class OwnedPages:
         non_owned = [p for p in context_pages if p not in self._pages]
         to_close = list(self._pages)
         if not non_owned and to_close:
+            keep = next((p for p in to_close if p in context_pages), to_close[0])
             logger.info(
-                "close_owned_pages: leaving earliest owned page open (last-page guard)"
+                "close_owned_pages: leaving earliest open owned page open (last-page guard)"
             )
-            to_close = to_close[1:]
+            to_close = [p for p in to_close if p is not keep]
 
         for page in reversed(to_close):
             if page not in self._pages:

@@ -56,15 +56,8 @@ class FakePage:
 
 
 class FakeContext:
-    def __init__(self, *, pages_raise: bool = False) -> None:
+    def __init__(self) -> None:
         self.pages: list[FakePage] = []
-        self._pages_raise = pages_raise
-
-    @property
-    def pages_prop(self) -> list[FakePage]:
-        if self._pages_raise:
-            raise RuntimeError("pages access failed")
-        return self.pages
 
     async def new_page(self) -> FakePage:
         page = FakePage(self)
@@ -92,6 +85,19 @@ async def test_last_page_guard_leaves_only_owned_open() -> None:
     await close_owned_pages(ctx)
     assert not created.is_closed()
     assert created in ctx.pages
+
+
+@pytest.mark.asyncio
+async def test_last_page_guard_keeps_an_open_page_when_earliest_owned_was_closed() -> (
+    None
+):
+    ctx = FakeContext()
+    first = await new_owned_page(ctx)
+    second = await new_owned_page(ctx)
+    await first.close()
+    await close_owned_pages(ctx)
+    assert not second.is_closed()
+    assert ctx.pages == [second]
 
 
 @pytest.mark.asyncio
@@ -132,10 +138,13 @@ async def test_wrapper_stop_when_pages_access_raises() -> None:
             raise RuntimeError("pages boom")
 
     ctx = RaisingContext()
-    await new_owned_page(ctx)
+    first = await new_owned_page(ctx)
+    second = await new_owned_page(ctx)
     real = AsyncMock()
     await PlaywrightStopWrapper(real, ctx).stop()
     real.stop.assert_awaited_once()
+    assert second.is_closed()
+    assert not first.is_closed()
 
 
 @pytest.mark.asyncio
@@ -187,12 +196,15 @@ async def test_site_s1_reuse_branch_leaves_existing_open() -> None:
 async def test_site_s2_fresh_chat_stop_closes_created() -> None:
     ctx = FakeContext()
     _keeper(ctx)
-    with patch(
-        "claude_bundles.container_skills_dump._navigate",
-        new=AsyncMock(),
-    ), patch(
-        "claude_bundles.container_skills_dump._wait_composer",
-        new=AsyncMock(),
+    with (
+        patch(
+            "claude_bundles.container_skills_dump._navigate",
+            new=AsyncMock(),
+        ),
+        patch(
+            "claude_bundles.container_skills_dump._wait_composer",
+            new=AsyncMock(),
+        ),
     ):
         page = await _fresh_chat(ctx)  # type: ignore[arg-type]
     await _stop_ctx(ctx)
@@ -215,6 +227,43 @@ async def test_site_s2_exception_propagates_and_stop_still_closes() -> None:
             await _fresh_chat(ctx)  # type: ignore[arg-type]
     await _stop_ctx(ctx)
     assert len(ctx.pages) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site", ["s1", "s3", "s4", "s5"])
+async def test_site_exception_between_create_and_stop_still_closes(site: str) -> None:
+    ctx = FakeContext()
+    keeper = FakePage(ctx, "https://example.com/other")
+
+    async def create() -> FakePage:
+        if site == "s1":
+            page = await _pick_best_page(ctx)  # type: ignore[arg-type]
+        elif site == "s3":
+            with patch(
+                "claude_bundles.container_skills_dump._navigate", new=AsyncMock()
+            ):
+                ctx.pages.append(keeper)
+                return await _reuse_or_open(ctx, "https://claude.ai/chat/missing")  # type: ignore[arg-type]
+        elif site == "s4":
+            ctx.pages.append(keeper)
+            return await pick_chat_page(ctx)  # type: ignore[arg-type]
+        else:
+            page = await _pick_chat_page(ctx, chat_url="https://claude.ai/chat/x")  # type: ignore[arg-type]
+        ctx.pages.insert(0, keeper)
+        return page
+
+    real = AsyncMock()
+    wrapper = PlaywrightStopWrapper(real, ctx)
+    created: list[FakePage] = []
+    with pytest.raises(ValueError, match="caller failed"):
+        try:
+            created.append(await create())
+            raise ValueError("caller failed")
+        finally:
+            await wrapper.stop()
+    assert created[0].is_closed()
+    assert not keeper.is_closed()
+    real.stop.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -280,7 +329,9 @@ async def test_site_s5_reuse_matching_chat_url() -> None:
 
 
 @pytest.mark.asyncio
-async def test_connect_cdp_returns_wrapped_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_connect_cdp_returns_wrapped_stop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from claude_bundles import skills_ui_panel as mod
 
     ctx = FakeContext()
@@ -291,9 +342,6 @@ async def test_connect_cdp_returns_wrapped_stop(monkeypatch: pytest.MonkeyPatch)
 
     pw = AsyncMock()
     pw.chromium.connect_over_cdp = AsyncMock(return_value=browser)
-
-    async def fake_start() -> AsyncMock:
-        return pw
 
     apm = MagicMock()
     apm.start = AsyncMock(return_value=pw)
