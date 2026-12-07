@@ -17,10 +17,16 @@ from implement_admission.density_triage_gate import (
     format_implement_triage_unknown_reason,
 )
 from implement_admission.implement_ready import (
+    WARN_SKIPPED_CONSULT,
+    WARN_SKIPPED_RECON,
+    WARN_SKIPPED_SKEPTIC,
     _acceptance_unpopulated_or_default,
     _assertion_cites_dense_spec,
     _assertion_inactive,
     _consult_provenance_reject,
+    _format_skip_consult_warning,
+    _format_skip_recon_warning,
+    _format_skip_skeptic_warning,
     _skeptic_evidence_reject,
     implement_ready_predicate,
 )
@@ -56,10 +62,12 @@ class GateStatus(StrEnum):
     BLOCKED = "blocked"
     NOT_APPLICABLE = "not_applicable"
     BYPASSED = "bypassed"
+    SKIPPED = "skipped"
 
 
 ADMITTED_BASIS_GATES_EVALUATED = "gates_evaluated"
 ADMITTED_BASIS_MECHANICAL_BYPASS = "mechanical_bypass"
+ADMITTED_BASIS_PIN_WITH_SKIPS = "implement_ready_pin_with_skips"
 
 _MECHANICAL_BYPASS_WARNING = (
     "density_triage=mechanical: gates 1-14 were BYPASSED, not checked. No "
@@ -150,16 +158,19 @@ def _make_report(
     recon_waived: bool = False,
     recon_waiver: dict[str, Any] | None = None,
     warnings: list[str] | None = None,
+    admitted_basis: str = ADMITTED_BASIS_GATES_EVALUATED,
 ) -> PreflightReport:
     failed = sum(1 for g in gates if g.status == GateStatus.FAILED)
     blocked_count = sum(1 for g in gates if g.status == GateStatus.BLOCKED)
     na_count = sum(1 for g in gates if g.status == GateStatus.NOT_APPLICABLE)
+    skipped_count = sum(1 for g in gates if g.status == GateStatus.SKIPPED)
     return PreflightReport(
         admitted=admitted,
         summary={
             "failed": failed,
             "blocked": blocked_count,
             "not_applicable": na_count,
+            "skipped": skipped_count,
         },
         first_failure=first_failure,
         resolution=resolution,
@@ -167,6 +178,7 @@ def _make_report(
         recon_waived=recon_waived,
         recon_waiver=recon_waiver,
         warnings=warnings or [],
+        admitted_basis=admitted_basis,
     )
 
 
@@ -242,6 +254,8 @@ def preflight_implement_ready(
         code: str,
         reason: str,
         also_block: tuple[int, ...] = (),
+        *,
+        record_first_failure: bool = True,
     ) -> None:
         nonlocal first_failure
         gates.append(
@@ -254,8 +268,21 @@ def preflight_implement_ready(
             )
         )
         blocked.update(also_block)
-        if first_failure is None:
+        if record_first_failure and first_failure is None:
             first_failure = {"code": code, "reason": reason}
+
+    def _skip(gate_id: int, name: str, code: str, warning_text: str) -> None:
+        """Record a pin-skip warning (ruling 2026-12-07); ``warning_text`` includes the code."""
+        gates.append(
+            GateReport(
+                gate=gate_id,
+                name=name,
+                status=GateStatus.SKIPPED,
+                code=code,
+                reason=warning_text,
+            )
+        )
+        warnings.append(warning_text)
 
     def _block(gate_id: int, name: str, blocked_by: tuple[int, ...]) -> None:
         gates.append(
@@ -273,6 +300,7 @@ def preflight_implement_ready(
         )
 
     triage = (density_triage or "").strip() or None
+    recon_pending = triage == RECON_PENDING
 
     if triage == MECHANICAL:
         gates.append(
@@ -292,23 +320,7 @@ def preflight_implement_ready(
         )
     _na(0, "mechanical_bypass")
 
-    if triage == RECON_PENDING:
-        code = "implement_blocked_recon_pending"
-        reason = (
-            f"{todo_id}: recon not complete — run the two-axis recon and "
-            "re-triage to judgment_required or mechanical before implement dispatch"
-        )
-        _fail(1, "triage_known", code, reason, also_block=tuple(range(2, 15)))
-        for i in range(2, 15):
-            _block(i, _GATE_NAMES[i], blocked_by=(1,))
-        return _make_report(
-            admitted=False,
-            gates=gates,
-            first_failure=first_failure,
-            resolution=resolution,
-        )
-
-    if triage != JUDGMENT_REQUIRED:
+    if triage not in (JUDGMENT_REQUIRED, RECON_PENDING):
         code = "implement_triage_unknown"
         reason = format_implement_triage_unknown_reason(todo_id, density_triage)
         _fail(1, "triage_known", code, reason, also_block=tuple(range(2, 15)))
@@ -320,7 +332,9 @@ def preflight_implement_ready(
             first_failure=first_failure,
             resolution=resolution,
         )
-    _pass(1, "triage_known")
+
+    if triage == JUDGMENT_REQUIRED:
+        _pass(1, "triage_known")
 
     if authoring_mode:
         _na(2, "assertion_pin_present")
@@ -330,7 +344,13 @@ def preflight_implement_ready(
             f"{todo_id}: judgment_required but implement_ready_assertion_id is "
             "absent — record an implement-ready assertion citing the dense spec"
         )
-        _fail(2, "assertion_pin_present", code, reason)
+        _fail(
+            2,
+            "assertion_pin_present",
+            code,
+            reason,
+            record_first_failure=not recon_pending,
+        )
         blocked.update({3, 4, 5})
     else:
         _pass(2, "assertion_pin_present")
@@ -346,7 +366,13 @@ def preflight_implement_ready(
             f"{todo_id}: implement_ready_assertion_id={implement_ready_assertion_id} "
             "does not resolve to an assertion row"
         )
-        _fail(3, "assertion_row_exists", code, reason)
+        _fail(
+            3,
+            "assertion_row_exists",
+            code,
+            reason,
+            record_first_failure=not recon_pending,
+        )
         blocked.update({4, 5, 7})
     else:
         _pass(3, "assertion_row_exists")
@@ -361,7 +387,13 @@ def preflight_implement_ready(
             f"{todo_id}: assertion {implement_ready_assertion_id} is bound to "
             f"{assertion.get('entity_id')!r}, not this todo"
         )
-        _fail(4, "assertion_entity_bind", code, reason)
+        _fail(
+            4,
+            "assertion_entity_bind",
+            code,
+            reason,
+            record_first_failure=not recon_pending,
+        )
     else:
         _pass(4, "assertion_entity_bind")
 
@@ -379,7 +411,13 @@ def preflight_implement_ready(
             f"its spec_sha256:<hex>. A has_attribute({todo_id}, "
             "implement_ready) form is not resolvable by the readiness scan."
         )
-        _fail(5, "assertion_active", code, reason)
+        _fail(
+            5,
+            "assertion_active",
+            code,
+            reason,
+            record_first_failure=not recon_pending,
+        )
     else:
         _pass(5, "assertion_active")
 
@@ -390,7 +428,13 @@ def preflight_implement_ready(
             f"{todo_id}: source_uri must point at cortex://notes/system/specs/"
             "{slug}.md before implement dispatch"
         )
-        _fail(6, "dense_spec_path", code, reason)
+        _fail(
+            6,
+            "dense_spec_path",
+            code,
+            reason,
+            record_first_failure=not recon_pending,
+        )
         blocked.update({7, 8, 9, 10})
     else:
         _pass(6, "dense_spec_path")
@@ -412,7 +456,13 @@ def preflight_implement_ready(
                 f"{todo_id}: assertion {implement_ready_assertion_id} must cite "
                 f"the dense spec ({dense_uri}) in evidence_uris"
             )
-            _fail(7, "spec_cited_in_evidence", code, reason)
+            _fail(
+                7,
+                "spec_cited_in_evidence",
+                code,
+                reason,
+                record_first_failure=not recon_pending,
+            )
         else:
             _pass(7, "spec_cited_in_evidence")
 
@@ -424,7 +474,13 @@ def preflight_implement_ready(
             f"{todo_id}: dense spec at {dense_spec_uri or dense_uri} could not "
             "be read for schema validation"
         )
-        _fail(8, "spec_readable", code, reason)
+        _fail(
+            8,
+            "spec_readable",
+            code,
+            reason,
+            record_first_failure=not recon_pending,
+        )
         blocked.update({9, 10})
     else:
         _pass(8, "spec_readable")
@@ -440,7 +496,13 @@ def preflight_implement_ready(
                 f"{todo_id}: {dense_spec_uri or dense_uri} fails dense-spec schema "
                 f"({schema.code}: {schema.reason})"
             )
-            _fail(9, "dense_spec_schema", code, reason)
+            _fail(
+                9,
+                "dense_spec_schema",
+                code,
+                reason,
+                record_first_failure=not recon_pending,
+            )
             blocked.add(10)
         else:
             _pass(9, "dense_spec_schema")
@@ -466,7 +528,13 @@ def preflight_implement_ready(
                 f"{implement_ready_assertion_id} (cite spec_sha256:<hex> of the "
                 "validated content; rerun the validator and refresh the assertion)"
             )
-            _fail(10, "content_hash_attested", code, reason)
+            _fail(
+                10,
+                "content_hash_attested",
+                code,
+                reason,
+                record_first_failure=not recon_pending,
+            )
         else:
             _pass(10, "content_hash_attested")
 
@@ -480,7 +548,13 @@ def preflight_implement_ready(
             f"{todo_id}: implement-ready but attrs.files_expected is empty — "
             "distill files_expected from the dense spec at Gate-2 close."
         )
-        _fail(11, "files_expected_distilled", code, reason)
+        _fail(
+            11,
+            "files_expected_distilled",
+            code,
+            reason,
+            record_first_failure=not recon_pending,
+        )
     else:
         _pass(11, "files_expected_distilled")
 
@@ -499,9 +573,61 @@ def preflight_implement_ready(
             "placeholder — distill acceptance_criteria from the dense spec at "
             "Gate-2 close."
         )
-        _fail(12, "acceptance_criteria_distilled", code, reason)
+        _fail(
+            12,
+            "acceptance_criteria_distilled",
+            code,
+            reason,
+            record_first_failure=not recon_pending,
+        )
     else:
         _pass(12, "acceptance_criteria_distilled")
+
+    gates_2_12_passed = not any(
+        g.gate in range(2, 13) and g.status == GateStatus.FAILED for g in gates
+    )
+
+    if recon_pending:
+        recon_code = "implement_blocked_recon_pending"
+        recon_reason = (
+            f"{todo_id}: recon not complete — run the two-axis recon and "
+            "re-triage to judgment_required or mechanical before implement dispatch"
+        )
+        if gates_2_12_passed and dense_spec_text is not None:
+            aid = implement_ready_assertion_id or 0
+            recon_warn = _format_skip_recon_warning(
+                todo_id=todo_id,
+                assertion_id=aid,
+                spec_hash_uri=dense_spec_hash_uri(dense_spec_text),
+            )
+            gates.insert(
+                1,
+                GateReport(
+                    gate=1,
+                    name="triage_known",
+                    status=GateStatus.SKIPPED,
+                    code=WARN_SKIPPED_RECON,
+                    reason=recon_warn,
+                ),
+            )
+            warnings.append(recon_warn)
+        else:
+            gates.insert(
+                1,
+                GateReport(
+                    gate=1,
+                    name="triage_known",
+                    status=GateStatus.FAILED,
+                    code=recon_code,
+                    reason=recon_reason,
+                ),
+            )
+            first_failure = {"code": recon_code, "reason": recon_reason}
+
+    gate1_ok = len(gates) > 1 and gates[1].status in (
+        GateStatus.PASSED,
+        GateStatus.SKIPPED,
+    )
 
     if authoring_mode:
         _na(13, "skeptic_pass")
@@ -523,7 +649,22 @@ def preflight_implement_ready(
         )
         if skeptic_unratified_reason:
             reason += f" Unmet subcondition: {skeptic_unratified_reason}"
-        _fail(13, "skeptic_pass", code, reason)
+        if gates_2_12_passed:
+            aid = implement_ready_assertion_id or 0
+            spec_hash = (
+                dense_spec_hash_uri(dense_spec_text)
+                if dense_spec_text is not None
+                else "spec_sha256:unknown"
+            )
+            skeptic_warn = _format_skip_skeptic_warning(
+                todo_id=todo_id,
+                assertion_id=aid,
+                spec_hash_uri=spec_hash,
+                skeptic_unratified_reason=skeptic_unratified_reason,
+            )
+            _skip(13, "skeptic_pass", WARN_SKIPPED_SKEPTIC, skeptic_warn)
+        else:
+            _fail(13, "skeptic_pass", code, reason)
     elif skeptic_ratified and not recon_waived:
         if skeptic_evidence_grounded is None:
             _pass(13, "skeptic_pass", deferred_subchecks=_GATE_13_DEFERRED_SUBCHECKS)
@@ -559,8 +700,8 @@ def preflight_implement_ready(
 
     if authoring_mode:
         _na(14, "consult_provenance")
-    elif 14 in blocked or gates[1].status != GateStatus.PASSED:
-        parents = (1,) if gates[1].status != GateStatus.PASSED else ()
+    elif 14 in blocked or not gate1_ok:
+        parents = (1,) if not gate1_ok else ()
         _block(14, "consult_provenance", blocked_by=parents)
     else:
         consult_reject = _consult_provenance_reject(
@@ -568,30 +709,52 @@ def preflight_implement_ready(
             record=consult_provenance_record,
         )
         if consult_reject is not None:
-            _fail(
-                14,
-                "consult_provenance",
-                consult_reject.code or "implement_consult_provenance_missing",
-                consult_reject.reason or "consult provenance missing",
-            )
+            if (
+                consult_reject.code == "implement_consult_provenance_missing"
+                and gates_2_12_passed
+            ):
+                aid = implement_ready_assertion_id or 0
+                spec_hash = (
+                    dense_spec_hash_uri(dense_spec_text)
+                    if dense_spec_text is not None
+                    else "spec_sha256:unknown"
+                )
+                consult_warn = _format_skip_consult_warning(
+                    todo_id=todo_id,
+                    assertion_id=aid,
+                    spec_hash_uri=spec_hash,
+                )
+                _skip(14, "consult_provenance", WARN_SKIPPED_CONSULT, consult_warn)
+            else:
+                _fail(
+                    14,
+                    "consult_provenance",
+                    consult_reject.code or "implement_consult_provenance_missing",
+                    consult_reject.reason or "consult provenance missing",
+                )
         else:
             _pass(14, "consult_provenance")
 
+    pin_skips = any(g.status == GateStatus.SKIPPED for g in gates)
+    basis = (
+        ADMITTED_BASIS_PIN_WITH_SKIPS if pin_skips else ADMITTED_BASIS_GATES_EVALUATED
+    )
     return _make_report(
-        admitted=first_failure
-        is None,  # gates 0-13 declared-state only; ¬ full evaluator
+        admitted=first_failure is None,
         gates=gates,
         first_failure=first_failure,
         resolution=resolution,
         recon_waived=recon_waived,
         recon_waiver=recon_waiver if recon_waived else None,
         warnings=warnings,
+        admitted_basis=basis,
     )
 
 
 __all__ = [
     "ADMITTED_BASIS_GATES_EVALUATED",
     "ADMITTED_BASIS_MECHANICAL_BYPASS",
+    "ADMITTED_BASIS_PIN_WITH_SKIPS",
     "GateReport",
     "GateStatus",
     "PreflightReport",

@@ -164,13 +164,13 @@ def test_judgment_required_without_assertion_id_rejects() -> None:
 
 
 @pytest.mark.offline
-def test_judgment_required_missing_consult_fields_rejects() -> None:
+def test_judgment_required_missing_consult_record_admits_with_skip_warning() -> None:
     verdict = evaluate_implement_ready(
         **_judgment_ready_kwargs(consult_provenance_record=None),
     )
-    assert verdict.admitted is False
-    assert verdict.code == "implement_consult_provenance_missing"
-    assert "todo-keyed" in (verdict.reason or "")
+    assert verdict.admitted is True
+    assert "implement_gate_skipped_consult_provenance" in verdict.warnings[0]
+    assert "consult_provenance" in verdict.skipped_gates
 
 
 def _valid_record(tmp_path: Path) -> dict:

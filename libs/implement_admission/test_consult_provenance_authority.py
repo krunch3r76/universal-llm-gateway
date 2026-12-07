@@ -124,11 +124,14 @@ def _complete_record(root: Path, **overrides: object) -> dict[str, object]:
 
 
 @pytest.mark.offline
-def test_attrs_without_record_yields_missing() -> None:
-    """Hand-stamped attrs must not admit — missing record keeps the old code."""
+def test_attrs_without_record_admits_with_pin_skip_warning() -> None:
+    """Valid implement_ready pin skips missing consult record (ruling 2026-12-07)."""
     verdict = evaluate_implement_ready(**_ready_kwargs())
-    assert verdict.admitted is False
-    assert verdict.code == "implement_consult_provenance_missing"
+    assert verdict.admitted is True
+    assert any(
+        w.startswith("implement_gate_skipped_consult_provenance:")
+        for w in verdict.warnings
+    )
 
 
 @pytest.mark.offline

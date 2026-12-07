@@ -72,6 +72,53 @@ def emit_density_triage_elevated(
     return event
 
 
+@event_factory
+def implement_gate_skipped(
+    *,
+    entity_id: str,
+    skipped_gates: list[str],
+    assertion_id: int | str,
+    spec_sha256: str | None,
+    request_id: str,
+) -> Event:
+    """Emit when implement admission admits with pin-intentional gate skips."""
+    return Event(
+        signal="implement_admission.gate_skipped",
+        role="observation",
+        scope="global",
+        payload={
+            "entity_id": entity_id,
+            "skipped_gates": skipped_gates,
+            "assertion_id": assertion_id,
+            "spec_sha256": spec_sha256,
+            "request_id": request_id,
+        },
+    )
+
+
+def emit_implement_gate_skipped(
+    *,
+    entity_id: str,
+    skipped_gates: list[str],
+    assertion_id: int | str,
+    spec_sha256: str | None,
+    request_id: str,
+) -> Event | None:
+    try:
+        event = implement_gate_skipped(
+            entity_id=entity_id,
+            skipped_gates=list(skipped_gates),
+            assertion_id=assertion_id,
+            spec_sha256=spec_sha256,
+            request_id=request_id,
+        )
+        _emit_best_effort(event.signal, dict(event.payload))
+        return event
+    except Exception:  # noqa: BLE001 — observation must not fail admission
+        logger.debug("implement_admission.gate_skipped emit skipped", exc_info=True)
+        return None
+
+
 def emit_implement_ready_asserted(
     *,
     entity_id: str,
@@ -92,6 +139,8 @@ def emit_implement_ready_asserted(
 __all__ = [
     "density_triage_elevated",
     "emit_density_triage_elevated",
+    "emit_implement_gate_skipped",
     "emit_implement_ready_asserted",
+    "implement_gate_skipped",
     "implement_ready_asserted",
 ]

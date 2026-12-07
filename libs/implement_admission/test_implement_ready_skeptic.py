@@ -117,13 +117,14 @@ def test_mechanical_is_exempt_from_skeptic_gate() -> None:
 
 
 @pytest.mark.offline
-def test_material_without_skeptic_is_refused() -> None:
-    # Opt-in check_requested=true restores the hard Gate-13 refuse path.
+def test_material_without_skeptic_admits_with_skip_warning() -> None:
     verdict = evaluate_implement_ready(
         **_ready_kwargs(skeptic_ratified=False, check_requested=True)
     )
-    assert not verdict.admitted
-    assert verdict.code == "skeptic_pass_missing"
+    assert verdict.admitted
+    assert any(
+        w.startswith("implement_gate_skipped_skeptic_pass:") for w in verdict.warnings
+    )
 
 
 @pytest.mark.offline
@@ -150,12 +151,30 @@ def test_material_with_skeptic_is_admitted(
 
 
 @pytest.mark.offline
-def test_recon_pending_is_blocked() -> None:
+def test_recon_pending_without_pin_is_blocked() -> None:
     verdict = evaluate_implement_ready(
-        **_ready_kwargs(density_triage="recon_pending", skeptic_ratified=False)
+        **_ready_kwargs(
+            density_triage="recon_pending",
+            implement_ready_assertion_id=None,
+            assertion=None,
+        )
     )
     assert not verdict.admitted
     assert verdict.code == "implement_blocked_recon_pending"
+
+
+@pytest.mark.offline
+def test_recon_pending_valid_pin_admits_with_recon_skip() -> None:
+    verdict = evaluate_implement_ready(
+        **_ready_kwargs(
+            density_triage="recon_pending",
+            skeptic_ratified=False,
+            check_requested=False,
+        )
+    )
+    assert verdict.admitted
+    assert "triage_known" in verdict.skipped_gates
+    assert any(w.startswith("implement_gate_skipped_recon:") for w in verdict.warnings)
 
 
 @pytest.mark.offline
@@ -201,12 +220,12 @@ def test_recon_waived_does_not_bypass_attrs() -> None:
 
 
 @pytest.mark.offline
-def test_recon_waived_does_not_bypass_recon_pending() -> None:
-    # recon_pending is a stub block that precedes the skeptic gate; the
-    # skeptic-only waiver must NOT admit a not-yet-densified todo (INV-5).
+def test_recon_waived_does_not_bypass_recon_pending_without_pin() -> None:
     verdict = evaluate_implement_ready(
         **_ready_kwargs(
             density_triage="recon_pending",
+            implement_ready_assertion_id=None,
+            assertion=None,
             skeptic_ratified=False,
             recon_waived=True,
         )
@@ -261,7 +280,7 @@ def test_skeptic_evidence_reject_codes(
 
 
 @pytest.mark.offline
-def test_skeptic_pass_missing_reason_names_spec_sha256_requirement() -> None:
+def test_skeptic_skip_warning_carries_subcondition() -> None:
     verdict = evaluate_implement_ready(
         **_ready_kwargs(
             skeptic_ratified=False,
@@ -273,11 +292,11 @@ def test_skeptic_pass_missing_reason_names_spec_sha256_requirement() -> None:
             ),
         )
     )
-    assert not verdict.admitted
-    assert verdict.code == "skeptic_pass_missing"
-    assert verdict.reason is not None
-    assert "spec_sha256" in verdict.reason
-    assert "Unmet subcondition" in verdict.reason
+    assert verdict.admitted
+    joined = " ".join(verdict.warnings)
+    assert "implement_gate_skipped_skeptic_pass" in joined
+    assert "spec_sha256" in joined
+    assert "Unmet subcondition" in joined
 
 
 class _FakeCortex:
@@ -732,13 +751,12 @@ def test_preflight_gate6_parity_with_evaluate(
 
 
 @pytest.mark.offline
-def test_skeptic_pass_missing_reason_names_gate6_alternate() -> None:
+def test_skeptic_skip_warning_documents_check_requested() -> None:
     verdict = evaluate_implement_ready(
         **_ready_kwargs(skeptic_ratified=False, check_requested=True)
     )
-    assert not verdict.admitted
-    assert verdict.code == "skeptic_pass_missing"
-    assert verdict.reason is not None
-    assert "gate6_ratification_uri" in verdict.reason
-    assert "recon_waived" in verdict.reason
-    assert "check_requested=true" in verdict.reason
+    assert verdict.admitted
+    joined = " ".join(verdict.warnings)
+    assert "implement_gate_skipped_skeptic_pass" in joined
+    assert "check_requested=true" in joined
+    assert "ruling of 2026-12-07" in joined

@@ -92,7 +92,7 @@ def resolve_todo_preflight_kwargs(source_ref: str, *, now_iso: str) -> dict[str,
 
     resolution: dict[str, Any] | None = None
     triage = (attrs.get("density_triage") or "").strip() or None
-    if triage == "judgment_required" and _pin_needs_resolution(
+    if triage in ("judgment_required", "recon_pending") and _pin_needs_resolution(
         assertion, todo_id=todo_id, now_iso=now_iso
     ):
         fresh = _resolve_fresh_assertion(todo_id=todo_id, now_iso=now_iso)
@@ -130,7 +130,7 @@ def resolve_todo_preflight_kwargs(source_ref: str, *, now_iso: str) -> dict[str,
 
     spec_hash_uri = dense_spec_hash_uri(spec_text) if spec_text else None
     skeptic_ratified = False
-    if triage == "judgment_required":
+    if triage in ("judgment_required", "recon_pending"):
         skeptic_ratified = _resolve_skeptic_outcome(
             todo_id=todo_id,
             spec_hash_uri=spec_hash_uri,

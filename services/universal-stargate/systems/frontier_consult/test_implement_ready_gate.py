@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 from implement_admission.dense_spec_schema import dense_spec_hash_uri, dense_spec_sha256
-
 from implement_admission.implement_ready_gate_resolve import (
     read_dense_spec_text as _read_dense_spec_text,
 )
+
 from systems.frontier_consult.admission import FrontierEndpointError
 from systems.frontier_consult.implement_ready_gate import require_implement_ready
 
@@ -246,9 +246,7 @@ def _todo_consult_provenance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("CORTEX_FILES_ROOT", str(tmp_path))
 
     def _load(todo_id: str, root: Path | None = None) -> dict[str, object]:
-        files_root = Path(
-            root or os.environ.get("CORTEX_FILES_ROOT") or tmp_path
-        )
+        files_root = Path(root or os.environ.get("CORTEX_FILES_ROOT") or tmp_path)
         rel = Path("notes/system/threads/archives/ready.md")
         path = files_root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -366,30 +364,29 @@ def test_judgment_required_with_valid_assertion_admits(spec_file: Path) -> None:
 
 
 @pytest.mark.offline
-def test_stale_skeptic_ratification_not_pinned_to_spec_rejects(spec_file: Path) -> None:
-    """P2: a skeptic pass on a prior spec version cannot re-admit a new spec.
-
-    The skeptic row is active and predicate-correct but cites only a stale spec
-    hash, not the current dense-spec content. The gate must require a fresh
-    skeptic pass (skeptic_pass_missing) rather than reuse the stale attestation.
-    """
+def test_stale_skeptic_ratification_admits_with_skeptic_skip_warning(
+    spec_file: Path,
+) -> None:
+    """Unratified stale skeptic hash: admit with implement_gate_skipped_skeptic_pass."""
     stale = _skeptic_row(evidence_uris=["spec_sha256:deadbeefdeadbeef"])
-    with pytest.raises(FrontierEndpointError) as exc:
-        require_implement_ready(
-            request_id="req-1",
-            source_ref=_TODO,
-            cortex=_FakeCortex(
-                entity=_entity(
-                    density_triage="judgment_required",
-                    assertion_id=99,
-                    files_expected=["module.py"],
-                    acceptance_criteria=["Validator passes dense specs."],
-                ),
-                assertion=_assertion(),
-                assertions=[stale],
+    verdict = require_implement_ready(
+        request_id="req-1",
+        source_ref=_TODO,
+        cortex=_FakeCortex(
+            entity=_entity(
+                density_triage="judgment_required",
+                assertion_id=99,
+                files_expected=["module.py"],
+                acceptance_criteria=["Validator passes dense specs."],
             ),
-        )
-    assert exc.value.code == "skeptic_pass_missing"
+            assertion=_assertion(),
+            assertions=[stale],
+        ),
+    )
+    assert verdict is not None
+    assert any(
+        w.startswith("implement_gate_skipped_skeptic_pass:") for w in verdict.warnings
+    )
 
 
 @pytest.mark.offline

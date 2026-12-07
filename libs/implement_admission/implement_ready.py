@@ -20,6 +20,16 @@ from implement_admission.density_triage_gate import (
 
 IMPLEMENT_READY_STATUS = "implement_ready"
 
+WARN_SKIPPED_RECON = "implement_gate_skipped_recon"
+WARN_SKIPPED_SKEPTIC = "implement_gate_skipped_skeptic_pass"
+WARN_SKIPPED_CONSULT = "implement_gate_skipped_consult_provenance"
+
+_RECON_PENDING_REFUSAL_CODE = "implement_blocked_recon_pending"
+_RECON_PENDING_REFUSAL_REASON_TEMPLATE = (
+    "{todo_id}: recon not complete — run the two-axis recon and "
+    "re-triage to judgment_required or mechanical before implement dispatch"
+)
+
 
 def implement_ready_predicate(todo_id: str) -> str:
     """The only predicate_form the readiness resolver matches on."""
@@ -32,6 +42,8 @@ class ImplementReadyVerdict:
     code: str | None = None
     reason: str | None = None
     assertion_id: int | None = None
+    warnings: tuple[str, ...] = ()
+    skipped_gates: tuple[str, ...] = ()
 
 
 def _assertion_cites_dense_spec(
@@ -66,6 +78,61 @@ def assertion_active(assertion: dict, *, now_iso: str) -> bool:
 
 def _reject(code: str, reason: str) -> ImplementReadyVerdict:
     return ImplementReadyVerdict(admitted=False, code=code, reason=reason)
+
+
+def _recon_pending_refusal(todo_id: str) -> ImplementReadyVerdict:
+    return _reject(
+        _RECON_PENDING_REFUSAL_CODE,
+        _RECON_PENDING_REFUSAL_REASON_TEMPLATE.format(todo_id=todo_id),
+    )
+
+
+def _format_skip_recon_warning(
+    *,
+    todo_id: str,
+    assertion_id: int,
+    spec_hash_uri: str,
+) -> str:
+    text = (
+        f"{todo_id}: density_triage=recon_pending, but the implement_ready pin is "
+        f"valid (assertion {assertion_id}, {spec_hash_uri}). The two-axis recon is "
+        "taken as skipped on purpose (ruling of 2026-12-07) and the todo is admitted; "
+        "re-triage it to record the decision."
+    )
+    return f"{WARN_SKIPPED_RECON}: {text}"
+
+
+def _format_skip_skeptic_warning(
+    *,
+    todo_id: str,
+    assertion_id: int,
+    spec_hash_uri: str,
+    skeptic_unratified_reason: str | None,
+) -> str:
+    text = (
+        f"{todo_id}: check_requested=true but no skeptic ratification, waiver or "
+        f"gate-6 turn was found, and the implement_ready pin is valid (assertion "
+        f"{assertion_id}, {spec_hash_uri}). The skeptic pass is taken as skipped on "
+        "purpose (ruling of 2026-12-07) and the todo is admitted."
+    )
+    if skeptic_unratified_reason:
+        text += f" Unmet subcondition: {skeptic_unratified_reason}"
+    return f"{WARN_SKIPPED_SKEPTIC}: {text}"
+
+
+def _format_skip_consult_warning(
+    *,
+    todo_id: str,
+    assertion_id: int,
+    spec_hash_uri: str,
+) -> str:
+    text = (
+        f"{todo_id}: no todo-keyed consult provenance record, but the implement_ready "
+        f"pin is valid (assertion {assertion_id}, {spec_hash_uri}). The consult "
+        "record is taken as skipped on purpose (ruling of 2026-12-07) and the todo "
+        "is admitted."
+    )
+    return f"{WARN_SKIPPED_CONSULT}: {text}"
 
 
 def _consult_provenance_reject(
@@ -141,10 +208,9 @@ def _acceptance_unpopulated_or_default(
     return all(a in defaults for a in acs)
 
 
-def evaluate_implement_ready(
+def _first_gates_2_through_12_rejection(
     *,
     todo_id: str,
-    density_triage: str | None,
     source_uri: str | None,
     implement_ready_assertion_id: int | None,
     assertion: dict | None,
@@ -154,33 +220,8 @@ def evaluate_implement_ready(
     files_expected: list[str] | None = None,
     acceptance_criteria: list[str] | None = None,
     entity_name: str | None = None,
-    skeptic_ratified: bool = False,
-    recon_waived: bool = False,
-    check_requested: bool = False,
-    skeptic_evidence_grounded: bool | None = None,
-    skeptic_evidence_unresolved: list[str] | None = None,
-    skeptic_evidence_mode: str | None = None,
-    skeptic_unratified_reason: str | None = None,
-    consult_provenance_record: dict | None = None,
-) -> ImplementReadyVerdict:
-    """Deterministic implement-readiness verdict over declared todo state."""
-    triage = (density_triage or "").strip() or None
-    if triage == MECHANICAL:
-        return ImplementReadyVerdict(admitted=True)
-
-    if triage == RECON_PENDING:
-        return _reject(
-            "implement_blocked_recon_pending",
-            f"{todo_id}: recon not complete — run the two-axis recon and "
-            "re-triage to judgment_required or mechanical before implement dispatch",
-        )
-
-    if triage != JUDGMENT_REQUIRED:
-        return _reject(
-            "implement_triage_unknown",
-            format_implement_triage_unknown_reason(todo_id, density_triage),
-        )
-
+) -> ImplementReadyVerdict | None:
+    """Return the first gates 2–12 failure, or None when all pass (2026-12-07 pin-skip rule)."""
     if implement_ready_assertion_id is None:
         return _reject(
             "implement_not_ready_judgment_required",
@@ -270,27 +311,89 @@ def evaluate_implement_ready(
             "placeholder — distill acceptance_criteria from the dense spec at "
             "Gate-2 close.",
         )
+    return None
 
-    # Axis-2 / Gate-6 is opt-in (attrs.check_requested=true). Default admit on
-    # dense implement_ready alone; waiver/skeptic still satisfy when present.
-    if check_requested and not skeptic_ratified and not recon_waived:
-        reason = (
-            f"{todo_id}: check_requested=true — axis-2 ratification required "
-            "before implement — record a confirmed "
-            f"status({todo_id}, skeptic_ratified, current) assertion citing the "
-            "skeptic/panel thread AND the spec_sha256:<hex> URI of the current "
-            "dense-spec content in evidence_uris, or set "
-            "attributes.gate6_ratification_uri=agent-bus:{tid}#turn-N on the "
-            "todo (with that turn carrying an affirmative verdict, the same "
-            "spec_sha256 token, and resolvable FILE_EVIDENCE_PATHS), or set a "
-            "hash-matched attributes.recon_waived JSON (run the axis-2 skeptic "
-            "pass per cheap-recon-before-escalation)."
+
+def evaluate_implement_ready(
+    *,
+    todo_id: str,
+    density_triage: str | None,
+    source_uri: str | None,
+    implement_ready_assertion_id: int | None,
+    assertion: dict | None,
+    now_iso: str,
+    dense_spec_uri: str | None = None,
+    dense_spec_text: str | None = None,
+    files_expected: list[str] | None = None,
+    acceptance_criteria: list[str] | None = None,
+    entity_name: str | None = None,
+    skeptic_ratified: bool = False,
+    recon_waived: bool = False,
+    check_requested: bool = False,
+    skeptic_evidence_grounded: bool | None = None,
+    skeptic_evidence_unresolved: list[str] | None = None,
+    skeptic_evidence_mode: str | None = None,
+    skeptic_unratified_reason: str | None = None,
+    consult_provenance_record: dict | None = None,
+) -> ImplementReadyVerdict:
+    """Deterministic implement-readiness verdict over declared todo state."""
+    triage = (density_triage or "").strip() or None
+    if triage == MECHANICAL:
+        return ImplementReadyVerdict(admitted=True)
+
+    if triage not in (JUDGMENT_REQUIRED, RECON_PENDING):
+        return _reject(
+            "implement_triage_unknown",
+            format_implement_triage_unknown_reason(todo_id, density_triage),
         )
-        if skeptic_unratified_reason:
-            reason += f" Unmet subcondition: {skeptic_unratified_reason}"
-        return _reject("skeptic_pass_missing", reason)
 
-    if check_requested and skeptic_ratified and not recon_waived:
+    gates_2_12 = _first_gates_2_through_12_rejection(
+        todo_id=todo_id,
+        source_uri=source_uri,
+        implement_ready_assertion_id=implement_ready_assertion_id,
+        assertion=assertion,
+        now_iso=now_iso,
+        dense_spec_uri=dense_spec_uri,
+        dense_spec_text=dense_spec_text,
+        files_expected=files_expected,
+        acceptance_criteria=acceptance_criteria,
+        entity_name=entity_name,
+    )
+    if gates_2_12 is not None:
+        if triage == RECON_PENDING:
+            return _recon_pending_refusal(todo_id)
+        return gates_2_12
+
+    assert implement_ready_assertion_id is not None
+    assert dense_spec_text is not None
+    spec_hash_uri = dense_spec_hash_uri(dense_spec_text)
+    warnings: list[str] = []
+    skipped: list[str] = []
+
+    if triage == RECON_PENDING:
+        warnings.append(
+            _format_skip_recon_warning(
+                todo_id=todo_id,
+                assertion_id=implement_ready_assertion_id,
+                spec_hash_uri=spec_hash_uri,
+            )
+        )
+        skipped.append("triage_known")
+
+    # Axis-2 / Gate-6 is opt-in (attrs.check_requested=true). A valid implement_ready
+    # pin may skip a missing skeptic pass when checks were waived on purpose
+    # (ruling 2026-12-07); evidence-grounding rejections are unchanged.
+    if check_requested and not skeptic_ratified and not recon_waived:
+        warnings.append(
+            _format_skip_skeptic_warning(
+                todo_id=todo_id,
+                assertion_id=implement_ready_assertion_id,
+                spec_hash_uri=spec_hash_uri,
+                skeptic_unratified_reason=skeptic_unratified_reason,
+            )
+        )
+        skipped.append("skeptic_pass")
+    elif check_requested and skeptic_ratified and not recon_waived:
         evidence_reject = _skeptic_evidence_reject(
             todo_id=todo_id,
             evidence_grounded=skeptic_evidence_grounded,
@@ -305,17 +408,32 @@ def evaluate_implement_ready(
         record=consult_provenance_record,
     )
     if consult_reject is not None:
-        return consult_reject
+        if consult_reject.code == "implement_consult_provenance_missing":
+            warnings.append(
+                _format_skip_consult_warning(
+                    todo_id=todo_id,
+                    assertion_id=implement_ready_assertion_id,
+                    spec_hash_uri=spec_hash_uri,
+                )
+            )
+            skipped.append("consult_provenance")
+        else:
+            return consult_reject
 
     return ImplementReadyVerdict(
         admitted=True,
         assertion_id=implement_ready_assertion_id,
+        warnings=tuple(warnings),
+        skipped_gates=tuple(skipped),
     )
 
 
 __all__ = [
     "IMPLEMENT_READY_STATUS",
     "ImplementReadyVerdict",
+    "WARN_SKIPPED_CONSULT",
+    "WARN_SKIPPED_RECON",
+    "WARN_SKIPPED_SKEPTIC",
     "assertion_active",
     "evaluate_implement_ready",
     "implement_ready_predicate",

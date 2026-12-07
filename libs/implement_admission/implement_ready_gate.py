@@ -30,7 +30,11 @@ from implement_admission.domain_change_caller_gate import (
     CALLER_INVENTORY_UNAVAILABLE,
     evaluate_domain_change_caller_admit,
 )
-from implement_admission.implement_ready import evaluate_implement_ready
+from implement_admission.events_density_readiness import emit_implement_gate_skipped
+from implement_admission.implement_ready import (
+    ImplementReadyVerdict,
+    evaluate_implement_ready,
+)
 from implement_admission.implement_ready_gate6_resolve import resolve_gate6_ratification
 from implement_admission.implement_ready_gate_resolve import (
     ImplementReadyCortex,
@@ -88,14 +92,18 @@ def require_implement_ready(
     skip_doc_validate_guard: bool = False,
     resolve_skeptic: Any | None = None,
     fetch_bus_turn: Any | None = None,
-) -> None:
-    """Hard gate for todo-sourced implement dispatch. No-op for non-todo sources."""
+) -> ImplementReadyVerdict | None:
+    """Hard gate for todo-sourced implement dispatch.
+
+    Returns the admission verdict for todo sources (None for non-todo no-ops).
+    Emits ``implement_admission.gate_skipped`` when skips occur (ruling 2026-12-07).
+    """
     if source_ref is None:
-        return
+        return None
 
     ref = parse_source_ref(source_ref)
     if ref.source_kind != SourceKind.TODO.value:
-        return
+        return None
 
     entity = cortex.entity_get(ref.canonical_ref, intent="full")
     attrs = decode_gate_attributes(entity.get("attributes"))
@@ -109,7 +117,7 @@ def require_implement_ready(
         if isinstance(loaded, dict) and "error" not in loaded:
             assertion = loaded
 
-    if triage == "judgment_required" and pin_needs_resolution(
+    if triage in ("judgment_required", "recon_pending") and pin_needs_resolution(
         assertion, todo_id=ref.canonical_ref, now_iso=now_iso
     ):
         resolved = resolve_fresh_implement_ready(
@@ -144,7 +152,7 @@ def require_implement_ready(
     recon_waiver = parse_recon_waiver(raw_waived)
     check_requested = check_requested_bool(attrs.get("check_requested"))
 
-    if triage == "judgment_required" and check_requested:
+    if triage in ("judgment_required", "recon_pending") and check_requested:
         skeptic_outcome = resolve_skeptic_ratification(
             todo_id=ref.canonical_ref,
             cortex=cortex,
@@ -254,8 +262,23 @@ def require_implement_ready(
                 code=attestation_verdict.code or "doc_validate_attestation_required",
             )
 
+    if verdict.skipped_gates:
+        try:
+            emit_implement_gate_skipped(
+                entity_id=ref.canonical_ref,
+                skipped_gates=list(verdict.skipped_gates),
+                assertion_id=verdict.assertion_id or aid or "",
+                spec_sha256=spec_hash_uri,
+                request_id=request_id,
+            )
+        except Exception:
+            pass
+
+    return verdict
+
 
 __all__ = [
+    "ImplementReadyVerdict",
     "DocValidateAttestation",
     "DocValidateAttestationVerdict",
     "ImplementReadyCortex",
