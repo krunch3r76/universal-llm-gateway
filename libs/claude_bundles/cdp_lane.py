@@ -11,6 +11,9 @@ Lane states (Fable adjudication, thread 4917):
   dangling — Chrome listening but no flock held (reuse-warm)
   free     — nothing listening
 
+Fleet URL policy (``pins.toml`` ``[url_policy.*]``): ``open_cdp_tab_target`` refuses
+non-allowed pages on pinned fleet port :9222 before any CDP HTTP call.
+
 Enforcement invariants (each proven by a kernel experiment in the consult):
   * fcntl.flock only (never lockf / POSIX record locks — they do not interlock)
   * lockfiles are PERMANENT — never unlinked (rm -> new inode -> double-hold)
@@ -38,9 +41,11 @@ import signal
 import socket
 import subprocess
 import time
+import tomllib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from claude_bundles.cdp_cookie_seed import CookieSeedError, seed_lane_cookies
 
@@ -225,6 +230,195 @@ class SignalChildRefusedError(OSError):
 
 class LaneBusyError(LaneError):
     """The requested profile is actively leased and the queue timed out."""
+
+
+@dataclass(frozen=True)
+class FleetUrlPolicy:
+    """Per-port URL allowance loaded from ``pins.toml`` ``[url_policy.<lane>]``."""
+
+    lane: str
+    port: int
+    allowed_hosts: tuple[str, ...]
+    refer_lane: str
+    refer_cdp_url: str
+
+
+class FleetUrlRefused(LaneError):  # noqa: N818 — spec-named refusal type
+    """Tab URL is not allowed on a lane guarded by ``[url_policy.*]``."""
+
+    def __init__(
+        self,
+        *,
+        port: int,
+        lane: str,
+        host: str,
+        refer_lane: str,
+        refer_cdp_url: str,
+    ) -> None:
+        self.port = port
+        self.lane = lane
+        self.host = host
+        self.refer_lane = refer_lane
+        self.refer_cdp_url = refer_cdp_url
+        super().__init__(
+            f"port {port} (lane {lane}) opens claude.ai pages only; "
+            f"open {host} on lane {refer_lane} at {refer_cdp_url}"
+        )
+
+
+def _ulg_pins_path() -> Path | None:
+    repo = os.environ.get("ULG_REPO", "").strip()
+    if not repo:
+        return None
+    return Path(repo) / "services" / "jupiter-cdp" / "pins.toml"
+
+
+def builtin_fleet_url_policy() -> FleetUrlPolicy:
+    """Built-in fleet URL policy when ``pins.toml`` is missing or invalid."""
+    return FleetUrlPolicy(
+        lane="fleet",
+        port=9222,
+        allowed_hosts=("claude.ai",),
+        refer_lane="general-web",
+        refer_cdp_url="http://127.0.0.1:9360",
+    )
+
+
+def _host_matches_allowed(hostname: str, allowed_host: str) -> bool:
+    host = hostname.lower().rstrip(".")
+    allowed = allowed_host.lower().rstrip(".")
+    return host == allowed or host.endswith(f".{allowed}")
+
+
+def _url_has_forbidden_chars(url: str) -> bool:
+    for ch in url:
+        if ch == "\\" or ord(ch) <= 0x20 or ord(ch) == 0x7F:
+            return True
+    return False
+
+
+def _refusal_host(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+        if parts.hostname:
+            return parts.hostname.lower().rstrip(".")
+        if parts.scheme:
+            return parts.scheme
+    except ValueError:
+        pass
+    return url or ""
+
+
+def fleet_url_permitted(url: str, allowed_hosts: tuple[str, ...]) -> bool:
+    """Return whether *url* may open on a lane with *allowed_hosts*."""
+    if url == "about:blank":
+        return True
+    if _url_has_forbidden_chars(url):
+        return False
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme != "https":
+        return False
+    hostname = parts.hostname
+    if not hostname:
+        return False
+    return any(_host_matches_allowed(hostname, h) for h in allowed_hosts)
+
+
+def _parse_url_policies_from_pins(data: object) -> dict[int, FleetUrlPolicy] | None:
+    if not isinstance(data, dict):
+        return None
+    lanes = data.get("lanes")
+    url_policy = data.get("url_policy")
+    if not isinstance(lanes, dict) or not isinstance(url_policy, dict):
+        return None
+    policies: dict[int, FleetUrlPolicy] = {}
+    for lane_name, raw_policy in url_policy.items():
+        if not isinstance(lane_name, str) or not isinstance(raw_policy, dict):
+            return None
+        allowed = raw_policy.get("allowed_hosts")
+        refer_lane = raw_policy.get("refer_to_lane")
+        if (
+            not isinstance(allowed, list)
+            or not allowed
+            or not all(isinstance(h, str) and h for h in allowed)
+        ):
+            return None
+        if not isinstance(refer_lane, str) or not refer_lane.strip():
+            return None
+        lane_row = lanes.get(lane_name)
+        refer_row = lanes.get(refer_lane)
+        if not isinstance(lane_row, dict) or not isinstance(refer_row, dict):
+            return None
+        try:
+            port = int(lane_row["port"])
+            refer_port = int(refer_row["port"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        policies[port] = FleetUrlPolicy(
+            lane=lane_name,
+            port=port,
+            allowed_hosts=tuple(allowed),
+            refer_lane=refer_lane,
+            refer_cdp_url=f"http://127.0.0.1:{refer_port}",
+        )
+    return policies
+
+
+def _fleet_url_policies_by_port() -> dict[int, FleetUrlPolicy]:
+    """URL policies keyed by guarded CDP port (call-time read, not cached)."""
+    builtin = builtin_fleet_url_policy()
+    fallback = {builtin.port: builtin}
+    path = _ulg_pins_path()
+    if path is None or not path.is_file():
+        return fallback
+    try:
+        with path.open("rb") as f:
+            data = tomllib.load(f)
+    except (OSError, ValueError):
+        return fallback
+    parsed = _parse_url_policies_from_pins(data)
+    if parsed is None:
+        return fallback
+    merged = dict(parsed)
+    if builtin.port not in merged:
+        merged[builtin.port] = builtin
+    return merged
+
+
+def fleet_url_refusal(port: int, url: str) -> FleetUrlRefused | None:
+    """Return a refusal for guarded *port* when *url* is not permitted."""
+    policy = _fleet_url_policies_by_port().get(port)
+    if policy is None:
+        return None
+    if fleet_url_permitted(url, policy.allowed_hosts):
+        return None
+    return FleetUrlRefused(
+        port=port,
+        lane=policy.lane,
+        host=_refusal_host(url),
+        refer_lane=policy.refer_lane,
+        refer_cdp_url=policy.refer_cdp_url,
+    )
+
+
+def fleet_url_policy_from_committed_pins() -> FleetUrlPolicy | None:
+    """Fleet URL policy from committed ``pins.toml`` (tests; ``ULG_REPO`` unset ok)."""
+    repo = Path(__file__).resolve().parents[2]
+    path = repo / "services" / "jupiter-cdp" / "pins.toml"
+    if not path.is_file():
+        return None
+    try:
+        with path.open("rb") as f:
+            data = tomllib.load(f)
+    except (OSError, ValueError):
+        return None
+    policies = _parse_url_policies_from_pins(data)
+    if policies is None:
+        return None
+    return policies.get(9222)
 
 
 @dataclass(frozen=True)
@@ -923,6 +1117,10 @@ def _cdp_http_json(port: int, path: str, *, method: str = "GET") -> dict | list:
 def open_cdp_tab_target(port: int, url: str) -> str:
     """Open a new CDP target on an existing host and return its target id."""
     from urllib.parse import quote
+
+    refusal = fleet_url_refusal(port, url)
+    if refusal is not None:
+        raise refusal
 
     encoded = quote(url, safe="")
     created = _cdp_http_json(port, f"/json/new?{encoded}", method="PUT")

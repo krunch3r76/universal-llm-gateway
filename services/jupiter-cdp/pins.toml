@@ -75,3 +75,9 @@ profile = "~/.gateway/general-web-chrome-profile"
 standing = true
 lapsed_url_prefixes = []
 extra_args = ["--ozone-platform=x11", "--disable-background-timer-throttling"]
+
+# Pages cdp_lane.open_cdp_tab_target may open on a lane (Kaywan 2026-12-07:
+# display :2 is for claude.ai only). Hosts match exactly or as a parent domain.
+[url_policy.fleet]
+allowed_hosts = ["claude.ai"]
+refer_to_lane = "general-web"
