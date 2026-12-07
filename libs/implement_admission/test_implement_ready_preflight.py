@@ -296,13 +296,21 @@ def test_gate1_recon_pending_no_pin_refused_without_crash() -> None:
 
 @pytest.mark.offline
 def test_gate1_recon_pending_inactive_pin_refused_without_crash() -> None:
-    assertion = {**BASE["assertion"], "superseded_by": 99}
+    assertion = {
+        **BASE["assertion"],
+        "superseded_by": 99,
+        "evidence_uris": _ready_evidence(),
+    }
     args = make(density_triage="recon_pending", assertion=assertion)
     verdict = evaluate_implement_ready(**args)
     report = preflight_implement_ready(**args)
     assert report.admitted is False
     assert report.first_failure["code"] == "implement_blocked_recon_pending"
     assert [g.gate for g in report.gates] == list(range(15))
+    assert report.gates[5].code == "implement_ready_assertion_inactive"
+    assert [
+        g.gate for g in report.gates[2:13] if g.status == GateStatus.FAILED
+    ] == [5]
     parity(verdict=verdict, preflight_report=report)
 
 
