@@ -6,6 +6,7 @@ import pytest
 
 from implement_admission.claude_code_dispatch import (
     claude_code_dispatch_prohibited,
+    effective_claude_surface,
     is_claude_code_surface,
     load_claude_code_dispatch_mode,
 )
@@ -25,6 +26,16 @@ def test_allow_mode(tmp_path) -> None:
     encoding="utf-8",
   )
   assert load_claude_code_dispatch_mode(policy) == "allow"
+  assert not claude_code_dispatch_prohibited(policy)
+
+
+def test_chat_mode(tmp_path) -> None:
+  policy = tmp_path / "route_policy.yaml"
+  policy.write_text(
+    "policy_source: test\nclaude_code_dispatch: chat\n",
+    encoding="utf-8",
+  )
+  assert load_claude_code_dispatch_mode(policy) == "chat"
   assert not claude_code_dispatch_prohibited(policy)
 
 
@@ -50,3 +61,26 @@ def test_invalid_mode_raises(tmp_path) -> None:
 )
 def test_is_claude_code_surface(surface: str | None, expected: bool) -> None:
   assert is_claude_code_surface(surface) is expected
+
+
+@pytest.mark.parametrize(
+  ("mode", "requested", "expected"),
+  [
+    ("chat", "code", "cowork"),
+    ("allow", "code", "code"),
+    ("prohibit", "code", "code"),
+    ("chat", "cowork", "cowork"),
+    ("allow", "cowork", "cowork"),
+    ("prohibit", "cowork", "cowork"),
+    ("chat", None, None),
+    ("allow", None, None),
+    ("chat", "  ", None),
+  ],
+)
+def test_effective_claude_surface(tmp_path, mode: str, requested: str | None, expected: str | None) -> None:
+  policy = tmp_path / "route_policy.yaml"
+  policy.write_text(
+    f"policy_source: test\nclaude_code_dispatch: {mode}\n",
+    encoding="utf-8",
+  )
+  assert effective_claude_surface(requested, policy) == expected

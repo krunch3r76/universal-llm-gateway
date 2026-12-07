@@ -20,8 +20,8 @@ lead_claim_authority: server_contract_overrides_packet_prose
 cursor_sdk_other_models_pool: explicit_pin_only
 
 # claude.ai/code compose dispatch (team_dispatch claude_surface=code on model=cdp/…).
-# prohibit (default when absent) → 422 CLAUDE_CODE_DISPATCH_PROHIBITED; allow restores.
-claude_code_dispatch: allow
+# prohibit (default when absent) → 422 CLAUDE_CODE_DISPATCH_PROHIBITED; allow → claude.ai/code; chat → code-surface calls run on chat (cowork).
+claude_code_dispatch: chat
 
 model_bans:
   - model: cursor/gemini-4-argon

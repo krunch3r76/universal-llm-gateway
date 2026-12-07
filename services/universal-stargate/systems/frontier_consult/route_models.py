@@ -151,7 +151,8 @@ class TeamDispatchGenerateBody(_DispatchCommon):
     # refuses any other live gate on the lane. Ignored unless mission_kind=hop.
     predecessor_registration_id: str | None = None
     claude_surface: Literal["cowork", "code"] | None = None
-    # Cowork Project selection (model=cdp/… only; ignored on claude_surface=code).
+    # Cowork Project selection (model=cdp/… only; ignored on claude_surface=code
+    # unless route_policy claude_code_dispatch: chat redirects the call to cowork).
     # First present wins: project_uuid > project_binding > claude_project_name >
     # the default Project name. Resolved at admit by cdp_project_bindings.
     project_uuid: str | None = Field(

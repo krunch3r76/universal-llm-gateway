@@ -264,6 +264,26 @@ async def test_admit_code_surface_ignores_project_fields(
 
 
 @pytest.mark.asyncio
+async def test_admit_chat_redirect_resolves_project_fields(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Under chat, a code-surface call resolves Project fields like cowork."""
+    monkeypatch.setattr(
+        "implement_admission.claude_code_dispatch.load_claude_code_dispatch_mode",
+        lambda *_a, **_k: "chat",
+    )
+    kwargs = await _admit_worker_kwargs(
+        monkeypatch,
+        tmp_path,
+        claude_surface="code",
+        claude_project_name="staging",
+    )
+    assert kwargs.get("claude_surface") != "code"
+    assert kwargs["claude_project_name"] == "staging"
+    assert "project_uuid" not in kwargs
+
+
+@pytest.mark.asyncio
 async def test_admit_without_project_fields_sends_no_project_kwargs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

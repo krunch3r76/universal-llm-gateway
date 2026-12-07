@@ -7,6 +7,9 @@ from fastapi import Response
 
 from systems.frontier_consult.admission import FrontierEndpointError
 from systems.frontier_consult.cdp_generate import dispatch_cdp_generate
+from systems.frontier_consult.claude_code_dispatch_gate import (
+    resolve_claude_surface_for_dispatch,
+)
 from systems.frontier_consult.route import TeamDispatchGenerateBody
 
 
@@ -45,6 +48,35 @@ async def test_claude_surface_code_refused_by_default(
     assert err.details.get("code") == "CLAUDE_CODE_DISPATCH_PROHIBITED"
     assert err.details.get("retryable") is False
     assert published
+
+
+def test_resolve_claude_surface_ignores_invalid_policy_for_non_code(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _raise_invalid(*_a: object, **_k: object) -> str:
+        msg = "claude_code_dispatch must be one of"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(
+        "implement_admission.claude_code_dispatch.load_claude_code_dispatch_mode",
+        _raise_invalid,
+    )
+    assert resolve_claude_surface_for_dispatch(
+        request_id="req-x",
+        claude_surface=None,
+        model="cdp/opus-5.5",
+    ) == (
+        None,
+        {"claude_surface_requested": None, "claude_surface_effective": "cowork"},
+    )
+    assert resolve_claude_surface_for_dispatch(
+        request_id="req-x",
+        claude_surface="cowork",
+        model="cdp/opus-5.5",
+    ) == (
+        "cowork",
+        {"claude_surface_requested": "cowork", "claude_surface_effective": "cowork"},
+    )
 
 
 @pytest.mark.asyncio

@@ -3889,3 +3889,152 @@ async def test_admit_and_post_pointer_turn_missing_pointer_turn_warns(
     )
     assert after_turn == 0
     assert any("missing pointer_turn" in rec.message for rec in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_claude_surface_chat_redirect_admit_response(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    """Under chat, code-surface admits report requested/effective/redirect fields."""
+    from fastapi import Response
+
+    from systems.frontier_consult.cdp_generate import dispatch_cdp_generate
+    from systems.frontier_consult.route import TeamDispatchGenerateBody
+
+    monkeypatch.setattr(
+        "implement_admission.claude_code_dispatch.load_claude_code_dispatch_mode",
+        lambda *_a, **_k: "chat",
+    )
+    _stub_cdp_generate_after_gate(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        "spawn_ledger.spawn_endpoint_house_ledger.record_spawn",
+        lambda **_k: {"ok": True},
+    )
+
+    body = TeamDispatchGenerateBody(
+        op="generate",
+        job="freeform",
+        model="cdp/opus-5.5",
+        dispatch_thread_id="26771",
+        prompt="chat redirect probe\n",
+        claude_surface="code",
+        caller_agent="cursor-sdk-test",
+    )
+    response = Response()
+    result = await dispatch_cdp_generate(
+        request_id="req-chat-redirect",
+        body=body,
+        response=response,
+    )
+    assert response.status_code == 202
+    assert result["claude_surface_requested"] == "code"
+    assert result["claude_surface_effective"] == "cowork"
+    assert result["claude_surface_redirect"] == {
+        "toggle": "claude_code_dispatch",
+        "toggle_value": "chat",
+    }
+
+
+@pytest.mark.asyncio
+async def test_claude_surface_allow_reports_no_redirect(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    """Under allow, code stays code on the admit receipt."""
+    from fastapi import Response
+
+    from systems.frontier_consult.cdp_generate import dispatch_cdp_generate
+    from systems.frontier_consult.route import TeamDispatchGenerateBody
+
+    monkeypatch.setattr(
+        "implement_admission.claude_code_dispatch.load_claude_code_dispatch_mode",
+        lambda *_a, **_k: "allow",
+    )
+    _stub_cdp_generate_after_gate(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        "spawn_ledger.spawn_endpoint_house_ledger.record_spawn",
+        lambda **_k: {"ok": True},
+    )
+
+    body = TeamDispatchGenerateBody(
+        op="generate",
+        job="freeform",
+        model="cdp/opus-5.5",
+        dispatch_thread_id="26771",
+        prompt="allow code probe\n",
+        claude_surface="code",
+        caller_agent="cursor-sdk-test",
+    )
+    response = Response()
+    result = await dispatch_cdp_generate(
+        request_id="req-allow-code",
+        body=body,
+        response=response,
+    )
+    assert response.status_code == 202
+    assert result["claude_surface_requested"] == "code"
+    assert result["claude_surface_effective"] == "code"
+    assert "claude_surface_redirect" not in result
+
+
+@pytest.mark.asyncio
+async def test_claude_surface_omitted_effective_cowork_no_redirect(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    """Omitted claude_surface reports effective cowork without redirect metadata."""
+    from fastapi import Response
+
+    from systems.frontier_consult.cdp_generate import dispatch_cdp_generate
+    from systems.frontier_consult.route import TeamDispatchGenerateBody
+
+    _stub_cdp_generate_after_gate(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        "spawn_ledger.spawn_endpoint_house_ledger.record_spawn",
+        lambda **_k: {"ok": True},
+    )
+
+    body = TeamDispatchGenerateBody(
+        op="generate",
+        job="freeform",
+        model="cdp/opus-5.5",
+        dispatch_thread_id="26771",
+        prompt="omitted surface probe\n",
+        caller_agent="cursor-sdk-test",
+    )
+    response = Response()
+    result = await dispatch_cdp_generate(
+        request_id="req-omit-surface",
+        body=body,
+        response=response,
+    )
+    assert response.status_code == 202
+    assert result["claude_surface_requested"] is None
+    assert result["claude_surface_effective"] == "cowork"
+    assert "claude_surface_redirect" not in result
+
+
+@pytest.mark.asyncio
+async def test_claude_surface_chat_worker_omits_code(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Any,
+) -> None:
+    """Chat redirect must not pass claude_surface=code to the worker."""
+
+    monkeypatch.setattr(
+        "implement_admission.claude_code_dispatch.load_claude_code_dispatch_mode",
+        lambda *_a, **_k: "chat",
+    )
+    from systems.frontier_consult.test_cdp_generate_project_bind import (
+        _admit_worker_kwargs,
+    )
+
+    kwargs = await _admit_worker_kwargs(
+        monkeypatch,
+        tmp_path,
+        claude_surface="code",
+        claude_project_name="staging",
+    )
+    assert kwargs.get("claude_surface") != "code"
+    assert kwargs.get("claude_project_name") == "staging"
