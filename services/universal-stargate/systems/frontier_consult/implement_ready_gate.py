@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from implement_admission.implement_ready import ImplementReadyVerdict
 from implement_admission.implement_ready_gate import (
     ImplementReadyGateError,
 )
@@ -22,7 +23,7 @@ def require_implement_ready(
     request_id: str,
     source_ref: str | None,
     cortex: StargateCortexReader,
-) -> None:
+) -> ImplementReadyVerdict | None:
     """Hard gate for todo-sourced implement dispatch. No-op for non-todo sources."""
 
     root = _workspaces_root()
@@ -43,7 +44,7 @@ def require_implement_ready(
         return cortex.bus_turn_get(thread, turn_number)
 
     try:
-        _require_implement_ready(
+        return _require_implement_ready(
             request_id=request_id,
             source_ref=source_ref,
             cortex=cortex,

@@ -6,8 +6,8 @@ import hashlib
 from pathlib import Path
 
 import pytest
-from implement_admission.dense_spec_schema import dense_spec_hash_uri
 
+from implement_admission.dense_spec_schema import dense_spec_hash_uri
 from implement_admission.implement_ready_gate import (
     ImplementReadyGateError,
     require_implement_ready,
@@ -247,3 +247,77 @@ def test_judgment_required_admit_refuses_undeclared_route_test_obligation(
         )
     assert excinfo.value.code == "route_probe_undeclared"
     assert "pytest libs/cdp_ask/test_active_work.py -q" in excinfo.value.reason
+
+
+@pytest.mark.offline
+def test_gate_skipped_event_emitted_when_pin_skips_apply(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PROJECT_ROOT", str(tmp_path))
+    monkeypatch.setenv("CORTEX_FILES_ROOT", str(tmp_path))
+    calls: list[dict] = []
+
+    def _capture(**kwargs: object) -> None:
+        calls.append(dict(kwargs))
+
+    monkeypatch.setattr(
+        "implement_admission.implement_ready_gate.emit_implement_gate_skipped",
+        _capture,
+    )
+    monkeypatch.setattr(
+        "implement_admission.implement_ready_gate.evaluate_domain_change_caller_admit",
+        lambda **_kw: type(
+            "_Ok",
+            (),
+            {"admitted": True, "code": None, "reason": None},
+        )(),
+    )
+    verdict = require_implement_ready(
+        request_id="req-skip-event",
+        source_ref=_TODO,
+        cortex=_write_ac7_fixtures(
+            tmp_path,
+            {"check_requested": True},
+        ),
+        skip_doc_validate_guard=True,
+    )
+    assert verdict is not None
+    assert verdict.skipped_gates
+    assert len(calls) == 1
+    assert calls[0]["entity_id"] == _TODO
+    assert calls[0]["request_id"] == "req-skip-event"
+    assert "skeptic_pass" in calls[0]["skipped_gates"]
+
+
+@pytest.mark.offline
+def test_gate_skipped_emit_failure_does_not_block_admission(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PROJECT_ROOT", str(tmp_path))
+    monkeypatch.setenv("CORTEX_FILES_ROOT", str(tmp_path))
+
+    def _boom(**_kwargs: object) -> None:
+        raise RuntimeError("emit down")
+
+    monkeypatch.setattr(
+        "implement_admission.implement_ready_gate.emit_implement_gate_skipped",
+        _boom,
+    )
+    monkeypatch.setattr(
+        "implement_admission.implement_ready_gate.evaluate_domain_change_caller_admit",
+        lambda **_kw: type(
+            "_Ok",
+            (),
+            {"admitted": True, "code": None, "reason": None},
+        )(),
+    )
+    verdict = require_implement_ready(
+        request_id="req-skip-resilient",
+        source_ref=_TODO,
+        cortex=_write_ac7_fixtures(tmp_path, {"check_requested": True}),
+        skip_doc_validate_guard=True,
+    )
+    assert verdict is not None
+    assert verdict.skipped_gates

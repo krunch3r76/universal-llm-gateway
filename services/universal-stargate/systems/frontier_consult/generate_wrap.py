@@ -220,11 +220,12 @@ def prepare_implement_packet(
 
     # HARD GATE (unchanged): triage + implement-ready assertion + dense-spec
     # content + spec_sha256. No-op for non-todo source kinds.
-    require_implement_ready(
+    gate_verdict = require_implement_ready(
         request_id=request_id,
         source_ref=gate_source_ref,
         cortex=cortex,
     )
+    gate_warnings = list(gate_verdict.warnings) if gate_verdict else []
 
     if packet_path is not None:
         packet_file = _resolve_packet_file(workspaces_root.resolve(), packet_path)
@@ -236,10 +237,13 @@ def prepare_implement_packet(
                 packet_path=packet_path,
                 text=packet_file.read_text(encoding="utf-8", errors="replace"),
             )
-        return GenerateWrapResult(packet_path=packet_path)
+        return GenerateWrapResult(
+            packet_path=packet_path,
+            warnings=gate_warnings,
+        )
 
     if source_ref is None:
-        return GenerateWrapResult(packet_path=None)
+        return GenerateWrapResult(packet_path=None, warnings=gate_warnings)
 
     # MASTER RATIFICATION (materialization sub-path only): the unified-admission
     # decision must be ratified before invoking the materialization machinery —
@@ -281,7 +285,7 @@ def prepare_implement_packet(
     return GenerateWrapResult(
         packet_path=materialized_path,
         materialized=True,
-        warnings=list(bridge.warnings),
+        warnings=gate_warnings + list(bridge.warnings),
         implement_spec_hash=bridge.implement_spec_hash,
         packet_sha256=bridge.packet_sha256,
         materialization_present=bridge.materialization_present,

@@ -13,6 +13,7 @@ from implement_admission.implement_ready import evaluate_implement_ready
 from implement_admission.implement_ready_preflight import (
     ADMITTED_BASIS_GATES_EVALUATED,
     ADMITTED_BASIS_MECHANICAL_BYPASS,
+    ADMITTED_BASIS_PIN_WITH_SKIPS,
     GateStatus,
     preflight_implement_ready,
 )
@@ -227,9 +228,9 @@ def test_gate13_stale_recon_waiver_requires_skeptic_ratification() -> None:
     )
     verdict = evaluate_implement_ready(**args)
     report = preflight_implement_ready(**args)
-    assert report.gates[13].status == GateStatus.FAILED
-    assert report.gates[13].code == "skeptic_pass_missing"
-    assert verdict.admitted is False
+    assert report.gates[13].status == GateStatus.SKIPPED
+    assert report.gates[13].code == "implement_gate_skipped_skeptic_pass"
+    assert verdict.admitted is True
     parity(verdict=verdict, preflight_report=report)
 
 
@@ -283,13 +284,76 @@ def test_gate1_unknown_triage() -> None:
 
 
 @pytest.mark.offline
-def test_gate1_recon_pending() -> None:
+def test_gate1_recon_pending_no_pin_refused_without_crash() -> None:
+    args = make(density_triage="recon_pending", implement_ready_assertion_id=None)
+    verdict = evaluate_implement_ready(**args)
+    report = preflight_implement_ready(**args)
+    assert report.admitted is False
+    assert report.first_failure["code"] == "implement_blocked_recon_pending"
+    assert [g.gate for g in report.gates] == list(range(15))
+    parity(verdict=verdict, preflight_report=report)
+
+
+@pytest.mark.offline
+def test_gate1_recon_pending_inactive_pin_refused_without_crash() -> None:
+    assertion = {
+        **BASE["assertion"],
+        "superseded_by": 99,
+        "evidence_uris": _ready_evidence(),
+    }
+    args = make(density_triage="recon_pending", assertion=assertion)
+    verdict = evaluate_implement_ready(**args)
+    report = preflight_implement_ready(**args)
+    assert report.admitted is False
+    assert report.first_failure["code"] == "implement_blocked_recon_pending"
+    assert [g.gate for g in report.gates] == list(range(15))
+    assert report.gates[5].code == "implement_ready_assertion_inactive"
+    assert [
+        g.gate for g in report.gates[2:13] if g.status == GateStatus.FAILED
+    ] == [5]
+    parity(verdict=verdict, preflight_report=report)
+
+
+@pytest.mark.offline
+def test_gate1_recon_pending_drifted_spec_refused_without_crash() -> None:
+    assertion = {
+        **BASE["assertion"],
+        "evidence_uris": ["tasks/specs/test-slug.md"],
+    }
+    args = make(
+        density_triage="recon_pending",
+        assertion=assertion,
+        dense_spec_text=SPEC_TEXT_VALID,
+    )
+    verdict = evaluate_implement_ready(**args)
+    report = preflight_implement_ready(**args)
+    assert report.admitted is False
+    assert report.first_failure["code"] == "implement_blocked_recon_pending"
+    assert [g.gate for g in report.gates] == list(range(15))
+    parity(verdict=verdict, preflight_report=report)
+
+
+@pytest.mark.offline
+def test_recon_pending_authoring_mode_refused_no_skip_warnings() -> None:
+    report = preflight_implement_ready(
+        **make(density_triage="recon_pending", authoring_mode=True)
+    )
+    assert report.admitted is False
+    assert report.gates[1].status == GateStatus.FAILED
+    assert report.gates[1].code == "implement_blocked_recon_pending"
+    assert report.warnings == []
+
+
+@pytest.mark.offline
+def test_gate1_recon_pending_without_valid_pin() -> None:
     args = make(density_triage="recon_pending")
     verdict = evaluate_implement_ready(**args)
     report = preflight_implement_ready(**args)
     assert report.gates[1].status == GateStatus.FAILED
     assert report.gates[1].code == "implement_blocked_recon_pending"
-    assert all(report.gates[i].status == GateStatus.BLOCKED for i in range(2, 14))
+    assert report.first_failure is not None
+    assert report.first_failure["code"] == "implement_blocked_recon_pending"
+    assert report.gates[7].status == GateStatus.FAILED
     parity(verdict=verdict, preflight_report=report)
 
 
@@ -441,7 +505,7 @@ def test_happy_path_all_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 
 @pytest.mark.offline
-def test_gate13_skeptic_pass_missing() -> None:
+def test_gate13_skeptic_pass_skipped_with_valid_pin() -> None:
     assertion = {**BASE["assertion"], "evidence_uris": _ready_evidence()}
     args = make(
         assertion=assertion,
@@ -451,9 +515,45 @@ def test_gate13_skeptic_pass_missing() -> None:
     )
     verdict = evaluate_implement_ready(**args)
     report = preflight_implement_ready(**args)
-    assert report.gates[13].status == GateStatus.FAILED
-    assert report.gates[13].code == "skeptic_pass_missing"
+    assert report.gates[13].status == GateStatus.SKIPPED
+    assert report.gates[13].code == "implement_gate_skipped_skeptic_pass"
+    assert report.admitted_basis == ADMITTED_BASIS_PIN_WITH_SKIPS
     parity(verdict=verdict, preflight_report=report)
+
+
+@pytest.mark.offline
+def test_gate13_skeptic_pass_missing_when_gates_2_12_fail() -> None:
+    assertion = {**BASE["assertion"], "evidence_uris": _ready_evidence()}
+    args = make(
+        assertion=assertion,
+        files_expected=[],
+        skeptic_ratified=False,
+        recon_waived=False,
+        check_requested=True,
+    )
+    report = preflight_implement_ready(**args)
+    gate13 = next(g for g in report.gates if g.gate == 13)
+    assert gate13.status == GateStatus.FAILED
+    assert gate13.code == "skeptic_pass_missing"
+    assert "Unmet subcondition" not in (gate13.reason or "")
+
+
+@pytest.mark.offline
+def test_retired_refusal_texts_kept_when_gates_2_12_fail() -> None:
+    args = make(files_expected=[], check_requested=True)
+    report = preflight_implement_ready(**args)
+    g13 = report.gates[13]
+    assert g13.code == "skeptic_pass_missing"
+    for s in (
+        "check_requested=true",
+        "spec_sha256",
+        "gate6_ratification_uri",
+        "recon_waived",
+    ):
+        assert s in (g13.reason or "")
+    g14 = report.gates[14]
+    assert g14.code == "implement_consult_provenance_missing"
+    assert "todo-keyed" in (g14.reason or "")
 
 
 @pytest.mark.offline
@@ -561,9 +661,12 @@ def test_gate14_deferred_grounding_admits_with_explicit_warning(
 
 
 @pytest.mark.offline
-def test_gate13_evidence_supplied_matches_dispatch_reject() -> None:
+def test_gate13_evidence_supplied_matches_dispatch_reject(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # Preflight/dispatch parity: with grounding inputs supplied, gate 13
     # fails with the same code the implement dispatch would emit.
+    monkeypatch.setenv("CORTEX_FILES_ROOT", str(tmp_path))
     assertion = {**BASE["assertion"], "evidence_uris": _ready_evidence()}
     args = make(
         assertion=assertion,
@@ -573,6 +676,7 @@ def test_gate13_evidence_supplied_matches_dispatch_reject() -> None:
         skeptic_evidence_grounded=False,
         skeptic_evidence_unresolved=None,
         skeptic_evidence_mode=None,
+        consult_provenance_record=_valid_record(tmp_path),
     )
     verdict = evaluate_implement_ready(**args)
     report = preflight_implement_ready(**args)
@@ -580,7 +684,6 @@ def test_gate13_evidence_supplied_matches_dispatch_reject() -> None:
     assert report.admitted is False
     assert report.gates[13].status == GateStatus.FAILED
     assert report.gates[13].code == verdict.code == "skeptic_evidence_missing"
-    assert not report.warnings
 
 
 @pytest.mark.offline
@@ -607,7 +710,7 @@ def test_gate13_evidence_grounded_passes_without_warning(
 
 
 @pytest.mark.offline
-def test_gate13_skeptic_pass_missing_reason_carries_subcondition() -> None:
+def test_gate13_skeptic_skip_warning_carries_subcondition() -> None:
     assertion = {**BASE["assertion"], "evidence_uris": _ready_evidence()}
     args = make(
         assertion=assertion,
@@ -618,8 +721,8 @@ def test_gate13_skeptic_pass_missing_reason_carries_subcondition() -> None:
     )
     report = preflight_implement_ready(**args)
     gate13 = report.gates[13]
-    assert gate13.status == GateStatus.FAILED
-    assert gate13.code == "skeptic_pass_missing"
+    assert gate13.status == GateStatus.SKIPPED
+    assert gate13.code == "implement_gate_skipped_skeptic_pass"
     assert gate13.reason is not None
     assert "Unmet subcondition" in gate13.reason
     assert "spec_sha256" in gate13.reason

@@ -241,7 +241,7 @@ def _op_implement_ready_preflight(
             assertion = loaded
 
     resolution: dict[str, Any] | None = None
-    if triage == "judgment_required" and _pin_needs_resolution(
+    if triage in ("judgment_required", "recon_pending") and _pin_needs_resolution(
         assertion, todo_id=todo_id, now_iso=now_iso
     ):
         fresh = _resolve_fresh_assertion(todo_id=todo_id, now_iso=now_iso)
@@ -299,7 +299,7 @@ def _op_implement_ready_preflight(
 
     skeptic_outcome = SkepticRatificationOutcome(ratified=False)
     check_requested = check_requested_bool(attrs.get("check_requested"))
-    if triage == "judgment_required" and check_requested:
+    if triage in ("judgment_required", "recon_pending") and check_requested:
         skeptic_outcome = _resolve_skeptic_ratification_outcome(
             todo_id=todo_id,
             spec_hash_uri=spec_hash_uri,

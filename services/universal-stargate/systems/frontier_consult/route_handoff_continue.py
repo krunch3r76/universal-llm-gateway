@@ -4,6 +4,7 @@ from functools import partial
 from typing import Any
 
 from agent_seat.profiles import get_profile
+from agent_seat.skills_merge import normalize_caller_skill_ids
 from implement_admission.skill_delivery_channels import SkillInlineBudgetExceeded
 
 from .events import (
@@ -17,8 +18,6 @@ from .executor_resolution import (
     _read_packet_executor_inputs,
     should_emit_executor_override_audit,
 )
-from agent_seat.skills_merge import normalize_caller_skill_ids
-
 from .handoff import (
     _mcp_packet_seats,
     _resolve_packet_file,
@@ -192,7 +191,7 @@ async def continue_handoff_admission(
     frontmatter_source_ref = validation.frontmatter_source_ref
 
     if handoff_contract == "implement":
-        await loop.run_in_executor(
+        gate_verdict = await loop.run_in_executor(
             None,
             partial(
                 require_implement_ready,
@@ -201,6 +200,8 @@ async def continue_handoff_admission(
                 cortex=reader,
             ),
         )
+        if gate_verdict is not None and gate_verdict.warnings:
+            warnings[:0] = list(gate_verdict.warnings)
 
     publish(
         FrontierHandoffRequested(

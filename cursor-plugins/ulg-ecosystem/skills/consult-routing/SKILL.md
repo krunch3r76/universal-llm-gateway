@@ -610,8 +610,10 @@ seeding ladder, overhaul, `authority_fork`: L3 annex § spine extensions.
 |---|---|
 | `mechanical` | immediate |
 | `judgment_required` | full stack below |
-| `recon_pending` | blocked |
+| `recon_pending` | blocked unless the implement_ready pin is valid; then admitted with warning `implement_gate_skipped_recon` |
 | other | `implement_triage_unknown` |
+
+A valid pin also stands in for a missing consult provenance record or a missing requested skeptic pass, each with its own warning (ruling 2026-12-07).
 
 **judgment_required:** `implement_ready` + `spec_sha256`; populated `files_expected` + `acceptance_criteria`.
 **skeptic:** `skeptic_ratified` cites bus turn + `spec_sha256` + `FILE_EVIDENCE_PATHS:` in turn body.
