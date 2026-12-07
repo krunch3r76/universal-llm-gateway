@@ -49,7 +49,7 @@ MCP server container
     ↓  HTTP POST /fetch
 web-fetcher service on Jupiter  (port 8765, FastAPI, libs/web_fetcher/)
     ↓  CDP  BROWSER_CDP_URL=http://127.0.0.1:9360
-Chrome on Jupiter  (DISPLAY=:2 fleet, :3 messages/ess/doordash/calendar/uber — Xvfb-backed)
+Chrome on Jupiter  (general-web lane, DISPLAY=:3; other lanes :2 fleet, :3 messages/ess/doordash/calendar/uber — Xvfb-backed)
 ```
 
 ```
@@ -59,7 +59,7 @@ MCP server container
     ↓  HTTP POST /project-ask/submit
 cdp-ask satellite on Jupiter  (port 8770, FastAPI, libs/cdp_ask/)
     ↓  CDP via claude_bundles registry pool
-Chrome on Jupiter  (same :9222 session as browse)
+Chrome on Jupiter  (fleet :9222 / ask-lane pool — not browse/general-web :9360)
     ↓  harvest archive → cortex://… under CORTEX_FILES_ROOT
 ```
 
@@ -99,7 +99,8 @@ Expected when healthy:
 - cdp-ask: `{"status":"ok","harvest_root":"/mnt/torus/mcp-data/files","harvest_root_ok":true}`
 
 > **Note**: `cdp_url_configured: true` only means `BROWSER_CDP_URL` env var is
-> set — it does NOT confirm Chrome is running. Always probe port 9222 directly.
+> set — it does NOT confirm Chrome is running. Always probe port 9360 directly
+> (general-web, the web-fetcher CDP target).
 
 ---
 
