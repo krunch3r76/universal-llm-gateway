@@ -28,6 +28,7 @@ _THREAD_COMPRESSION_TYPES = frozenset({"thread_compression"})
 _OBSERVATION_TYPES = frozenset(
     {"agent_observation", "direct_observation", "user_statement"}
 )
+_STATEMENT_RELAXED_DATE_TYPES = frozenset({"user_statement", "commitment"})
 
 # Taxonomy surfaced in 422 bodies so failed writes carry the full valid set
 # + per-type co-requirements inline. Symmetric with /edges 422 valid_types.
@@ -142,16 +143,26 @@ def _parse_assertion_calendar_date(raw: str) -> date | None:
 
 
 def _claim_observed_date_mismatch(
-    valid_from: str | None, observed_at: str | None
+    valid_from: str | None,
+    observed_at: str | None,
+    derivation_type: str | None = None,
 ) -> bool:
-    """True when claim date (valid_from) is >1 calendar day from observed_at."""
+    """True when valid_from and observed_at calendar dates exceed allowed slack.
+
+    user_statement and commitment allow any gap where valid_from is on or before
+    observed_at so late-recorded rulings keep the true claim date; other types
+    reject a symmetric >1 calendar day skew in either direction.
+    """
     if not _has_valid_from(valid_from) or not observed_at:
         return False
     claim_date = _parse_assertion_calendar_date(valid_from)
     observed_date = _parse_assertion_calendar_date(observed_at)
     if claim_date is None or observed_date is None:
         return False
-    return abs((observed_date - claim_date).days) > 1
+    claim_minus_observed_days = (claim_date - observed_date).days
+    if derivation_type in _STATEMENT_RELAXED_DATE_TYPES:
+        return claim_minus_observed_days > 1
+    return abs(claim_minus_observed_days) > 1
 
 
 def _valid_from_unknown_reason(attributes: dict[str, object] | None) -> str | None:
@@ -341,14 +352,23 @@ def validate_assertion(body: AssertionCreate) -> ValidationResult:
             )
         )
 
-    if _claim_observed_date_mismatch(body.valid_from, body.observed_at):
+    if _claim_observed_date_mismatch(
+        body.valid_from, body.observed_at, body.derivation_type
+    ):
+        if body.derivation_type in _STATEMENT_RELAXED_DATE_TYPES:
+            date_message = (
+                "valid_from is >1 calendar day after observed_at — "
+                "a statement cannot be recorded before it is made"
+            )
+        else:
+            date_message = (
+                "observed_at is >1 calendar day from valid_from — "
+                "align claim date with when the fact was observed or recorded"
+            )
         result.hard_reject.append(
             ValidationDiagnostic(
                 field="observed_at",
-                message=(
-                    "observed_at is >1 calendar day from valid_from — "
-                    "align claim date with when the fact was observed or recorded"
-                ),
+                message=date_message,
             )
         )
 
