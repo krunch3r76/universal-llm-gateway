@@ -787,12 +787,13 @@ def test_read_back_false_skips_probe(
     assert out["evidence"]["read_back"] is None
 
 
-def test_probe_non_ok_step_is_carried_in_evidence(tmp_path: Path) -> None:
+def test_mismatch_basis_is_confirm_step_and_probe_step_is_null(tmp_path: Path) -> None:
     log, ev = _turn_sent_via_log(
         tmp_path,
         append=(_SESSION, _GEN_NEW, _MODEL_INTERLOPER),
         post_turn_id=_GEN_NEW,
     )
+    log.write_text("noise only\n", encoding="utf-8")
     out = send_with_model(
         _SESSION,
         _MSG,
