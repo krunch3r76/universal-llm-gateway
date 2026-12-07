@@ -284,6 +284,59 @@ def test_gate1_unknown_triage() -> None:
 
 
 @pytest.mark.offline
+def test_gate1_recon_pending_no_pin_refused_without_crash() -> None:
+    args = make(density_triage="recon_pending", implement_ready_assertion_id=None)
+    verdict = evaluate_implement_ready(**args)
+    report = preflight_implement_ready(**args)
+    assert report.admitted is False
+    assert report.first_failure["code"] == "implement_blocked_recon_pending"
+    assert [g.gate for g in report.gates] == list(range(15))
+    parity(verdict=verdict, preflight_report=report)
+
+
+@pytest.mark.offline
+def test_gate1_recon_pending_inactive_pin_refused_without_crash() -> None:
+    assertion = {**BASE["assertion"], "superseded_by": 99}
+    args = make(density_triage="recon_pending", assertion=assertion)
+    verdict = evaluate_implement_ready(**args)
+    report = preflight_implement_ready(**args)
+    assert report.admitted is False
+    assert report.first_failure["code"] == "implement_blocked_recon_pending"
+    assert [g.gate for g in report.gates] == list(range(15))
+    parity(verdict=verdict, preflight_report=report)
+
+
+@pytest.mark.offline
+def test_gate1_recon_pending_drifted_spec_refused_without_crash() -> None:
+    assertion = {
+        **BASE["assertion"],
+        "evidence_uris": ["tasks/specs/test-slug.md"],
+    }
+    args = make(
+        density_triage="recon_pending",
+        assertion=assertion,
+        dense_spec_text=SPEC_TEXT_VALID,
+    )
+    verdict = evaluate_implement_ready(**args)
+    report = preflight_implement_ready(**args)
+    assert report.admitted is False
+    assert report.first_failure["code"] == "implement_blocked_recon_pending"
+    assert [g.gate for g in report.gates] == list(range(15))
+    parity(verdict=verdict, preflight_report=report)
+
+
+@pytest.mark.offline
+def test_recon_pending_authoring_mode_refused_no_skip_warnings() -> None:
+    report = preflight_implement_ready(
+        **make(density_triage="recon_pending", authoring_mode=True)
+    )
+    assert report.admitted is False
+    assert report.gates[1].status == GateStatus.FAILED
+    assert report.gates[1].code == "implement_blocked_recon_pending"
+    assert report.warnings == []
+
+
+@pytest.mark.offline
 def test_gate1_recon_pending_without_valid_pin() -> None:
     args = make(density_triage="recon_pending")
     verdict = evaluate_implement_ready(**args)
@@ -475,6 +528,24 @@ def test_gate13_skeptic_pass_missing_when_gates_2_12_fail() -> None:
     assert gate13.status == GateStatus.FAILED
     assert gate13.code == "skeptic_pass_missing"
     assert "Unmet subcondition" not in (gate13.reason or "")
+
+
+@pytest.mark.offline
+def test_retired_refusal_texts_kept_when_gates_2_12_fail() -> None:
+    args = make(files_expected=[], check_requested=True)
+    report = preflight_implement_ready(**args)
+    g13 = report.gates[13]
+    assert g13.code == "skeptic_pass_missing"
+    for s in (
+        "check_requested=true",
+        "spec_sha256",
+        "gate6_ratification_uri",
+        "recon_waived",
+    ):
+        assert s in (g13.reason or "")
+    g14 = report.gates[14]
+    assert g14.code == "implement_consult_provenance_missing"
+    assert "todo-keyed" in (g14.reason or "")
 
 
 @pytest.mark.offline

@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from implement_admission.implement_ready import ImplementReadyVerdict
 from implement_admission.preflight import DecisionNotAssertedError
 
 from systems.frontier_consult.admission import FrontierEndpointError
@@ -14,6 +15,33 @@ from systems.frontier_consult.generate_wrap import (
     prepare_implement_packet,
 )
 from systems.frontier_consult.implement_admission_bridge import BridgeResult
+
+
+@pytest.mark.offline
+def test_prepare_implement_packet_prepends_gate_warnings_on_caller_packet(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    gate_warn = "implement_gate_skipped_recon: x"
+
+    def _gate(**_kwargs: object) -> ImplementReadyVerdict:
+        return ImplementReadyVerdict(admitted=True, warnings=(gate_warn,))
+
+    monkeypatch.setattr(
+        "systems.frontier_consult.generate_wrap.require_implement_ready", _gate
+    )
+
+    result = prepare_implement_packet(
+        request_id="req-warn",
+        source_ref="todo:some-slug",
+        packet_path="tmp/reviews/packet.md",
+        caller_agent=None,
+        cortex=MagicMock(),
+        workspaces_root=tmp_path,
+    )
+
+    assert result.warnings[0] == gate_warn
+    assert result.packet_path == "tmp/reviews/packet.md"
 
 
 @pytest.mark.offline

@@ -335,6 +335,12 @@ def preflight_implement_ready(
 
     if triage == JUDGMENT_REQUIRED:
         _pass(1, "triage_known")
+    else:
+        # recon_pending: placeholder keeps gates[i] aligned with gate i for the
+        # index lookups at gates 7 and 10; replaced in place after gate 12.
+        gates.append(
+            GateReport(gate=1, name="triage_known", status=GateStatus.PASSED)
+        )
 
     if authoring_mode:
         _na(2, "assertion_pin_present")
@@ -583,8 +589,8 @@ def preflight_implement_ready(
     else:
         _pass(12, "acceptance_criteria_distilled")
 
-    gates_2_12_passed = not any(
-        g.gate in range(2, 13) and g.status == GateStatus.FAILED for g in gates
+    gates_2_12_passed = not authoring_mode and all(
+        g.status == GateStatus.PASSED for g in gates if 2 <= g.gate <= 12
     )
 
     if recon_pending:
@@ -600,31 +606,25 @@ def preflight_implement_ready(
                 assertion_id=aid,
                 spec_hash_uri=dense_spec_hash_uri(dense_spec_text),
             )
-            gates.insert(
-                1,
-                GateReport(
-                    gate=1,
-                    name="triage_known",
-                    status=GateStatus.SKIPPED,
-                    code=WARN_SKIPPED_RECON,
-                    reason=recon_warn,
-                ),
+            gates[1] = GateReport(
+                gate=1,
+                name="triage_known",
+                status=GateStatus.SKIPPED,
+                code=WARN_SKIPPED_RECON,
+                reason=recon_warn,
             )
             warnings.append(recon_warn)
         else:
-            gates.insert(
-                1,
-                GateReport(
-                    gate=1,
-                    name="triage_known",
-                    status=GateStatus.FAILED,
-                    code=recon_code,
-                    reason=recon_reason,
-                ),
+            gates[1] = GateReport(
+                gate=1,
+                name="triage_known",
+                status=GateStatus.FAILED,
+                code=recon_code,
+                reason=recon_reason,
             )
             first_failure = {"code": recon_code, "reason": recon_reason}
 
-    gate1_ok = len(gates) > 1 and gates[1].status in (
+    gate1_ok = recon_pending or gates[1].status in (
         GateStatus.PASSED,
         GateStatus.SKIPPED,
     )
