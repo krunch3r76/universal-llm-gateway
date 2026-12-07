@@ -104,7 +104,7 @@ For API/pipeline multi-turn runs with verbatim file artifacts and referential ro
 For `judgment_required` todos:
 - `implement_ready_preflight.admitted=true` ≠ implement authority.
 - `implement_ready` assertion must be authored by a reasoning-tier seat at Gate-2 densify close, not by mechanical/recon seat that set `density_triage` or drafted spec.
-- Before self-stamping `implement_ready`, authoring implement packet, or moving recon→implement: load `consult-routing` §Densify lane → Implement-authority boundary.
+- Before self-stamping `implement_ready`, authoring implement packet, or moving recon→implement: load `consult-routing` §Densify lane — Gate-2 close.
 - A reasoning-tier seat that performed recon may author `implement_ready` only after explicit Gate-2 densify close.
 
 ### Minimum seed floor
