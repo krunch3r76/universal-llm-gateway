@@ -1,5 +1,5 @@
 ---
-description: On cortex_brief or a continuity brief, or when orienting to the Cursor IDE environment. Always-apply so cold Glass hop seats (`:8` / `orion-node` / `jupiter`) get the CDP host map + Shell-over-Terminal proof bind without AGENTS/orient.
+description: On cortex_brief or a continuity brief, or when orienting to the Cursor IDE environment. Always-apply so cold Molten hop seats (`:8` / `orion-node` / `jupiter`) get the CDP host map + Shell-over-Terminal proof bind without AGENTS/orient.
 alwaysApply: true
 rule_category: session
 apply_tier: required_gate
@@ -18,7 +18,7 @@ trigger_match_terms:
 ---
 # Cursor IDE environment — kernel
 
-Full briefing (affordances, paths, tool surface, Glass internals, UDS table, topology): `cursor-environment-briefing_ws.mdc`; `orient ∨ cortex_brief ∨ continuity brief ⇒ load(it)`. Canonical: `cortex://agent-identity/cursor-environment.md`; `edit(briefing) ⇒ write(canonical) ≺ mirror(briefing rule)`, ¬ either rule alone.
+Full briefing (affordances, paths, tool surface, Molten/CDP internals, UDS table, topology): `cursor-environment-briefing_ws.mdc`; `orient ∨ cortex_brief ∨ continuity brief ⇒ load(it)`. Canonical: `cortex://agent-identity/cursor-environment.md`; `edit(briefing) ⇒ write(canonical) ≺ mirror(briefing rule)`, ¬ either rule alone.
 
 ## Gates
 
@@ -27,15 +27,15 @@ Full briefing (affordances, paths, tool surface, Glass internals, UDS table, top
 - Manage TUI (tmux `0:0`): `¬confirmed(pane shows manage) ⇒ ¬send-keys`; `busy(charter tick ∨ fleet deploy) ⇒ ¬quit` unless the operator asks; lifecycle ∧ socket status ⇒ MCP `manage(...)`, ¬ shell `test -S` (authority: `core_ws.mdc`).
 - `conflict(rule) ⇒ surface ∧ ¬silently violate`. Venv: `python-universal-venv_ulg`. `tmp/` ∧ Event-Service-first: `core_ws.mdc`. Share-URI map ∧ write policy: `share-uri-local-map_ulg`. Restart never skipped for Cowork attach: `restart-drain-discipline`. Operator VNC/SSH wiring stays local: `personal-workflow-local-tracking_ulg`. Logging ⇒ `universal_logging.get_logger(...)`, ¬ stdlib `logging`.
 
-## Glass (CDP on io)
+## Molten hosts (CDP on io)
 
 | Environment | `gui_host` | CDP on io | Use |
 |---|---|---|---|
-| :8 Xvfb | `:8` / `display="8"` | `http://127.0.0.1:9338` | headless, on `io` |
+| :8 Xvfb | `:8` / `display="8"` | `http://127.0.0.1:9338` | headless Molten desk on `io` |
 | orion-node | `orion-node` | `http://127.0.0.1:19338` | attended (local 19338) |
 | jupiter | `jupiter` | `http://127.0.0.1:19339` | attended COSMIC (local 19338 → hub 19339) |
 
 - Which window: `gui_host` ∨ bus `/endpoint-subscriptions` `display` ∨ the CDP port your tools target.
-- MCP `cursor_bridge` ops `spawn_tab` · `wake_tab` · `rename_tab` · `prune_sidebar` take `gui_host ∈ {":8" (default), "orion-node", "jupiter"}`. Wake = composer services, ¬ `Input.*` keystrokes. Molten Cursor surface (incl. `:8`): background mint/hop invariant in `molten-background-tab_ws.mdc` — native `createAgent`/`sendMessage`, ¬ unattended `spawn_tab`.
+- MCP `cursor_bridge` ops `spawn_tab` · `wake_tab` · `rename_tab` · `prune_sidebar` take `gui_host ∈ {":8" (default), "orion-node", "jupiter"}`. Wake = composer services, ¬ `Input.*` keystrokes. Molten surface: background mint/hop invariant in `molten-background-tab_ws.mdc` — native `createAgent`/`sendMessage`, ¬ unattended `spawn_tab`.
 
-**Hook / exit-code proofs (BOUND — Glass hop lineage):** `proof ⇒ Shell tool`, ¬ `open_resource` / `command:` URI opening an IDE Terminal (`command:workbench.action.terminal.new`). Specimen (still true): orion-node Glass (CDP 19338) failed that path repeatedly; Shell returns exit code, stdout, stderr. Same bind for sibling Glass hosts proving hooks the same way. Process guidance only; ¬ changes BIND hook code. Root copy: `RULES.md`.
+**Hook / exit-code proofs (BOUND — Molten hop lineage):** `proof ⇒ Shell tool`, ¬ `open_resource` / `command:` URI opening an IDE Terminal (`command:workbench.action.terminal.new`). Specimen (still true): orion-node (CDP 19338) failed that path repeatedly; Shell returns exit code, stdout, stderr. Same bind for sibling Molten hosts proving hooks the same way. Process guidance only; ¬ changes BIND hook code. Root copy: `RULES.md`.

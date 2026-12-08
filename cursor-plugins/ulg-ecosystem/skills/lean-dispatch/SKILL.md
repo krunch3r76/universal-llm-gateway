@@ -55,16 +55,16 @@ Closeout harvest — sole recipe: `ladder` § **Selective reading of closeouts (
 
 `Cursor IDE tab ⇒ team_dispatch((seat="cursor-sdk" ∧ lane="B") ∨ anthropic/* ∨ cursor/* wire per § Duty → wire) ∧ ¬native Task (explore, generalPurpose, …)`. `Task`: noisy ∧ costly in tab context ∧ ¬GIW worktree isolation ∧ ¬harness injection ∧ ¬closeout sidecars; `team_dispatch` expands the pool. `native Task ⇐ operator-named (bugbot ∨ security-review ∨ cursor-guide ∨ browser-use) ∨ down(stargate ∨ giw)`.
 
-### Glass / Dispatch Desk tabs — no sub-agents (standing)
+### Molten / Dispatch Desk tabs — no sub-agents (standing)
 
-- `Glass tab (gui_host from cursor-environment_ws map) ∨ Dispatch Desk child tab ⇒ lean_dispatch posture ∧ ¬sub-agents`.
-- `¬sub-agents` := ¬ native `Task` / explore / generalPurpose / background workers / nested IDE agents (operator-named Task exceptions above do **not** lift this for Glass desk lanes).
+- `Molten tab (gui_host from cursor-environment_ws map) ∨ Dispatch Desk child tab ⇒ lean_dispatch posture ∧ ¬sub-agents`.
+- `¬sub-agents` := ¬ native `Task` / explore / generalPurpose / background workers / nested IDE agents (operator-named Task exceptions above do **not** lift this for Molten desk lanes).
 - `posture` := thin context · packet in / envelope out · ¬inherit parent transcript unless the packet passes it · heavy legs off-tab via `team_dispatch` (or Desk commission).
-- Specimen (still true): in-tab sub-agents confused desk tracking — bind holds for every Glass dispatched tab, including `orion-node`.
+- Specimen (still true): in-tab sub-agents confused desk tracking — bind holds for every Molten dispatched tab, including `orion-node`.
 
 **Closeout wake (standing).** `team_dispatch ⇒ wake subscription(that dispatch's closeout thread)` as part of the dispatch.
 
-### Glass Dispatch Desk — fresh-hop boot
+### Molten Dispatch Desk — fresh-hop boot
 
 Subscribe payload (both branches): `{agent:"cursor", thread_scope:<id>, surface:"cursor", display:<gui_host e.g. orion-node|:8|jupiter>, title:<short>, agent_id:<this-tab UUID>, bound_by:"desk-hop"}`. Departing seat unsubscribes hop/house tip wake(s) ≺ hop; successor subscribes on arrival (`skill:hop` § Wake subscription lifecycle). Desk owns the **review closeout wake** (Grok/`team_dispatch` review results arrive as wakes on the worker thread — desk must subscribe that thread as part of the review workflow). Both wake kinds are handoff lifecycle. Hop mint/focus path: `molten-background-tab_ws` + skill `hop`.
 
