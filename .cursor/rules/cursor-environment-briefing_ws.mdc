@@ -191,12 +191,13 @@ tokens) before falling back to JSONL estimates. `build_budget_block` raises
 summarization; `ide_context_hop_monitor` defers hops while `glass_status ==
 generating`.
 
-**Synthetic hook / exit-code proofs (BOUND — Orion Glass hop lineage):** Prefer
+**Synthetic hook / exit-code proofs (BOUND — Glass hop lineage):** Prefer
 the agent's **Shell tool** over `open_resource` / `command:` URI to open an IDE
-integrated Terminal (e.g. `command:workbench.action.terminal.new`). On
-**orion-node** Glass (CDP **19338**), that open path has failed repeatedly; Shell
-reliably returns exit code, stdout, and stderr. Process guidance only — does not
-change BIND hook code. Root copy: `RULES.md`.
+integrated Terminal (e.g. `command:workbench.action.terminal.new`). Specimen
+(still true): **orion-node** Glass (CDP **19338**) failed that path repeatedly;
+Shell returns exit code, stdout, and stderr. Same bind for sibling Glass hosts
+proving hooks the same way. Process guidance only — does not change BIND hook
+code. Root copy: `RULES.md`.
 
 Container note: `bus_watch_repo_root()` honors `PROJECT_ROOT=/data/project` so
 `mcp-server` and host share `tmp/watchers` on the mounted ULG checkout.
