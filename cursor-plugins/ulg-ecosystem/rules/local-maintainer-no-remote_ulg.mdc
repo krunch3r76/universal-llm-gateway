@@ -16,6 +16,8 @@ trigger_match_terms:
 
 Kernel lives in always-on `shared-checkout-worktree_ulg` (`¬push ∧ ¬pr`).
 
+`origin = backup / mirror only` · review close = local `@sha` + `git diff --stat <base>..HEAD` · ¬ GitHub PR as the review surface · land = local merge when told.
+
 **Invariant:** `sole_maintainer_local ⇒ ¬push ∧ ¬gh_pr ∧ ¬ask(pr)` unless the operator
 names that act ("push", "open a PR", `gh pr create`, "publish the branch").
 
@@ -25,5 +27,5 @@ names that act ("push", "open a PR", `gh pr create`, "publish the branch").
 | `gh pr create` / compare-URL as the review close | Local branch `@sha` + `git diff --stat <base>..HEAD` |
 | "Should I open a PR?" | Stop after the local review package |
 
-Commission briefs that say "feature branch + PR" do not override this — PR is optional
-only when the operator asks for it in this conversation.
+Commission briefs that say "feature branch + PR" or "post the request" do not override this —
+PR / push only when the operator asks for that act in this conversation.

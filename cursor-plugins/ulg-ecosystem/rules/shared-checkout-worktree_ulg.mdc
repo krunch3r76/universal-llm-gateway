@@ -8,6 +8,8 @@ apply_tier: required_gate
 
 **Invariant:** `shared_attended_checkout ⇒ branch ∈ {master, current_unchanged}` · `needs(feature_branch ∨ review_branch ∨ land_isolate) ⇒ git worktree add (clean)` · `¬git checkout(other_branch) on the shared tree` · `sole_maintainer_local ⇒ ¬push ∧ ¬pr` unless the operator names push / PR / publish · `forward_only ⇒ ¬move(shared_branch, backward)`.
 
+`origin = backup / mirror only` · review close = local `@sha` + `git diff --stat <base>..HEAD` · ¬ GitHub PR as the review surface · land = local merge when told.
+
 Switching the shared tip for side work steals it from peer WIP; `¬stash` to free the tip. `"submit for review" ⇒ local branch ∧ git diff --stat <base>..HEAD` (local `@sha` + diffstat; land when told), ¬ `git push` ∧ ¬ `gh pr create`.
 
 ## Detents
