@@ -5751,6 +5751,90 @@ tools:
   endpoint_visibility:
   - life
   - code
+- canonical_name: chat_session_code_project_preflight
+  domain: chat_session
+  operation: code_project_preflight
+  dispatcher_call_shape:
+    tool: chat_session
+    dispatch_key: op
+    dispatch_value: code_project_preflight
+  flat_call_shape:
+    tool: chat_session_code_project_preflight
+    substrate_qualified: user-vortex__chat_session_code_project_preflight
+  fol_descriptor: "Read-only grant-gated claude.ai/code/project preflight before submit.\n"
+  json_schema:
+    type: object
+    properties:
+      op:
+        type: string
+        enum:
+        - code_project_preflight
+      url:
+        type: string
+      grant:
+        type: string
+    required:
+    - op
+    - url
+  mandate_safety: read_only
+  seat_visibility:
+  - mcp
+  skill_uri: agent_skill:web-automation-discipline
+  cache_priority: on_demand
+  introduced: '2026-12-08'
+  endpoint_visibility:
+  - life
+  - code
+- canonical_name: chat_session_code_project_submit
+  domain: chat_session
+  operation: code_project_submit
+  dispatcher_call_shape:
+    tool: chat_session
+    dispatch_key: op
+    dispatch_value: code_project_submit
+  flat_call_shape:
+    tool: chat_session_code_project_submit
+    substrate_qualified: user-vortex__chat_session_code_project_submit
+  fol_descriptor: "Grant-gated claude.ai/code/project submit with preflight binding.\n"
+  json_schema:
+    type: object
+    properties:
+      op:
+        type: string
+        enum:
+        - code_project_submit
+      url:
+        type: string
+      grant:
+        type: string
+      target_id:
+        type: string
+      model_aria:
+        type: string
+      draft_sha256:
+        type: string
+      payload:
+        type: string
+      payload_sha256:
+        type: string
+    required:
+    - op
+    - url
+    - grant
+    - target_id
+    - model_aria
+    - draft_sha256
+    - payload
+    - payload_sha256
+  mandate_safety: write
+  seat_visibility:
+  - mcp
+  skill_uri: agent_skill:web-automation-discipline
+  cache_priority: on_demand
+  introduced: '2026-12-08'
+  endpoint_visibility:
+  - life
+  - code
 - canonical_name: web_tab_read_status
   domain: web_tab_read
   operation: status

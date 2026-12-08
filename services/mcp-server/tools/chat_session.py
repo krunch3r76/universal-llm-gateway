@@ -1,6 +1,7 @@
 """MCP chat_session tool — thin httpx relay to Jupiter CDP-ask chat-session routes.
 
-Ops: harvest (read), probe (read), observe (read), paste (write). Product-chat URLs —
+Ops: harvest (read), probe (read), observe (read), paste (write),
+code_project_preflight (read), code_project_submit (write). Product-chat URLs —
 grok.com, claude.ai/chat, and claude.ai/code/project/chan_* (optional ?thread=cmsg_*;
 probe and observe only; harvest and paste refuse). No claude_bundles, web_chat_relay, or chat_harvest
 imports — relay only per [universal:mcp].
@@ -23,7 +24,14 @@ def register_chat_session_tool(mcp: FastMCP) -> None:
 
     @mcp.tool(title="Chat Session")
     def chat_session(
-        op: Literal["harvest", "probe", "observe", "paste"],
+        op: Literal[
+            "harvest",
+            "probe",
+            "observe",
+            "paste",
+            "code_project_preflight",
+            "code_project_submit",
+        ],
         url: str | None = None,
         site: Literal["grok", "claude"] | None = None,
         metadata_only: bool = False,
@@ -40,6 +48,12 @@ def register_chat_session_tool(mcp: FastMCP) -> None:
         match_terms: list[str] | None = None,
         max_nodes: int | None = None,
         open_on_demand: bool | None = None,
+        target_id: str | None = None,
+        model_aria: str | None = None,
+        draft_sha256: str | None = None,
+        payload: str | None = None,
+        payload_sha256: str | None = None,
+        operation_id: str | None = None,
     ) -> dict[str, Any]:
         """Product-chat harvest, metadata probe, DOM observe, and grant-gated paste.
 
@@ -103,6 +117,40 @@ def register_chat_session_tool(mcp: FastMCP) -> None:
                 if v is not None and v != ""
             }
             return _relay("POST", "/v1/chat-session/observe", json_body=body)
+
+        if op == "code_project_preflight":
+            body = {
+                k: v
+                for k, v in {
+                    "url": url,
+                    "grant": grant,
+                    "cdp_url": cdp_url,
+                }.items()
+                if v is not None and v != ""
+            }
+            return _relay(
+                "POST", "/v1/chat-session/code-project/preflight", json_body=body
+            )
+
+        if op == "code_project_submit":
+            body = {
+                k: v
+                for k, v in {
+                    "url": url,
+                    "grant": grant,
+                    "cdp_url": cdp_url,
+                    "target_id": target_id,
+                    "model_aria": model_aria,
+                    "draft_sha256": draft_sha256,
+                    "payload": payload,
+                    "payload_sha256": payload_sha256,
+                    "operation_id": operation_id,
+                }.items()
+                if v is not None and v != ""
+            }
+            return _relay(
+                "POST", "/v1/chat-session/code-project/submit", json_body=body
+            )
 
         body = {
             k: v
