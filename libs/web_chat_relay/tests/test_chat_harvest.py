@@ -970,8 +970,49 @@ async def test_probe_claude_code_project_unreachable(
         )
         assert result.outcome == "unreachable"
         assert result.tab_present is None
+        dumped = result.model_dump(exclude_none=True)
+        assert dumped["code"] == "unreachable"
+        for key in (
+            "turn_count",
+            "message_count",
+            "messages",
+            "streaming",
+            "truncated",
+        ):
+            assert key not in dumped
     finally:
         set_open_connection(None)
+
+
+@pytest.mark.asyncio
+async def test_probe_claude_code_project_ambiguous(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from cdp_ask.chat_session_harvest import execute_probe
+    from cdp_ask.chat_session_models import ChatHarvestRequest
+
+    class _FakeReadonlyCDP:
+        def __init__(self, _base: str) -> None:
+            pass
+
+        def list_page_targets(self) -> list[dict[str, str]]:
+            return [
+                {"type": "page", "id": "a", "url": PROJECT_URL, "title": "one"},
+                {"type": "page", "id": "b", "url": PROJECT_URL, "title": "two"},
+            ]
+
+    monkeypatch.setattr(
+        "cdp_ask.chat_session_harvest.ReadonlyCDP",
+        _FakeReadonlyCDP,
+    )
+    result = await execute_probe(
+        ChatHarvestRequest(url=PROJECT_URL, cdp_url="http://127.0.0.1:9343")
+    )
+    assert result.outcome == "refused"
+    assert result.code == "ambiguous"
+    assert result.binding is not None
+    assert result.binding["house"]["display"] == ":13"
+    assert len(result.binding["tabs"]) == 2
 
 
 @pytest.mark.asyncio
@@ -1034,10 +1075,10 @@ async def test_paste_claude_code_project_refuses_before_grant(
 async def test_observe_claude_code_project_composite_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """READY_BUDGET_S=10 may wait on project pages with no chat-turn selectors.
+    """Project observe stays on the read-only reader and keeps the composite id.
 
-    The ``_emit_observed`` patch is the primary guard; ``libs/conftest.py:16-36``
-    ``EVENTS_INGEST_SOCK`` pinning is a second guard, not what this test asserts.
+    Generic DOM observation would wait on chat-turn selectors and can open a
+    tab. This path must not enter it.
     """
     from cdp_ask.chat_session_observe import execute_observe
     from chat_harvest.dom_observation_request import ChatObserveRequest
@@ -1045,32 +1086,48 @@ async def test_observe_claude_code_project_composite_id(
     captured: dict[str, object] = {}
     emit_calls: list[dict[str, object]] = []
 
-    def _fake_run(**kwargs: object) -> dict[str, object]:
-        captured.update(kwargs)
-        return {"outcome": "observed", "observation": {"looked": True}}
+    def _fake_read(classified: object, cdp_url: str) -> dict[str, object]:
+        captured["conversation_id"] = classified.conversation_id
+        captured["url"] = classified.url
+        captured["cdp_url"] = cdp_url
+        return {
+            "outcome": "observed",
+            "conversation_id": classified.conversation_id,
+            "opened_on_demand": False,
+            "observation": {"looked": True, "counts": {"returned": 0}},
+        }
+
+    def _generic(**_kwargs: object) -> dict[str, object]:
+        raise AssertionError("generic observation must not run")
 
     def _record_emit(result: dict[str, object]) -> None:
         emit_calls.append(dict(result))
 
     monkeypatch.setattr(
+        "cdp_ask.code_project_read.read_code_project",
+        _fake_read,
+    )
+    monkeypatch.setattr(
         "cdp_ask.chat_session_observe.run_dom_observation",
-        _fake_run,
+        _generic,
     )
     monkeypatch.setattr(
         "cdp_ask.chat_session_observe._emit_observed",
         _record_emit,
     )
     url = "https://claude.ai/code/project/chan_abc?thread=cmsg_x&extra=1"
-    await execute_observe(
+    result, refuse = await execute_observe(
         ChatObserveRequest(
             url=url,
             match_terms=["zz"],
-            open_on_demand=False,
+            open_on_demand=True,
         )
     )
+    assert refuse is None
+    assert result is not None
+    assert result["opened_on_demand"] is False
     assert captured["conversation_id"] == "chan_abc/cmsg_x"
-    assert captured["scope"] == "conversation:chan_abc/cmsg_x"
-    assert captured["chat_url"] == THREAD_PROJECT_URL
+    assert captured["url"] == THREAD_PROJECT_URL
     assert len(emit_calls) == 1
     assert emit_calls[0]["conversation_id"] == "chan_abc/cmsg_x"
 

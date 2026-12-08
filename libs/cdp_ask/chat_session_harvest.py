@@ -13,7 +13,7 @@ from chat_harvest.models import (
     classify_chat_url,
     claude_code_project_key,
 )
-from chat_harvest.readonly_cdp import ReadonlyCDP
+from chat_harvest.readonly_cdp import ReadonlyCDP, bridge_dial_url
 from web_chat_relay.grok_session import DEFAULT_CDP_URL
 
 from cdp_ask.chat_session_events import emit, mcp_chat_session_harvested
@@ -45,6 +45,46 @@ def _should_emit_harvested(
     return not req.metadata_only or response.opened_on_demand
 
 
+def _probe_binding(
+    requested_cdp_url: str,
+    *,
+    tab: dict | None,
+    tabs: list[dict] | None = None,
+) -> dict:
+    import socket
+
+    row = tab or {}
+    recorded = {
+        "id": row.get("id") or row.get("targetId"),
+        "title": row.get("title"),
+        "url": row.get("url"),
+    }
+    binding: dict = {
+        "requested_cdp_url": requested_cdp_url,
+        "dial_cdp_url": bridge_dial_url(requested_cdp_url),
+        "execution_hostname": socket.gethostname(),
+        "tab": {k: v for k, v in recorded.items() if v},
+    }
+    if tabs:
+        binding["tabs"] = [
+            {
+                "id": item.get("id") or item.get("targetId"),
+                "title": item.get("title"),
+                "url": item.get("url"),
+            }
+            for item in tabs
+        ]
+    if requested_cdp_url.endswith(":9343"):
+        binding["house"] = {
+            "display": ":13",
+            "profile": "~/.gateway/claude-ai-io",
+            "unit": "io-agent-claude.service",
+            "basis": "configured",
+            "source": "config/web_tab/houses.yaml anthropic_console",
+        }
+    return binding
+
+
 async def _probe_claude_code_project(
     classified: ClassifyOk,
     cdp_url: str,
@@ -71,16 +111,45 @@ async def _probe_claude_code_project(
             code="unreachable",
             reason=str(exc),
             tab_present=None,
+            binding=_probe_binding(validated, tab=None),
         )
     key = (classified.project_id, classified.thread_id)
-    present = any(claude_code_project_key(t.get("url") or "") == key for t in targets)
-    if present:
+    matches = [t for t in targets if claude_code_project_key(t.get("url") or "") == key]
+    if len(matches) > 1:
+        return ChatHarvestResponse(
+            outcome="refused",
+            site=classified.site,
+            conversation_id=classified.conversation_id,
+            url=classified.url,
+            code="ambiguous",
+            reason="more than one matching claude.ai/code/project tab",
+            tab_present=True,
+            binding=_probe_binding(validated, tab=None, tabs=matches),
+        )
+    if len(matches) == 1:
         return ChatHarvestResponse(
             outcome="harvested",
             site=classified.site,
             conversation_id=classified.conversation_id,
             url=classified.url,
             tab_present=True,
+            binding=_probe_binding(validated, tab=matches[0]),
+        )
+    login = [
+        t
+        for t in targets
+        if "/login" in (t.get("url") or "") and "claude.ai" in (t.get("url") or "")
+    ]
+    if login:
+        return ChatHarvestResponse(
+            outcome="unauthenticated",
+            site=classified.site,
+            conversation_id=classified.conversation_id,
+            url=classified.url,
+            code="unauthenticated",
+            reason="claude.ai login page is open and the project tab is not",
+            tab_present=False,
+            binding=_probe_binding(validated, tab=login[0]),
         )
     return ChatHarvestResponse(
         outcome="no_tab",
@@ -90,6 +159,7 @@ async def _probe_claude_code_project(
         code="no_tab",
         reason="no matching claude.ai/code/project tab",
         tab_present=False,
+        binding=_probe_binding(validated, tab=None),
     )
 
 

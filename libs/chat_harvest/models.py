@@ -80,6 +80,25 @@ class ChatHarvestResponse(BaseModel):
     code: str | None = None
     reason: str | None = None
     opened_on_demand: bool = False
+    binding: dict[str, Any] | None = None
+
+    def model_dump(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        data = super().model_dump(*args, **kwargs)
+        # An unreachable dial did not observe a conversation. Default zeros
+        # would read as an empty transcript.
+        identity_only = (
+            self.binding is not None and self.turn_count == 0 and not self.messages
+        )
+        if self.outcome == "unreachable" or identity_only:
+            for key in (
+                "turn_count",
+                "message_count",
+                "messages",
+                "streaming",
+                "truncated",
+            ):
+                data.pop(key, None)
+        return data
 
 
 class ChatPasteRequest(BaseModel):

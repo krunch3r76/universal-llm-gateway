@@ -64,7 +64,9 @@ def _refused_body(
     }
 
 
-async def execute_observe(req: ChatObserveRequest) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+async def execute_observe(
+    req: ChatObserveRequest,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Return (200 body, None) or (None, 409/refuse envelope)."""
     classified = classify_chat_url(req.url, site=req.site)
     if isinstance(classified, ClassifyRefuse):
@@ -83,6 +85,18 @@ async def execute_observe(req: ChatObserveRequest) -> tuple[dict[str, Any] | Non
         ), None
 
     assert isinstance(classified, ClassifyOk)
+    if classified.url_kind == "claude_code_project":
+        cdp_raw = (req.cdp_url or "").strip() or DEFAULT_CDP_URL
+        try:
+            cdp_url = validate_cdp_url(cdp_raw)
+        except InvalidCdpUrl:
+            return None, invalid_cdp_url_body()
+        from cdp_ask.code_project_read import read_code_project
+
+        result = await asyncio.to_thread(read_code_project, classified, cdp_url)
+        _emit_observed(result)
+        return result, None
+
     if classified.site == "grok":
         return _refused_body(
             code="unsupported_site",

@@ -38,6 +38,7 @@ _RESPONSE_FIELDS = [
     "alignment",
     "archive_sha256",
     "archive_uri",
+    "binding",
     "code",
     "conflict",
     "conversation_id",

@@ -89,9 +89,7 @@ def test_chat_session_module_has_no_forbidden_imports() -> None:
     )
 
 
-PROBE_BRANCH_SHA = (
-    "0fa031161473c7f2e85358471af826e85bc9dba4a88cba2383912d2af625a826"
-)
+PROBE_BRANCH_SHA = "392cefea91c268a9ff95298409f747c786f68a917dfaeadc156d2136353cfb55"
 
 
 def test_probe_branch_frozen() -> None:
@@ -109,7 +107,13 @@ def test_probe_branch_frozen() -> None:
 def test_probe_relay_body_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
     recorded: list[tuple[str, dict[str, object]]] = []
 
-    def _relay(method: str, path: str, *, json_body: dict[str, object] | None = None, **_k: object):
+    def _relay(
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, object] | None = None,
+        **_k: object,
+    ):
         recorded.append((path, dict(json_body or {})))
         return {"outcome": "harvested"}
 
@@ -132,7 +136,13 @@ def test_probe_relay_body_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_observe_relay_body(monkeypatch: pytest.MonkeyPatch) -> None:
     recorded: list[tuple[str, dict[str, object]]] = []
 
-    def _relay(method: str, path: str, *, json_body: dict[str, object] | None = None, **_k: object):
+    def _relay(
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, object] | None = None,
+        **_k: object,
+    ):
         recorded.append((path, dict(json_body or {})))
         return {"outcome": "observed"}
 
@@ -156,7 +166,13 @@ def test_observe_relay_body(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_observe_forwards_open_on_demand_false(monkeypatch: pytest.MonkeyPatch) -> None:
     recorded: list[dict[str, object]] = []
 
-    def _relay(method: str, path: str, *, json_body: dict[str, object] | None = None, **_k: object):
+    def _relay(
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, object] | None = None,
+        **_k: object,
+    ):
         recorded.append(dict(json_body or {}))
         return {"outcome": "observed"}
 

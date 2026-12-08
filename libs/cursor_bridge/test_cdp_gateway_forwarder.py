@@ -115,6 +115,9 @@ def test_off_bridge_probe_does_not_open_cdp_ports(
     assert container_cdp_origin("http://127.0.0.1:9340", addresses=host) == (
         "http://127.0.0.1:9340"
     )
+    assert container_cdp_origin("http://127.0.0.1:9343", addresses=host) == (
+        "http://127.0.0.1:9343"
+    )
     assert container_cdp_origin("http://127.0.0.1:9344", addresses=host) == (
         "http://127.0.0.1:9344"
     )
@@ -122,6 +125,7 @@ def test_off_bridge_probe_does_not_open_cdp_ports(
         ("172.18.0.1", 9338),
         ("172.18.0.1", 9339),
         ("172.18.0.1", 9340),
+        ("172.18.0.1", 9343),
         ("172.18.0.1", 9344),
         ("172.18.0.1", 19338),
         ("172.18.0.1", 19339),
@@ -135,9 +139,7 @@ def test_off_bridge_probe_does_not_open_cdp_ports(
     assert normalize_target("orion-node", "cursor")["origin"] == (
         "http://127.0.0.1:19338"
     )
-    assert normalize_target("jupiter", "cursor")["origin"] == (
-        "http://127.0.0.1:19339"
-    )
+    assert normalize_target("jupiter", "cursor")["origin"] == ("http://127.0.0.1:19339")
     assert cdp_origin_for_gui_host(":8") == "http://127.0.0.1:9338"
 
 
@@ -175,6 +177,7 @@ def test_bridge_client_rewrites_grok_display_fourteen_cdp(
         "cursor_bridge.cdp_gateway_forwarder.local_ipv4_addresses",
         lambda: frozenset({"172.18.0.5"}),
     )
+    assert container_cdp_origin("http://127.0.0.1:9343") == "http://172.18.0.1:9343"
     assert container_cdp_origin("http://127.0.0.1:9344") == "http://172.18.0.1:9344"
     out = normalize_target("14", "grok")
     assert out["ok"] is True
@@ -208,6 +211,7 @@ def test_open_listeners_binds_gateway_only() -> None:
         ("172.18.0.1", 9338),
         ("172.18.0.1", 9339),
         ("172.18.0.1", 9340),
+        ("172.18.0.1", 9343),
         ("172.18.0.1", 9344),
         ("172.18.0.1", 19338),
         ("172.18.0.1", 19339),
@@ -227,7 +231,7 @@ def test_bind_failure_on_one_port_keeps_other_listeners() -> None:
         return sock
 
     listeners = open_listeners(frozenset({"172.18.0.1"}), socket_factory=factory)
-    assert len(created) == 6
+    assert len(created) == 7
     assert created[1].bound is None
     assert created[1].closed is True
     assert created[0].closed is False
@@ -235,9 +239,11 @@ def test_bind_failure_on_one_port_keeps_other_listeners() -> None:
     assert created[3].closed is False
     assert created[4].closed is False
     assert created[5].closed is False
+    assert created[6].closed is False
     assert [sock.bound for sock in listeners] == [
         ("172.18.0.1", 9338),
         ("172.18.0.1", 9340),
+        ("172.18.0.1", 9343),
         ("172.18.0.1", 9344),
         ("172.18.0.1", 19338),
         ("172.18.0.1", 19339),
@@ -247,6 +253,7 @@ def test_bind_failure_on_one_port_keeps_other_listeners() -> None:
     assert listeners[2] is created[3]
     assert listeners[3] is created[4]
     assert listeners[4] is created[5]
+    assert listeners[5] is created[6]
 
 
 def test_main_gateway_absent_parks_without_exit(
