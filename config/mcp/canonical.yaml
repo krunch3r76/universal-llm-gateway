@@ -2790,7 +2790,7 @@ tools:
   flat_call_shape:
     tool: fs_write
     substrate_qualified: user-vortex__fs_write
-  fol_descriptor: "∀ path ∈ str: fs(write, …) routes by sandbox∨Share URI.\nsandbox optional when path carries Share URI; on /mcp/life blank sandbox + relative path defaults to cortex. On /mcp/code bare paths still need sandbox or Share URI. See agent_skill:fs.\n"
+  fol_descriptor: "∀ path ∈ str: fs(write, …) routes by sandbox∨Share URI.\nsandbox optional when path carries Share URI; on /mcp/life blank sandbox + relative path defaults to cortex. On /mcp/code bare paths still need sandbox or Share URI.\nA strictly shorter overwrite is refused unless force=true (in-place, force_ack) or stage=true then confirm=<token> (original intact until confirm). force, stage, and confirm are mutually exclusive. Default shorter overwrite stays refused. See agent_skill:fs.\n"
   json_schema:
     type: object
     properties:
@@ -2800,6 +2800,17 @@ tools:
         type: string
       content:
         type: string
+      force:
+        type: boolean
+        default: false
+        description: Admit an in-place shorter overwrite; success returns force_ack.
+      stage:
+        type: boolean
+        default: false
+        description: Write a temporary body and leave the original untouched; returns confirm_token.
+      confirm:
+        type: string
+        description: Bare hex confirm_token from stage; publishes the staged body only when token and predecessor match.
     required:
     - path
     - content
