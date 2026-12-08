@@ -21,15 +21,15 @@ Companion to `cursor-environment_ws.mdc` (host map). Step-by-step hop/mailbox pr
 
 ## Scope
 
-This rule governs **Cursor Molten tab mint/hop only**; its purpose is to keep the operator's active tab and input focus. It does not govern other surfaces: claude.ai, claude.ai/code, grok.com and other web tabs follow their own tooling (`chat_session`, `cse_session`, `web_tab_*`, `team_dispatch` `claude_surface`). Page-scoped CDP `Input.*` on a dedicated CDP target that is not the operator's Cursor window (for example `libs/cursor_bridge/cdp_composer_input.py` with its operator-activity suppress window) does not steal focus and is not forbidden by this rule. When unsure, ask whether the action could move the operator's focus.
+Molten tab mint/hop only — keep operator tab/focus. Other surfaces (claude.ai, grok.com, …) use their own tools. Page-scoped CDP `Input.*` on a non-Cursor target (e.g. `cdp_composer_input.py`) does not steal focus; when unsure, ask.
 
 ## Gate
 
-`Cursor surface = Molten` (session API `bridges.agents.*` on the host’s Cursor page) **⇒ bind**. `gui_host ∈ {":8", "8"}` is the headless Molten desk on `io`; attended `orion-node` / `jupiter` hosts follow the Molten host rows in `cursor-environment_ws.mdc` for CDP and wake, and apply this invariant when their checkout is Molten-backed (native create/send), not the focus-changing sidebar UI mint path. **¬** treat `CDP http://127.0.0.1:9338` alone as the bind — port is transport, not surface.
+`Cursor surface = Molten` (`bridges.agents.*`) **⇒ bind**. `:8`/`8` = headless desk on `io`; `orion-node`/`jupiter` use the host map in `cursor-environment_ws` when Molten-backed (native create/send), not sidebar UI mint. CDP port alone ≠ surface.
 
 ## Invariant
 
-Create fresh tabs and hop successors **in the background** through Molten’s native session interface: per verified `session_id`, `bridges.agents.createAgent` (empty create text) then `sendMessage` with the handoff (`submit_hop_handoff` / `scripts/molten-hop.py`); verify with interlocutor `list` + `read` on `display:8/<uuid>/cursor` (generalize `display:<n>/<uuid>/cursor` for other Molten hosts). **¬** `cursor_bridge.spawn_tab` — that MCP op drives sidebar UI (see `glass_services_js.py` focus-changing spawn; filename is legacy) and steals focus. **¬** sidebar select / `Input.*` focus steals during unattended automation. Preserve the operator’s **active tab and input focus** throughout. Address each house by its own verified **session UUID** and **mailbox** (`agent_id`, `thread_scope`, endpoint `subscribe` before tip wakes). If the native background route is unavailable, **stop and report the blocker to the house mailbox**. **Foreground selection requires a separate explicit operator request.**
+Mint/hop **in background** via `createAgent` + `sendMessage` (`submit_hop_handoff` / `molten-hop.py`); verify interlocutor `list`/`read` on `display:<n>/<uuid>/cursor`. **¬** `spawn_tab` (sidebar UI; `glass_services_js.py` filename legacy). **¬** sidebar/`Input.*` focus steals. Per-house `session UUID` + mailbox (`subscribe` before tip wakes). Native route down ⇒ stop, report mailbox. Foreground select needs explicit operator request.
 
 ## Operational binds
 
