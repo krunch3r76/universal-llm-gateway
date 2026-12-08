@@ -339,6 +339,9 @@ skills:
   implementation-plan-workflow:
     surface_class: cursor_only
     mcp_surface_required: code
+  instruction-reflection:
+    surface_class: shared_sync
+    mcp_surface_required: none
   investigation-economy:
     surface_class: cursor_only
     mcp_surface_required: none
@@ -505,6 +508,9 @@ skills:
   planning-promotion-ladder:
     surface_class: cursor_only
     mcp_surface_required: none
+  plan-reflection:
+    surface_class: shared_sync
+    mcp_surface_required: none
   pre-deploy-gate-discipline:
     surface_class: cursor_only
     mcp_surface_required: none
@@ -536,6 +542,9 @@ skills:
   refine-pipeline:
     surface_class: cursor_only
     mcp_surface_required: code
+  reflection-principles:
+    surface_class: shared_sync
+    mcp_surface_required: none
   reasoning-posture:
     surface_class: shared_sync
     mcp_surface_required: none
