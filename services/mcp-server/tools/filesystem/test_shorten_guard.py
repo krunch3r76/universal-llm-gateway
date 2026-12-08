@@ -68,6 +68,61 @@ def test_confirm_token_mismatch_leaves_original(sandbox_root: Path) -> None:
     assert (sandbox_root / rel).read_text(encoding="utf-8") == "hello-world"
 
 
+def test_confirm_body_mismatch_leaves_original(sandbox_root: Path) -> None:
+    rel = "notes/spec.md"
+    ops_text.write_file_impl(rel, "hello-world")
+    staged = ops_text.write_file_impl(rel, "hello", stage=True)
+    rejected = ops_text.write_file_impl(rel, "hell!", confirm=staged["confirm_token"])
+    assert rejected["reason"] == "write.confirm_mismatch"
+    assert (sandbox_root / rel).read_text(encoding="utf-8") == "hello-world"
+
+
+def test_confirm_stale_when_predecessor_changes(sandbox_root: Path) -> None:
+    rel = "notes/spec.md"
+    dest = sandbox_root / rel
+    ops_text.write_file_impl(rel, "hello-world")
+    staged = ops_text.write_file_impl(rel, "hello", stage=True)
+    dest.write_text("hello-world!", encoding="utf-8")
+    rejected = ops_text.write_file_impl(rel, "hello", confirm=staged["confirm_token"])
+    assert rejected["reason"] == "write.confirm_stale"
+    assert dest.read_text(encoding="utf-8") == "hello-world!"
+
+
+def test_confirm_token_reuse_after_publish_is_refused(sandbox_root: Path) -> None:
+    rel = "notes/spec.md"
+    dest = sandbox_root / rel
+    ops_text.write_file_impl(rel, "hello-world")
+    staged = ops_text.write_file_impl(rel, "hello", stage=True)
+    token = staged["confirm_token"]
+    first = ops_text.write_file_impl(rel, "hello", confirm=token)
+    assert first["status"] == "written"
+    assert dest.read_text(encoding="utf-8") == "hello"
+    reused = ops_text.write_file_impl(rel, "hello", confirm=token)
+    assert reused["reason"] == "write.confirm_missing"
+    assert dest.read_text(encoding="utf-8") == "hello"
+
+
+def test_confirm_with_matching_expected_sha256_publishes(
+    sandbox_root: Path,
+) -> None:
+    import hashlib
+
+    rel = "notes/spec.md"
+    dest = sandbox_root / rel
+    ops_text.write_file_impl(rel, "hello-world")
+    prior = hashlib.sha256(b"hello-world").hexdigest()
+    staged = ops_text.write_file_impl(rel, "hello", stage=True)
+    confirmed = ops_text.write_file_impl(
+        rel,
+        "hello",
+        confirm=staged["confirm_token"],
+        expected_sha256=prior,
+    )
+    assert confirmed["status"] == "written"
+    assert confirmed["confirm_ack"] is True
+    assert dest.read_text(encoding="utf-8") == "hello"
+
+
 def test_create_and_same_length_replace_stay_direct(sandbox_root: Path) -> None:
     rel = "notes/spec.md"
     created = ops_text.write_file_impl(rel, "version-one")
