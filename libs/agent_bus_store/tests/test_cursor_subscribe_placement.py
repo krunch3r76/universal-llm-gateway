@@ -32,6 +32,25 @@ def test_display_mismatch_on_vscdb_basis_only() -> None:
     assert exc.value.code == "display_mismatch"
 
 
+def test_display_mismatch_on_molten_basis() -> None:
+    placement = {
+        "subscription_display": "8",
+        "basis": "molten",
+        "gui_host": ":8",
+    }
+    with patch(
+        "agent_bus_store.db.cursor_subscribe_placement.resolve_cursor_tab_whereami",
+        return_value=placement,
+    ):
+        with pytest.raises(SubscribeError) as exc:
+            resolve_cursor_display_for_subscribe(
+                display="orion-node",
+                agent_id=_TID,
+                thread_scope="22502",
+            )
+    assert exc.value.code == "display_mismatch"
+
+
 def test_colon_eight_and_eight_agree() -> None:
     placement = {
         "subscription_display": "8",

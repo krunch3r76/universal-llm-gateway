@@ -15,7 +15,7 @@ _AGENT_ID_UUID_RE = re.compile(
     re.I,
 )
 
-_MISMATCH_BASES = frozenset({"vscdb", "env"})
+_MISMATCH_BASES = frozenset({"vscdb", "env", "molten"})
 
 
 def normalized_subscription_display(display: str, *, surface: str = "cursor") -> str:

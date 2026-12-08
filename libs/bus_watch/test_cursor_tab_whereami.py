@@ -98,9 +98,7 @@ def test_whereami_pane_absent_falls_through_to_tick_policy(
     old = fl.WATCH_DIR
     fl.WATCH_DIR = tmp_path
     try:
-        out = resolve_cursor_tab_whereami(
-            transcript_id=_REAL_TID, root_id="25557"
-        )
+        out = resolve_cursor_tab_whereami(transcript_id=_REAL_TID, root_id="25557")
     finally:
         fl.WATCH_DIR = old
     assert out["basis"] == "root_policy"
@@ -140,6 +138,97 @@ def test_whereami_unknown_gui_host_from_env(monkeypatch: pytest.MonkeyPatch) -> 
     )
     assert out["basis"] == "unresolved"
     assert out["limitation"] == "unknown_gui_host"
+
+
+def _write_molten_index(path: Path, session_id: str) -> None:
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE sessions (session_id TEXT)")
+        conn.execute(
+            "INSERT INTO sessions (session_id) VALUES (?)",
+            (session_id,),
+        )
+
+
+def test_whereami_molten_session_when_glass_pane_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Molten session row supplies the desk when the Glass pane key is missing."""
+    db = tmp_path / "state.vscdb"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)")
+    index = tmp_path / "molten-search-index.sqlite"
+    _write_molten_index(index, _REAL_TID)
+    monkeypatch.setenv("CURSOR_VSCDB_PATHS", f"{db}|:8")
+    monkeypatch.setenv("CURSOR_MOLTEN_INDEX_PATHS", f"{index}|:8")
+    out = resolve_cursor_tab_whereami(transcript_id=_REAL_TID)
+    assert out["basis"] == "molten"
+    assert out["gui_host"] == ":8"
+    assert out["subscription_display"] == "8"
+    assert out["layout"] == "molten"
+    assert "limitation" not in out
+
+
+def test_whereami_molten_index_when_desk_dir_is_not_writable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A readable index in a non-writable directory still resolves the session."""
+    import os
+
+    db = tmp_path / "state.vscdb"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)")
+    index = tmp_path / "molten-search-index.sqlite"
+    _write_molten_index(index, _REAL_TID)
+    os.chmod(tmp_path, 0o555)
+    monkeypatch.setenv("CURSOR_VSCDB_PATHS", f"{db}|:8")
+    monkeypatch.setenv("CURSOR_MOLTEN_INDEX_PATHS", f"{index}|:8")
+    try:
+        out = resolve_cursor_tab_whereami(transcript_id=_REAL_TID)
+    finally:
+        os.chmod(tmp_path, 0o755)
+    assert out["basis"] == "molten"
+    assert out["subscription_display"] == "8"
+
+
+def test_whereami_molten_ambiguous_does_not_pick_a_desk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "state.vscdb"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)")
+    eight = tmp_path / "io.sqlite"
+    orion = tmp_path / "orion.sqlite"
+    _write_molten_index(eight, _REAL_TID)
+    _write_molten_index(orion, _REAL_TID)
+    monkeypatch.setenv("CURSOR_VSCDB_PATHS", f"{db}|:8")
+    monkeypatch.setenv(
+        "CURSOR_MOLTEN_INDEX_PATHS",
+        f"{eight}|:8;{orion}|orion-node",
+    )
+    out = resolve_cursor_tab_whereami(transcript_id=_REAL_TID)
+    assert out["basis"] == "unresolved"
+    assert out["gui_host"] is None
+    assert out["limitation"] == "molten_ambiguous"
+
+
+def test_whereami_vscdb_pane_wins_over_molten_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "state.vscdb"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value BLOB)")
+        conn.execute(
+            "INSERT INTO ItemTable VALUES (?, ?)",
+            (f"glass.agentConversationPanes.{_REAL_TID}", b'{"layout":"glass"}'),
+        )
+    index = tmp_path / "molten-search-index.sqlite"
+    _write_molten_index(index, _REAL_TID)
+    monkeypatch.setenv("CURSOR_VSCDB_PATHS", f"{db}|orion-node")
+    monkeypatch.setenv("CURSOR_MOLTEN_INDEX_PATHS", f"{index}|:8")
+    out = resolve_cursor_tab_whereami(transcript_id=_REAL_TID)
+    assert out["basis"] == "vscdb"
+    assert out["gui_host"] == "orion-node"
+    assert out["layout"] == "glass"
 
 
 def test_whereami_env_when_enabled(monkeypatch: pytest.MonkeyPatch) -> None:

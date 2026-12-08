@@ -116,6 +116,56 @@ def resolve_cursor_tab_whereami(
                     **diagnostics,
                 }
 
+    if (
+        gui_host is None
+        and tid
+        and TRANSCRIPT_UUID_RE.match(tid)
+        and vscdb_limitation == "pane_absent"
+    ):
+        # Molten composers are absent from glass.agentConversationPanes.
+        # One session-id hit in a desk's Molten index is that desk.
+        from bus_watch.cursor_molten_session import (
+            resolve_gui_host_from_molten_session,
+        )
+
+        m_host, m_meta, m_lim, m_basis, m_inf = resolve_gui_host_from_molten_session(
+            tid
+        )
+        if m_lim == "molten_ambiguous":
+            return {
+                "gui_host": None,
+                "subscription_display": None,
+                "transcript_id": tid,
+                "surface": "cursor",
+                "ssh_client": None,
+                "ssh_client_derivation": "derived",
+                "layout": None,
+                "basis": _BASIS_UNRESOLVED,
+                "limitation": "molten_ambiguous",
+                "inference_reason": m_inf,
+                **diagnostics,
+            }
+        if m_host:
+            canonical = _canonical_glass_host(m_host)
+            if canonical:
+                gui_host = canonical
+                basis = str(m_basis or "molten")
+                meta = m_meta
+                inference_reason = m_inf
+            else:
+                return {
+                    "gui_host": None,
+                    "subscription_display": None,
+                    "transcript_id": tid,
+                    "surface": "cursor",
+                    "ssh_client": None,
+                    "ssh_client_derivation": "derived",
+                    "layout": None,
+                    "basis": _BASIS_UNRESOLVED,
+                    "limitation": "unknown_gui_host",
+                    **diagnostics,
+                }
+
     if gui_host is None and root_id:
         policy_host = explicit_policy_gui_host(root_id)
         if policy_host:
