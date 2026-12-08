@@ -68,7 +68,8 @@ def test_wrap_operator_message_includes_header_source_watermark() -> None:
         authorization_source="agent-bus:21614#2",
         scope="falsifier",
     )
-    assert "Operator request — Kaywan" in msg
+    assert OPERATOR_HEADER in msg
+    assert "Kaywan" not in msg
     assert "Source: agent-bus:21614#2" in msg
     assert "Scope: falsifier" in msg
     assert WATERMARK in msg
@@ -674,7 +675,8 @@ def test_watermark_imported_from_interlocutor_package() -> None:
     from interlocutor import watermark as wm
 
     assert WATERMARK is wm.WATERMARK
-    assert "Orion" in WATERMARK
+    assert "Kaywan" not in WATERMARK
+    assert "Orion" not in WATERMARK
 
 
 @pytest.mark.asyncio
