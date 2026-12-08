@@ -1,9 +1,13 @@
-"""Pinned operator-relay phrases (assertion 41171 / interlocutor B2)."""
+"""Neutral operator-relay envelope phrases (interlocutor B2).
+
+Grant, scope, and authorization source stay in structured body lines; these
+strings carry relay semantics and AI-assisted transparency only.
+"""
 
 from __future__ import annotations
 
-OPERATOR_HEADER = "Operator request — Kaywan, relayed on his behalf"
-WATERMARK = "Pasted on Kaywan's behalf by Orion — AI-assisted"
+OPERATOR_HEADER = "Operator request — relayed"
+WATERMARK = "AI-assisted relay"
 
 
 def wrap_operator_message(*, text: str, authorization_source: str, scope: str) -> str:

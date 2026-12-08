@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -10,10 +11,15 @@ from interlocutor import watermark
 
 pytestmark = pytest.mark.offline
 
+_PERSONAL_IDENTITY = re.compile(
+    r"\b(Kaywan|Mansubi|Orion)\b", re.IGNORECASE
+)
 
-def test_watermark_phrases_match_assertion_41171() -> None:
-    assert watermark.OPERATOR_HEADER == "Operator request — Kaywan, relayed on his behalf"
-    assert watermark.WATERMARK == "Pasted on Kaywan's behalf by Orion — AI-assisted"
+
+def test_watermark_phrases_have_no_personal_identity() -> None:
+    for phrase in (watermark.OPERATOR_HEADER, watermark.WATERMARK):
+        assert _PERSONAL_IDENTITY.search(phrase) is None
+        assert "behalf" not in phrase.lower()
 
 
 def test_wrap_operator_message_includes_pinned_phrases() -> None:
@@ -26,6 +32,7 @@ def test_wrap_operator_message_includes_pinned_phrases() -> None:
     assert watermark.WATERMARK in msg
     assert "Source: agent-bus:1#1" in msg
     assert "body" in msg
+    assert _PERSONAL_IDENTITY.search(msg) is None
 
 
 def test_operator_paste_does_not_assign_watermark_constant() -> None:
