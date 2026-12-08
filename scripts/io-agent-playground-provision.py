@@ -54,7 +54,7 @@ After={_UNIT_XVFB}
 Requires={_UNIT_XVFB}
 
 [Service]
-ExecStart=/usr/bin/x11vnc -display {_DISPLAY} -localhost -no6 -rfbport {_VNC_PORT} -nopw -shared -forever -noxdamage -skip_lockkeys -clear_all
+ExecStart=/usr/bin/x11vnc -display {_DISPLAY} -localhost -no6 -rfbport {_VNC_PORT} -nopw -shared -forever -noxdamage -skip_lockkeys -clear_all -noclipboard -nosetclipboard
 Restart=on-failure
 RestartSec=2
 

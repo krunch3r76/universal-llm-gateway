@@ -120,7 +120,9 @@ Requires={profile.xvfb_unit}
 [Service]
 # x11vnc 0.9.16 exits on Wayland if WAYLAND_DISPLAY is set, ignoring -display.
 UnsetEnvironment=WAYLAND_DISPLAY
-ExecStart=/usr/bin/x11vnc -display {profile.display} -localhost -no6 -rfbport {port} -nopw -shared -forever -noxdamage -skip_lockkeys -clear_all
+# -noclipboard/-nosetclipboard: RFB cut-text is Latin-1; Remmina paste uses
+# the SSH/xclip UTF8_STRING sidecar instead (scripts.local/orion).
+ExecStart=/usr/bin/x11vnc -display {profile.display} -localhost -no6 -rfbport {port} -nopw -shared -forever -noxdamage -skip_lockkeys -clear_all -noclipboard -nosetclipboard
 Restart=on-failure
 RestartSec=2
 
