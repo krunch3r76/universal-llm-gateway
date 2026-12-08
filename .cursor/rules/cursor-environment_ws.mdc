@@ -1,5 +1,5 @@
 ---
-description: On cortex_brief or a continuity brief, or when orienting to the Cursor IDE environment. Always-apply so cold Orion Glass hop seats get Glass CDP map + Shell-over-Terminal proof bind without AGENTS/orient.
+description: On cortex_brief or a continuity brief, or when orienting to the Cursor IDE environment. Always-apply so cold Glass hop seats (`:8` / `orion-node` / `jupiter`) get the CDP host map + Shell-over-Terminal proof bind without AGENTS/orient.
 alwaysApply: true
 rule_category: session
 apply_tier: required_gate
@@ -38,4 +38,4 @@ Full briefing (affordances, paths, tool surface, Glass internals, UDS table, top
 - Which window: `gui_host` ∨ bus `/endpoint-subscriptions` `display` ∨ the CDP port your tools target.
 - MCP `cursor_bridge` ops `spawn_tab` · `wake_tab` · `rename_tab` · `prune_sidebar` take `gui_host ∈ {":8" (default), "orion-node", "jupiter"}`. Wake = composer services, ¬ `Input.*` keystrokes. Molten Cursor surface (incl. `:8`): background mint/hop invariant in `molten-background-tab_ws.mdc` — native `createAgent`/`sendMessage`, ¬ unattended `spawn_tab`.
 
-**Hook / exit-code proofs (BOUND — Orion Glass hop lineage):** `proof ⇒ Shell tool`, ¬ `open_resource` / `command:` URI opening an IDE Terminal (`command:workbench.action.terminal.new`) — on orion-node Glass (CDP 19338) that path failed repeatedly; Shell returns exit code, stdout, stderr. Process guidance only; ¬ changes BIND hook code. Root copy: `RULES.md`.
+**Hook / exit-code proofs (BOUND — Glass hop lineage):** `proof ⇒ Shell tool`, ¬ `open_resource` / `command:` URI opening an IDE Terminal (`command:workbench.action.terminal.new`). Specimen (still true): orion-node Glass (CDP 19338) failed that path repeatedly; Shell returns exit code, stdout, stderr. Same bind for sibling Glass hosts proving hooks the same way. Process guidance only; ¬ changes BIND hook code. Root copy: `RULES.md`.
