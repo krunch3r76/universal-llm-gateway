@@ -135,9 +135,7 @@ def _project_fetch_result(result: Any, mode: str) -> Any:
         return result
     if mode == "header":
         header_turns = project_turns_header(turns)
-        body_hint = (
-            'bodies: get(thread, turn_numbers=[…]) or fetch projection="full"'
-        )
+        body_hint = 'bodies: get(thread, turn_numbers=[…]) or fetch projection="full"'
         if envelope is None:
             return {
                 "selection": "headers",
@@ -281,9 +279,13 @@ def _get_impl(
     mark_read: bool = False,
     reader_agent: str = "",
     projection: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Direct single-turn lookup via GET /turns/by-number."""
-    qs = urlencode({"thread": thread, "turn_number": turn_number})
+    if idempotency_key:
+        qs = urlencode({"idempotency_key": idempotency_key})
+    else:
+        qs = urlencode({"thread": thread, "turn_number": turn_number})
     result = relay("agent-bus", "GET", f"/turns/by-number?{qs}")
     if isinstance(result, dict) and "error" in result:
         structured = _structured_relay_error(result, op="get")
@@ -316,6 +318,16 @@ def _get_impl(
                 "get: mark_read skipped — turn is not addressed to the caller "
                 f"(to={to_agent!r}, reader={reader_agent!r})"
             )
+    if idempotency_key and isinstance(result, dict) and "turn" in result:
+        record(
+            "mcp.agentbus.turn.detail.fetched",
+            idempotency_key=idempotency_key,
+            mark_read=mark_read,
+        )
+        out = dict(result)
+        if advisories:
+            out["argument_rewrite_advisory"] = "; ".join(advisories)
+        return out
     if isinstance(result, dict):
         result = project_turn_body(result, projection=projection)
     record(
@@ -499,11 +511,34 @@ def _get_dispatch(
     mark_read: bool = False,
     from_agent: str = "",
     projection: str | None = None,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     if isinstance(thread, int):
         thread = str(thread)
+    if idempotency_key:
+        if thread or turn_number not in (0, "", None) or turn_numbers is not None:
+            return {
+                "error": "get: pass idempotency_key alone, or thread with turn_number",
+                "reason": "get_turn_selector_conflict",
+            }
+        reader, advisories, author_err, apply_mark = _resolve_mark_reader(
+            op="get",
+            from_agent=from_agent,
+            to_seat=None,
+        )
+        if author_err is not None:
+            return author_err
+        out = _get_impl(
+            thread="",
+            turn_number="",
+            mark_read=apply_mark and mark_read,
+            reader_agent=reader or "",
+            projection=projection,
+            idempotency_key=idempotency_key,
+        )
+        return _merge_advisories(out, advisories)
     if not thread:
-        return {"error": "get requires: thread (str)"}
+        return {"error": "get requires: thread (str) or idempotency_key"}
     if turn_numbers is not None:
         if turn_number not in (0, "", None):
             return {
@@ -558,9 +593,7 @@ def _get_dispatch(
                 partial = True
                 continue
             if isinstance(picked, dict) and picked.get("argument_rewrite_advisory"):
-                advisories.extend(
-                    str(picked["argument_rewrite_advisory"]).split("; ")
-                )
+                advisories.extend(str(picked["argument_rewrite_advisory"]).split("; "))
             turn = picked.get("turn") if isinstance(picked, dict) else picked
             if isinstance(turn, dict) and "error" in turn:
                 err_entry = {"turn_number": pick, "error": turn["error"]}

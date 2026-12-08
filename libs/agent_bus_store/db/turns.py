@@ -244,6 +244,7 @@ def insert_turn(
     attested_by: str | None = None,
     user_agent: str | None = None,
     from_agent_id: str | None = None,
+    send_idempotency_key: str | None = None,
 ) -> tuple[int, str, int, bool]:
     """Returns (turn_id, created_at, turn_number, claimed_existing).
 
@@ -260,6 +261,8 @@ def insert_turn(
     ts = now()
     thread_reopened_from_closed = False
     early_existing: tuple[int, str, int, bool] | None = None
+    idem_replay_landed = False
+    idem_placeholder_inserted = False
     turn_id = 0
     turn_number = 0
     with write_connect() as conn:
@@ -279,38 +282,10 @@ def insert_turn(
                 (actual_id, slug, ts, ts),
             )
             thread = actual_id
-        elif row["status"] == "closed":
-            # Replying to a closed thread reopens it — matches session-close protocol.
-            thread_reopened_from_closed = True
-            conn.execute(
-                "UPDATE threads SET status = 'active', updated_at = ? WHERE id = ?",
-                (ts, thread),
-            )
-            # Advance lifecycle state when the closed thread is lifecycle-managed
-            # and currently in a terminal state.
-            from .lifecycle import TERMINAL_STATES, _transition_lifecycle_state
-
-            lifecycle = row["bus_lifecycle_state"]
-            if lifecycle in TERMINAL_STATES:
-                _transition_lifecycle_state(conn, thread, "active", "reopen")
-        else:
-            # First turn posted to an admitted thread activates it — the delivery
-            # path from Stargate hits this when it POSTs the pipeline result turn.
-            lifecycle = row["bus_lifecycle_state"]
-            if lifecycle == "admitted":
-                from .lifecycle import _transition_lifecycle_state
-
-                _transition_lifecycle_state(conn, thread, "active", "turn_posted")
-
-        if supersedes_turn is not None:
-            target = conn.execute(
-                "SELECT id FROM turns WHERE id = ? AND thread = ?",
-                (supersedes_turn, thread),
+            row = conn.execute(
+                "SELECT id, status, bus_lifecycle_state FROM threads WHERE id = ?",
+                (thread,),
             ).fetchone()
-            if target is None:
-                raise ValueError(
-                    f"supersedes_turn {supersedes_turn} does not exist in thread {thread}"
-                )
 
         if idempotent_first_turn:
             existing_turn1 = conn.execute(
@@ -321,6 +296,56 @@ def insert_turn(
             if existing_turn1 is not None:
                 early_existing = _existing_first_turn(
                     existing_turn1, thread=thread, from_agent=from_agent
+                )
+
+        if send_idempotency_key is not None and early_existing is None:
+            from .send_idempotency import begin_send_idempotency_claim
+
+            claimed = begin_send_idempotency_claim(
+                conn,
+                idempotency_key=send_idempotency_key,
+                thread=thread,
+                body=body,
+            )
+            if claimed is not None:
+                turn_id, ts, turn_number = claimed
+                early_existing = (turn_id, ts, turn_number, True)
+                idem_replay_landed = True
+            else:
+                idem_placeholder_inserted = True
+
+        if not idem_replay_landed and row is not None:
+            if row["status"] == "closed":
+                # Replying to a closed thread reopens it — matches session-close protocol.
+                thread_reopened_from_closed = True
+                conn.execute(
+                    "UPDATE threads SET status = 'active', updated_at = ? WHERE id = ?",
+                    (ts, thread),
+                )
+                # Advance lifecycle state when the closed thread is lifecycle-managed
+                # and currently in a terminal state.
+                from .lifecycle import TERMINAL_STATES, _transition_lifecycle_state
+
+                lifecycle = row["bus_lifecycle_state"]
+                if lifecycle in TERMINAL_STATES:
+                    _transition_lifecycle_state(conn, thread, "active", "reopen")
+            else:
+                # First turn posted to an admitted thread activates it — the delivery
+                # path from Stargate hits this when it POSTs the pipeline result turn.
+                lifecycle = row["bus_lifecycle_state"]
+                if lifecycle == "admitted":
+                    from .lifecycle import _transition_lifecycle_state
+
+                    _transition_lifecycle_state(conn, thread, "active", "turn_posted")
+
+        if supersedes_turn is not None:
+            target = conn.execute(
+                "SELECT id FROM turns WHERE id = ? AND thread = ?",
+                (supersedes_turn, thread),
+            ).fetchone()
+            if target is None:
+                raise ValueError(
+                    f"supersedes_turn {supersedes_turn} does not exist in thread {thread}"
                 )
 
         if early_existing is None:
@@ -439,11 +464,23 @@ def insert_turn(
                     )
 
                     if cur.lastrowid is None:
-                        raise RuntimeError("Failed to insert turn: sqlite returned no row id")
+                        raise RuntimeError(
+                            "Failed to insert turn: sqlite returned no row id"
+                        )
 
                     turn_id = cur.lastrowid
                     if attachments:
                         _insert_attachments(conn, turn_id, attachments)
+
+                    if send_idempotency_key is not None:
+                        from .send_idempotency import finalize_send_idempotency_claim
+
+                        finalize_send_idempotency_claim(
+                            conn,
+                            idempotency_key=send_idempotency_key,
+                            turn_id=turn_id,
+                            body=body,
+                        )
 
                     from .hop_precedence import apply_hop_precedence_on_turn_send
 
@@ -455,6 +492,22 @@ def insert_turn(
                         body=body,
                         updated_at=ts,
                     )
+
+        if (
+            early_existing is not None
+            and send_idempotency_key is not None
+            and idem_placeholder_inserted
+            and not idem_replay_landed
+        ):
+            from .send_idempotency import finalize_send_idempotency_claim
+
+            existing_turn_id = int(early_existing[0])
+            finalize_send_idempotency_claim(
+                conn,
+                idempotency_key=send_idempotency_key,
+                turn_id=existing_turn_id,
+                body=body,
+            )
 
     if early_existing is not None:
         if thread_reopened_from_closed:
@@ -1147,6 +1200,7 @@ def create_turn(
     attested_by: str | None = None,
     user_agent: str | None = None,
     from_agent_id: str | None = None,
+    send_idempotency_key: str | None = None,
 ) -> tuple[dict[str, Any], int, str, int, int, bool]:
     """Post a turn to an existing thread for POST /threads/send continue path.
 
@@ -1175,6 +1229,7 @@ def create_turn(
         attested_by=attested_by,
         user_agent=user_agent,
         from_agent_id=from_agent_id,
+        send_idempotency_key=send_idempotency_key,
     )
 
     if claimed_existing:

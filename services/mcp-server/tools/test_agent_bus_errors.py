@@ -223,7 +223,9 @@ def test_update_impl_preserves_409_detail() -> None:
 
     with patch.object(agent_bus_module, "_resolve_turn_id", return_value=resolve_turn):
         with patch.object(agent_bus_module, "_relay", return_value=relay_result):
-            with patch.object(agent_bus_module, "record", lambda *_args, **_kwargs: None):
+            with patch.object(
+                agent_bus_module, "record", lambda *_args, **_kwargs: None
+            ):
                 result = agent_bus_module._update_impl(
                     thread="4865",
                     turn_number=2,
@@ -234,7 +236,7 @@ def test_update_impl_preserves_409_detail() -> None:
 
     assert result["status_code"] == 409
     assert result["reason"] == "turn_already_acknowledged"
-    assert "send(thread=\"4865\"" in result["remediation"]
+    assert 'send(thread="4865"' in result["remediation"]
 
 
 def test_wait_dispatch_forwards_execution_id_query_param() -> None:
@@ -266,7 +268,9 @@ def test_wait_dispatch_emits_completed_on_relay_error() -> None:
         recorded.append((signal, payload))
 
     with patch.object(
-        agent_bus_module, "_relay", return_value={"error": "Request to agent-bus timed out"}
+        agent_bus_module,
+        "_relay",
+        return_value={"error": "Request to agent-bus timed out"},
     ):
         with patch.object(agent_bus_module, "record", side_effect=_record):
             result = agent_bus_module._wait_dispatch(
@@ -378,9 +382,7 @@ def test_wait_rejects_timeout_seconds_with_wait_seconds(agent_bus_fn) -> None:
 def test_mark_read_agent_through_turn_unchanged(agent_bus_fn) -> None:
     captured: list[dict[str, Any]] = []
 
-    def _relay(
-        service: str, method: str, path: str, **kwargs: Any
-    ) -> dict[str, Any]:
+    def _relay(service: str, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         del service, method, path
         captured.append(kwargs.get("body") or {})
         return {"marked_read": 1}
@@ -421,9 +423,7 @@ def test_mark_read_reader_and_turn_number_rewrite() -> None:
 def test_mark_read_reader_turn_number_reaches_handler(agent_bus_fn) -> None:
     captured: list[dict[str, Any]] = []
 
-    def _relay(
-        service: str, method: str, path: str, **kwargs: Any
-    ) -> dict[str, Any]:
+    def _relay(service: str, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
         del service, method, path
         captured.append(kwargs.get("body") or {})
         return {"marked_read": 1}
@@ -470,7 +470,9 @@ def test_fetch_after_turn_wires_to_turns(agent_bus_fn) -> None:
 def test_get_turn_alias_rewrite(agent_bus_read_fn) -> None:
     captured: list[str] = []
 
-    def _relay(_service: str, _method: str, path: str, **_kwargs: Any) -> dict[str, Any]:
+    def _relay(
+        _service: str, _method: str, path: str, **_kwargs: Any
+    ) -> dict[str, Any]:
         captured.append(path)
         return {
             "id": 1,
@@ -484,9 +486,7 @@ def test_get_turn_alias_rewrite(agent_bus_read_fn) -> None:
         with patch.object(agent_bus_module, "_relay", side_effect=_relay):
             result = agent_bus_read_fn(
                 tool="get",
-                arguments=json.dumps(
-                    {"thread": "15609", "turn": 7, "mark_read": True}
-                ),
+                arguments=json.dumps({"thread": "15609", "turn": 7, "mark_read": True}),
             )
 
     assert "error" not in result
@@ -531,7 +531,9 @@ def test_get_mark_read_true_patches_read(agent_bus_read_fn) -> None:
 def test_threads_limit_maps_to_last(agent_bus_fn) -> None:
     captured: list[str] = []
 
-    def _relay(_service: str, _method: str, path: str, **_kwargs: Any) -> dict[str, Any]:
+    def _relay(
+        _service: str, _method: str, path: str, **_kwargs: Any
+    ) -> dict[str, Any]:
         captured.append(path)
         return {"threads": []}
 
@@ -591,7 +593,7 @@ def test_send_idempotency_key_on_new_slug(agent_bus_fn) -> None:
     assert captured[0].get("idempotency_key") == "idem-key-12345678"
 
 
-def test_send_idempotency_key_dropped_on_continue(agent_bus_fn) -> None:
+def test_send_idempotency_key_forwarded_on_continue(agent_bus_fn) -> None:
     captured: list[dict[str, Any]] = []
 
     def _relay(
@@ -631,9 +633,7 @@ def test_send_idempotency_key_dropped_on_continue(agent_bus_fn) -> None:
                 )
 
     assert "error" not in result
-    assert "idempotency_key" not in captured[0]
-    assert "argument_rewrite_advisory" in result
-    assert "idempotency_key" in result["argument_rewrite_advisory"]
+    assert captured[0].get("idempotency_key") == "idem-key-12345678"
 
 
 def test_create_thread_drops_from_with_advisory(agent_bus_fn) -> None:
@@ -800,7 +800,11 @@ def test_wait_incomplete_with_mark_read_skips_mark_relay() -> None:
 
     def _relay(service: str, method: str, path: str, **_kwargs: Any) -> dict[str, Any]:
         calls.append((method, path))
-        return {"complete": False, "status": "no_new_turn", "qualifying_reply_turn": None}
+        return {
+            "complete": False,
+            "status": "no_new_turn",
+            "qualifying_reply_turn": None,
+        }
 
     with patch.object(agent_bus_module, "_relay", side_effect=_relay):
         with patch.object(agent_bus_module, "record", lambda *_a, **_k: None):

@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from openapi_mcp.binding import x_mcp
 
 from ..auth import require_token
@@ -44,7 +45,6 @@ from ..turns_models import (
     TurnCreate,
     TurnCreated,
     TurnList,
-    prepare_from_agent_id,
     TurnReadStateBulk,
     TurnReadStateBulkResult,
     TurnStatus,
@@ -54,6 +54,7 @@ from ..turns_models import (
     UnreadThreadTocRow,
     active_since_window_label,
     parse_active_since,
+    prepare_from_agent_id,
 )
 
 router = APIRouter(dependencies=[Depends(require_token)])
@@ -589,10 +590,67 @@ async def delete_turn_route(
     openapi_extra=x_mcp("get", tool="agent_bus"),
 )
 async def get_turn_by_number_route(
-    thread: str = Query(...),
-    turn_number: str = Query(...),
+    thread: str | None = Query(None),
+    turn_number: str | None = Query(None),
+    idempotency_key: str | None = Query(None, min_length=8, max_length=128),
 ) -> Turn:
-    """Look up a single turn by thread + turn_number (or ``latest``)."""
+    """Look up a turn by thread + turn_number, or classify a keyed write by key."""
+    if idempotency_key is not None:
+        if thread is not None or turn_number is not None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={
+                    "code": "get_turn_selector_conflict",
+                    "message": (
+                        "Pass idempotency_key alone, or thread with turn_number, not both"
+                    ),
+                },
+            )
+        from ..db.send_idempotency import lookup_write_by_idempotency_key
+
+        landed = await asyncio.to_thread(
+            lookup_write_by_idempotency_key, idempotency_key
+        )
+        if landed is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=(
+                    f"No write is recorded for idempotency_key {idempotency_key!r}"
+                ),
+            )
+        row, digest = landed
+        turn = _rows_to_turns([row])[0]
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content={
+                "turn": turn.model_dump(mode="json", by_alias=True),
+                "data": {"body_sha256": digest},
+            },
+        )
+    if thread is None or turn_number is None:
+        missing: list[dict[str, Any]] = []
+        if thread is None:
+            missing.append(
+                {
+                    "type": "missing",
+                    "loc": ["query", "thread"],
+                    "msg": "Field required",
+                    "input": None,
+                }
+            )
+        if turn_number is None:
+            missing.append(
+                {
+                    "type": "missing",
+                    "loc": ["query", "turn_number"],
+                    "msg": "Field required",
+                    "input": None,
+                }
+            )
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=missing,
+        )
     thread = normalize_thread_id(thread)
     if turn_number == "latest":
         turn_count = get_thread_turn_count(thread)

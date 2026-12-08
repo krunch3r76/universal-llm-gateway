@@ -20,7 +20,9 @@ def _timeout_values_disagree(a: Any, b: Any) -> bool:
         return a != b
 
 
-def _reconcile_wait_args(args: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+def _reconcile_wait_args(
+    args: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[str]]:
     advisories: list[str] = []
     has_wait = "wait_seconds" in args
     has_timeout = "timeout_seconds" in args
@@ -29,8 +31,7 @@ def _reconcile_wait_args(args: dict[str, Any]) -> tuple[dict[str, Any] | None, l
     if has_wait and (has_timeout or has_timeout_s):
         return {
             "error": (
-                "wait: pass either wait_seconds or timeout_seconds/timeout_s, "
-                "not both."
+                "wait: pass either wait_seconds or timeout_seconds/timeout_s, not both."
             ),
             "reason": "wait_timeout_conflict",
         }, advisories
@@ -62,7 +63,9 @@ def _reconcile_wait_args(args: dict[str, Any]) -> tuple[dict[str, Any] | None, l
     return None, advisories
 
 
-def _reconcile_mark_read_args(args: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+def _reconcile_mark_read_args(
+    args: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[str]]:
     advisories: list[str] = []
     if "reader" in args:
         reader = args.pop("reader")
@@ -100,7 +103,9 @@ def _reconcile_mark_read_args(args: dict[str, Any]) -> tuple[dict[str, Any] | No
     return None, advisories
 
 
-def _reconcile_get_args(args: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+def _reconcile_get_args(
+    args: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[str]]:
     advisories: list[str] = []
     if "turn" in args and "turn_number" not in args:
         args["turn_number"] = args.pop("turn")
@@ -115,11 +120,15 @@ def _reconcile_get_args(args: dict[str, Any]) -> tuple[dict[str, Any] | None, li
     return None, advisories
 
 
-def _reconcile_fetch_args(args: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+def _reconcile_fetch_args(
+    args: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[str]]:
     return None, []
 
 
-def _reconcile_threads_args(args: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+def _reconcile_threads_args(
+    args: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[str]]:
     advisories: list[str] = []
     if "limit" in args:
         limit = args.pop("limit")
@@ -133,7 +142,9 @@ def _reconcile_threads_args(args: dict[str, Any]) -> tuple[dict[str, Any] | None
     return None, advisories
 
 
-def _reconcile_send_args(args: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+def _reconcile_send_args(
+    args: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[str]]:
     advisories: list[str] = []
     if "idempotency_key" not in args:
         return None, advisories
@@ -142,13 +153,6 @@ def _reconcile_send_args(args: dict[str, Any]) -> tuple[dict[str, Any] | None, l
     if has_new_slug and not has_thread:
         return None, advisories
     if has_thread and not has_new_slug:
-        args.pop("idempotency_key")
-        advisories.append(
-            _advisory(
-                "send: dropped idempotency_key on continue (thread=) path; "
-                "only valid with new_slug."
-            )
-        )
         return None, advisories
     if not has_new_slug and not has_thread:
         args.pop("idempotency_key")
@@ -284,9 +288,7 @@ def reconcile_dispatch_arguments(
     return args, None, advisories
 
 
-def merge_argument_rewrite_advisory(
-    result: Any, advisories: list[str]
-) -> Any:
+def merge_argument_rewrite_advisory(result: Any, advisories: list[str]) -> Any:
     """Attach ``argument_rewrite_advisory`` when rewrites or drops occurred."""
     if not advisories:
         return result

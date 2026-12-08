@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime
+from typing import Any
 
 from fastapi import HTTPException, status
 from fastapi.responses import JSONResponse
@@ -318,24 +319,20 @@ async def send_route(body: TurnSendCreate) -> TurnSendCreated:
         turn_created_from_row,
     )
 
-    duplicate = await asyncio.to_thread(
-        find_duplicate_notice_closeout,
-        thread_id,
-        from_agent=body.from_agent,
-        subject=body.subject,
-        body=prepared.body,
-    )
-    if duplicate is not None:
-        thread_row = await asyncio.to_thread(get_thread, thread_id)
+    async def _continue_idempotent_replay_from_row(
+        row: dict[str, Any],
+    ) -> JSONResponse:
+        turn_thread = str(row["thread"])
+        thread_row = await asyncio.to_thread(get_thread, turn_thread)
         if thread_row is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Thread {thread_id} not found",
+                detail=f"Thread {turn_thread} not found",
             )
         payload = TurnSendCreated(
             send_path="continue",
             thread=_thread_detail(thread_row),
-            turn=turn_created_from_row(duplicate),
+            turn=turn_created_from_row(row),
             idempotent_replay=True,
         )
         content = payload.model_dump(mode="json")
@@ -344,6 +341,17 @@ async def send_route(body: TurnSendCreate) -> TurnSendCreated:
         if isinstance(thread_dump, dict):
             thread_dump["idempotent_replay"] = True
         return JSONResponse(status_code=status.HTTP_200_OK, content=content)
+
+    if body.idempotency_key is None:
+        duplicate = await asyncio.to_thread(
+            find_duplicate_notice_closeout,
+            thread_id,
+            from_agent=body.from_agent,
+            subject=body.subject,
+            body=prepared.body,
+        )
+        if duplicate is not None:
+            return await _continue_idempotent_replay_from_row(duplicate)
     try:
         (
             thread_row,
@@ -368,13 +376,27 @@ async def send_route(body: TurnSendCreate) -> TurnSendCreated:
             attested_by=body.attested_by,
             user_agent=body.user_agent,
             from_agent_id=stored_from_agent_id,
+            send_idempotency_key=body.idempotency_key,
         )
         if claimed_existing:
-            from ...db.turns import get_turn_by_notice_closeout_key
+            from ...db.connection import connect
+            from ...db.send_idempotency import turn_row_by_id
             from ...notice_closeout_dedupe import (
                 notice_closeout_key_for_send,
                 turn_created_from_row,
             )
+
+            if body.idempotency_key is not None:
+
+                def _idem_turn_row() -> dict[str, object] | None:
+                    with connect() as conn:
+                        return turn_row_by_id(conn, turn_id)
+
+                idem_row = await asyncio.to_thread(_idem_turn_row)
+                if idem_row is not None:
+                    return await _continue_idempotent_replay_from_row(idem_row)
+
+            from ...db.turns import get_turn_by_notice_closeout_key
 
             closeout_key = notice_closeout_key_for_send(
                 from_agent=body.from_agent,
@@ -390,24 +412,7 @@ async def send_route(body: TurnSendCreate) -> TurnSendCreated:
                     notice_closeout_key=closeout_key,
                 )
             if duplicate_row is not None:
-                thread_row = await asyncio.to_thread(get_thread, thread_id)
-                if thread_row is None:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail=f"Thread {thread_id} not found",
-                    )
-                payload = TurnSendCreated(
-                    send_path="continue",
-                    thread=_thread_detail(thread_row),
-                    turn=turn_created_from_row(duplicate_row),
-                    idempotent_replay=True,
-                )
-                content = payload.model_dump(mode="json")
-                content["idempotent_replay"] = True
-                thread_dump = content.get("thread")
-                if isinstance(thread_dump, dict):
-                    thread_dump["idempotent_replay"] = True
-                return JSONResponse(status_code=status.HTTP_200_OK, content=content)
+                return await _continue_idempotent_replay_from_row(duplicate_row)
     except UnreadTurnsExist as e:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

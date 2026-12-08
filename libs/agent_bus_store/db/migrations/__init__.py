@@ -43,6 +43,7 @@ from . import (
     migration_032,  # noqa: F401 — registry import
     migration_034,  # noqa: F401 — registry import
     migration_037,  # noqa: F401 — registry import
+    migration_038,  # noqa: F401 — registry import
 )
 
 # Ordered list — append new migration modules here.
@@ -81,6 +82,7 @@ MIGRATIONS = [
     migration_032,
     migration_034,
     migration_037,
+    migration_038,
 ]
 
 
