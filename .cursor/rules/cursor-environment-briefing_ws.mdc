@@ -1,5 +1,5 @@
 ---
-description: On cortex_brief or a continuity brief, or when orienting to the Cursor IDE environment — full IDE briefing (affordances, paths, tool surface, Glass internals, UDS table, topology). Always-applied kernel is cursor-environment_ws.mdc.
+description: On cortex_brief or a continuity brief, or when orienting to the Cursor IDE environment — full IDE briefing (affordances, paths, tool surface, Molten/CDP internals, UDS table, topology). Always-applied kernel is cursor-environment_ws.mdc.
 alwaysApply: false
 rule_category: session
 apply_tier: required_gate
@@ -140,24 +140,24 @@ MCP tools are reached via `CallMcpTool` against the configured servers
 - `tmp/`: ephemeral; never committed; never referenced from durable
   knowledge (rules, cortex notes, journal entries).
 
-## Cursor Glass environments (:8, orion-node, jupiter)
+## Molten hosts (:8, orion-node, jupiter)
 
-Three registered Glass targets; CDP origins are **on io** (tunnel or local):
+Three registered Molten hosts; CDP origins are **on io** (tunnel or local):
 
 | Environment | `gui_host` | CDP origin on **io** | Typical use |
 |---|---|---|---|
-| **:8 Xvfb** | `:8` / `display="8"` | `http://127.0.0.1:9338` | Headless Glass on `io` |
-| **orion-node** | `orion-node` | `http://127.0.0.1:19338` | Attended Glass on orion-node (local **19338**) |
-| **jupiter** | `jupiter` | `http://127.0.0.1:19339` | Attended COSMIC Glass on jupiter (local **19338** → hub **19339**) |
+| **:8 Xvfb** | `:8` / `display="8"` | `http://127.0.0.1:9338` | Headless Molten desk on `io` |
+| **orion-node** | `orion-node` | `http://127.0.0.1:19338` | Attended Molten on orion-node (local **19338**) |
+| **jupiter** | `jupiter` | `http://127.0.0.1:19339` | Attended COSMIC Molten on jupiter (local **19338** → hub **19339**) |
 
-Both use the same Glass CDP helpers (`libs/cursor_bridge/glass_services_js.py`,
-`cursor_agents_hop.py`, `wake_delivery.py`): hop/spawn via
+Both use the same CDP helpers (`libs/cursor_bridge/glass_services_js.py` —
+filename legacy, `cursor_agents_hop.py`, `wake_delivery.py`): hop/spawn via
 `instantiationService`, wake via composer services (no `Input.*` keystrokes),
 rename via `renameComposer`, sidebar prune via archive CDP. The
 `ide_context_hop_monitor` path rotates context budget on **both** displays when
 configured.
 
-**MCP `cursor_bridge` direct Glass ops** (in addition to legacy agent-bus
+**MCP `cursor_bridge` direct Molten-host ops** (in addition to legacy agent-bus
 `open_tab` / `send_msg` / `status`): pass `gui_host=":8"` (default), `gui_host="orion-node"`, or `gui_host="jupiter"`.
 
 | op | Required params | Effect |
@@ -183,19 +183,19 @@ matching `/endpoint-subscriptions` `display`.
 or SSH fragments under public `config/` or `scripts/` — rule:
 `personal-workflow-local-tracking_ulg`.
 
-**Live Glass context budget:** `measure_ide_tab` probes
+**Live Molten context budget:** `measure_ide_tab` probes
 `composerDataService.getComposerHandleById` on `cursor_debug_url_for_gui_host(gui_host)`
 (`contextTokensUsed`, `contextTokenLimit`, `status`, summarized-conversation
 tokens) before falling back to JSONL estimates. `build_budget_block` raises
-`CONTEXT_BUDGET` at ≥55% window use, ≥35 tool calls, or any Glass
+`CONTEXT_BUDGET` at ≥55% window use, ≥35 tool calls, or any Molten
 summarization; `ide_context_hop_monitor` defers hops while `glass_status ==
-generating`.
+generating` (field name is legacy).
 
-**Synthetic hook / exit-code proofs (BOUND — Glass hop lineage):** Prefer
+**Synthetic hook / exit-code proofs (BOUND — Molten hop lineage):** Prefer
 the agent's **Shell tool** over `open_resource` / `command:` URI to open an IDE
 integrated Terminal (e.g. `command:workbench.action.terminal.new`). Specimen
-(still true): **orion-node** Glass (CDP **19338**) failed that path repeatedly;
-Shell returns exit code, stdout, and stderr. Same bind for sibling Glass hosts
+(still true): **orion-node** (CDP **19338**) failed that path repeatedly;
+Shell returns exit code, stdout, and stderr. Same bind for sibling Molten hosts
 proving hooks the same way. Process guidance only — does not change BIND hook
 code. Root copy: `RULES.md`.
 
