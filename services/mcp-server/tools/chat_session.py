@@ -10,6 +10,7 @@ imports — relay only per [universal:mcp].
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlparse
 
 from mcp_events import record
 
@@ -17,6 +18,28 @@ from tools.relay import _relay
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
+
+
+def _delegate_io_claude_house(cdp_url: str | None) -> bool:
+    """True when this process is the mcp bridge client and the URL is the io Claude house.
+
+    Jupiter's loopback is not that browser. The gateway forwarder is the
+    existing route, and only the bridge client may dial it.
+    """
+    raw = (cdp_url or "").strip()
+    if not raw:
+        return False
+    parsed = urlparse(raw)
+    if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "localhost"):
+        return False
+    if parsed.port != 9343:
+        return False
+    from cursor_bridge.cdp_gateway_forwarder import (
+        local_ipv4_addresses,
+        on_docker_bridge,
+    )
+
+    return on_docker_bridge(local_ipv4_addresses())
 
 
 def register_chat_session_tool(mcp: FastMCP) -> None:
@@ -101,6 +124,10 @@ def register_chat_session_tool(mcp: FastMCP) -> None:
                 }.items()
                 if v is not None and v != ""
             }
+            if _delegate_io_claude_house(cdp_url):
+                from tools.chat_session_io_house import run_probe
+
+                return run_probe(body)
             return _relay("POST", "/v1/chat-session/probe", json_body=body)
 
         if op == "observe":
@@ -116,6 +143,10 @@ def register_chat_session_tool(mcp: FastMCP) -> None:
                 }.items()
                 if v is not None and v != ""
             }
+            if _delegate_io_claude_house(cdp_url):
+                from tools.chat_session_io_house import run_observe
+
+                return run_observe(body)
             return _relay("POST", "/v1/chat-session/observe", json_body=body)
 
         if op == "code_project_preflight":
@@ -128,6 +159,10 @@ def register_chat_session_tool(mcp: FastMCP) -> None:
                 }.items()
                 if v is not None and v != ""
             }
+            if _delegate_io_claude_house(cdp_url):
+                from tools.chat_session_io_house import run_preflight
+
+                return run_preflight(body)
             return _relay(
                 "POST", "/v1/chat-session/code-project/preflight", json_body=body
             )
@@ -148,6 +183,10 @@ def register_chat_session_tool(mcp: FastMCP) -> None:
                 }.items()
                 if v is not None and v != ""
             }
+            if _delegate_io_claude_house(cdp_url):
+                from tools.chat_session_io_house import run_submit
+
+                return run_submit(body)
             return _relay(
                 "POST", "/v1/chat-session/code-project/submit", json_body=body
             )
