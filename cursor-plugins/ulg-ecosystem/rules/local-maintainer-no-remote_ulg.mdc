@@ -16,7 +16,7 @@ trigger_match_terms:
 
 Kernel lives in always-on `shared-checkout-worktree_ulg` (`¬push ∧ ¬pr`).
 
-`origin = backup / mirror only` · review close = local `@sha` + `git diff --stat <base>..HEAD` · ¬ GitHub PR as the review surface · land = local merge when told.
+Mirror of always-on: `origin = backup/mirror only` · review close = local `@sha` + diffstat · ¬ GitHub PR as review surface.
 
 **Invariant:** `sole_maintainer_local ⇒ ¬push ∧ ¬gh_pr ∧ ¬ask(pr)` unless the operator
 names that act ("push", "open a PR", `gh pr create`, "publish the branch").
