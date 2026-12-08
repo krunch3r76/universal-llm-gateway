@@ -317,13 +317,23 @@ def test_house_rules_over_budget_nongrowing_write_lands(
     smaller = _house_rules_body_exactly(8500)
     _seed_house_rules(sandbox_root, rel, over_body)
     current = paths.sha256_of_file(sandbox_root / rel)
-    landed = ops_text.write_file_impl(
+    refused = ops_text.write_file_impl(
         rel,
         smaller,
         expected_sha256=current,
         artifact_class="shared",
     )
+    assert refused["reason"] == "write.shorten_refused"
+    assert (sandbox_root / rel).read_text(encoding="utf-8") == over_body
+    landed = ops_text.write_file_impl(
+        rel,
+        smaller,
+        expected_sha256=current,
+        artifact_class="shared",
+        force=True,
+    )
     assert landed["status"] == "written"
+    assert landed["force_ack"] is True
     assert (sandbox_root / rel).read_text(encoding="utf-8") == smaller
 
 

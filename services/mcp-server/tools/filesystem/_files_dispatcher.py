@@ -41,6 +41,9 @@ def dispatch_files_op(
     export: bool = False,
     chunk_cursor: int | None = None,
     expected_read_sha256: str = "",
+    force: bool = False,
+    stage: bool = False,
+    confirm: str = "",
 ) -> dict[str, Any]:
     """Dispatch a cortex ``files`` op (MCP tool body + unit-test entry).
 
@@ -108,6 +111,9 @@ def dispatch_files_op(
             content,
             expected_sha256=expected_sha256 or None,
             if_absent=if_absent,
+            force=force,
+            stage=stage,
+            confirm=confirm or None,
         )
         result["_next"] = FS_WORKFLOW_HINTS["write"]
         return result
@@ -247,6 +253,9 @@ def register_files_tool(mcp: FastMCP) -> None:
         export: bool = False,
         chunk_cursor: int | None = None,
         expected_read_sha256: str = "",
+        force: bool = False,
+        stage: bool = False,
+        confirm: str = "",
     ) -> dict[str, Any]:
         """Unified file operations for the sandboxed /data/files directory.
 
@@ -276,7 +285,9 @@ def register_files_tool(mcp: FastMCP) -> None:
           write  — create/overwrite file (path, content required; optional
               expected_sha256 for concurrent-safe overwrite — bare hex from
               read_sha256 or ``sha256:``/``spec_sha256:``; if_absent for
-              create-only — see friction-13695 sidecar)
+              create-only — see friction-13695 sidecar). A strictly shorter
+              overwrite is refused unless force=true, or stage=true then
+              confirm=<confirm_token> (original untouched until confirm).
           write_binary — write base64-encoded binary data (path required,
               content = base64 string). Use to stage PDFs, images, or other
               binary files for downstream tools like extract_document.
@@ -348,4 +359,7 @@ def register_files_tool(mcp: FastMCP) -> None:
             export=export,
             chunk_cursor=chunk_cursor,
             expected_read_sha256=expected_read_sha256,
+            force=force,
+            stage=stage,
+            confirm=confirm,
         )

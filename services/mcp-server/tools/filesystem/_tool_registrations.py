@@ -34,6 +34,9 @@ def register_individual_tools(mcp: FastMCP) -> None:
         content: str,
         expected_sha256: str = "",
         if_absent: bool = False,
+        force: bool = False,
+        stage: bool = False,
+        confirm: str = "",
     ) -> dict[str, Any]:
         """Write *content* to *path* inside the sandboxed files directory.
 
@@ -49,6 +52,9 @@ def register_individual_tools(mcp: FastMCP) -> None:
             expected_sha256: Optional CAS guard — bare hex (``read_sha256``) or
                 ``sha256:<hex>`` / ``spec_sha256:<hex>``.
             if_absent: When True, write only if the file does not exist.
+            force: Admit an in-place shorter overwrite. Success sets force_ack.
+            stage: Write a temporary body and leave the original untouched.
+            confirm: Bare hex token from stage; replaces the original.
 
         Returns:
             {"status": "written", "path": "<resolved path>"} on success, or a
@@ -59,6 +65,9 @@ def register_individual_tools(mcp: FastMCP) -> None:
             content,
             expected_sha256=expected_sha256 or None,
             if_absent=if_absent,
+            force=force,
+            stage=stage,
+            confirm=confirm or None,
         )
 
     @mcp.tool(title="Read File")

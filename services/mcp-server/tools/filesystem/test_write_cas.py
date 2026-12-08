@@ -52,9 +52,9 @@ def test_matching_expected_sha256_overwrites(
     rel = "notes/spec.md"
     ops_text.write_file_impl(rel, "before")
     current = paths.sha256_of_file(sandbox_root / rel)
-    result = ops_text.write_file_impl(rel, "after", expected_sha256=current)
+    result = ops_text.write_file_impl(rel, "after!", expected_sha256=current)
     assert result["status"] == "written"
-    assert (sandbox_root / rel).read_text(encoding="utf-8") == "after"
+    assert (sandbox_root / rel).read_text(encoding="utf-8") == "after!"
 
 
 def test_bare_read_sha256_round_trips_as_expected(
@@ -67,9 +67,9 @@ def test_bare_read_sha256_round_trips_as_expected(
     ops_text.write_file_impl(rel, "before")
     bare = paths.sha256_hex_of_file(sandbox_root / rel)
     assert not bare.startswith("sha256:")
-    result = ops_text.write_file_impl(rel, "after", expected_sha256=bare)
+    result = ops_text.write_file_impl(rel, "after!", expected_sha256=bare)
     assert result["status"] == "written"
-    assert (sandbox_root / rel).read_text(encoding="utf-8") == "after"
+    assert (sandbox_root / rel).read_text(encoding="utf-8") == "after!"
 
 
 def test_mismatch_echo_canonicalizes_both_sides(

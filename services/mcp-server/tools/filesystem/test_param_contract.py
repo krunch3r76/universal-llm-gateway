@@ -28,9 +28,13 @@ _DEFAULTS: dict[str, object] = {
     "mode": "",
     "include_worktrees": False,
     "size_only": False,
+    "lean": False,
     "export": False,
     "chunk_cursor": None,
     "expected_read_sha256": "",
+    "force": False,
+    "stage": False,
+    "confirm": "",
 }
 
 # A non-default value per contract param, for the "provided" assertions.
@@ -46,9 +50,13 @@ _PROVIDED: dict[str, object] = {
     "mode": "content",
     "include_worktrees": True,
     "size_only": True,
+    "lean": True,
     "export": True,
     "chunk_cursor": 0,
     "expected_read_sha256": "a" * 64,
+    "force": True,
+    "stage": True,
+    "confirm": "a" * 64,
 }
 
 

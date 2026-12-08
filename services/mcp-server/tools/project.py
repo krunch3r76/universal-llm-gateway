@@ -20,6 +20,7 @@ the workspaces sandbox is mounted read/write.
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import os
 import re
 import shutil
@@ -32,8 +33,10 @@ from mcp_events import record
 from universal_logging import get_logger
 
 from ._durable_write import (
+    PreImageMismatchError,
     WriteVerifyError,
     durable_write_text,
+    path_flock,
     verify_persisted,
     write_verify_error_dict,
 )
@@ -67,6 +70,7 @@ from .filesystem._search_helpers import (
     find_workspaces_files,
     path_has_worktree_below_scope,
 )
+from .filesystem._shorten_guard import apply_shorten_policy, release_stage
 
 if TYPE_CHECKING:
     from fastmcp import FastMCP
@@ -948,19 +952,31 @@ def register_project_tools(mcp: FastMCP) -> None:
         return response
 
     @mcp.tool(title="Write Project File")
-    def write_project_file(path: str, content: str) -> dict[str, str]:
+    def write_project_file(
+        path: str,
+        content: str,
+        force: bool = False,
+        stage: bool = False,
+        confirm: str = "",
+    ) -> dict[str, Any]:
         """Write or create a file in the project directory.
 
         Creates parent directories as needed. Only text file types are writable.
+        A strictly shorter overwrite is refused unless ``force`` is set or the
+        caller stages then confirms. The original stays in place until confirm.
 
         Args:
             path: Relative file path, e.g. "agent-bus/src/new_module.py".
             content: Full file content to write.
+            force: Admit an in-place shorter overwrite. Success sets force_ack.
+            stage: Write a temporary body and leave the original untouched.
+            confirm: Bare hex token from stage; replaces the original.
 
         Returns:
             {"status": "written", "path": "<relative path>",
             "written_sha256": "<hex>"} — bare lowercase hex; callers compose
-            ``sha256:`` / ``spec_sha256:`` prefixes as needed.
+            ``sha256:`` / ``spec_sha256:`` prefixes as needed. A staged call
+            returns status ``staged`` and ``confirm_token`` instead.
         """
         target = _safe_project_path(path)
         suffix = target.suffix.lower()
@@ -969,21 +985,80 @@ def register_project_tools(mcp: FastMCP) -> None:
         if _is_binary(target):
             return {"error": f"Binary file type {suffix!r} cannot be written"}
 
-        target.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            written_sha256 = durable_write_text(target, content)
-            verify_persisted(target, written_sha256)
-        except WriteVerifyError as exc:
-            return cast("dict[str, str]", write_verify_error_dict(exc))
+        with path_flock(target):
+            prior_sha = None
+            if target.is_file():
+                prior_sha = hashlib.sha256(target.read_bytes()).hexdigest()
+            try:
+                shorten = apply_shorten_policy(
+                    dest=target,
+                    path_label=path.lstrip("/"),
+                    content=content,
+                    force=force,
+                    stage=stage,
+                    confirm=confirm,
+                    prior_sha256=prior_sha,
+                )
+            except ValueError as exc:
+                return {"error": str(exc)}
+            if shorten.action == "reject":
+                record(
+                    "mcp.tool.file.write_rejected",
+                    sandbox="workspaces",
+                    path=path,
+                    reason=shorten.reason,
+                    prior_bytes=shorten.prior_bytes,
+                    attempted_bytes=shorten.attempted_bytes,
+                )
+                return {
+                    "error": shorten.message,
+                    "reason": shorten.reason,
+                    "path": path.lstrip("/"),
+                    "prior_bytes": shorten.prior_bytes,
+                    "attempted_bytes": shorten.attempted_bytes,
+                }
+            if shorten.action == "staged":
+                record(
+                    "mcp.tool.file.write_staged",
+                    sandbox="workspaces",
+                    path=path,
+                    confirm_token=shorten.body.get("confirm_token"),
+                    prior_bytes=shorten.prior_bytes,
+                    staged_bytes=shorten.attempted_bytes,
+                )
+                staged = dict(shorten.body)
+                staged["path"] = path.lstrip("/")
+                return staged
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                written_sha256 = durable_write_text(
+                    target,
+                    content,
+                    expected_pre_image=shorten.expected_pre_image,
+                    already_locked=True,
+                )
+                verify_persisted(target, written_sha256)
+            except PreImageMismatchError as exc:
+                return {
+                    "error": str(exc),
+                    "reason": "file_sha256.mismatch",
+                    "path": path.lstrip("/"),
+                }
+            except WriteVerifyError as exc:
+                return cast("dict[str, Any]", write_verify_error_dict(exc))
+        if shorten.release_stage:
+            release_stage(target)
         rel = workspaces_relative(target, _PROJECT_ROOT.resolve())
         logger.info("write_project_file: %s (%d chars)", rel, len(content))
         record("mcp.project.file.written", path=rel, size=len(content))
-        return {
+        result: dict[str, Any] = {
             "status": "written",
             "path": rel,
             "uri": workspaces_share_uri(target, _PROJECT_ROOT.resolve()),
             "written_sha256": written_sha256,
         }
+        result.update(shorten.ack)
+        return result
 
     @mcp.tool(title="Edit Project File")
     def edit_project_file(

@@ -58,7 +58,7 @@ def test_cas_success_also_echoes_replaced_sha256(
     rel = "notes/spec.md"
     first = ops_text.write_file_impl(rel, "before")
     current = paths.sha256_of_file(sandbox_root / rel)
-    result = ops_text.write_file_impl(rel, "after", expected_sha256=current)
+    result = ops_text.write_file_impl(rel, "after!", expected_sha256=current)
     assert result["status"] == "written"
     assert result["replaced_sha256"] == first["written_sha256"]
 

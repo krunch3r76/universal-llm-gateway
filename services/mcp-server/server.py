@@ -371,6 +371,9 @@ def _build_server(
         export: bool = False,
         expected_read_sha256: str | dict[str, str] = "",
         chunk_cursor: int | None = None,
+        force: bool = False,
+        stage: bool = False,
+        confirm: str = "",
     ) -> dict[str, Any]:
         """Sandboxed file I/O (cortex, workspaces). Full catalog in tool description."""
         try:
@@ -407,6 +410,9 @@ def _build_server(
                 export=export,
                 expected_read_sha256=expected_read_sha256,
                 chunk_cursor=chunk_cursor,
+                force=force,
+                stage=stage,
+                confirm=confirm,
             )
         except Exception as exc:
             return _tool_error_envelope("fs", op, exc)

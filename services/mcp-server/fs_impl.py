@@ -139,6 +139,9 @@ def fs_impl(
     export: bool = False,
     expected_read_sha256: str | dict[str, str] = "",
     chunk_cursor: int | None = None,
+    force: bool = False,
+    stage: bool = False,
+    confirm: str = "",
 ) -> dict[str, Any]:
     """Dispatch one sandboxed fs op after offset containment.
 
@@ -257,6 +260,9 @@ def fs_impl(
             "export": export,
             "chunk_cursor": chunk_cursor,
             "expected_read_sha256": expected_read_sha256,
+            "force": force,
+            "stage": stage,
+            "confirm": confirm,
         },
     )
     if contract_error is not None:
@@ -453,6 +459,9 @@ def fs_impl(
                 chunk_cursor=chunk_cursor,
                 expected_read_sha256=expected_read_sha256,
                 workspaces_target_repo=workspaces_target_repo,
+                force=force,
+                stage=stage,
+                confirm=confirm,
             )
         if isinstance(result, dict) and "error" not in result:
             attach_batch_key_remap(
@@ -494,6 +503,9 @@ def fs_impl(
             export=export,
             chunk_cursor=chunk_cursor,
             expected_read_sha256=expected_read_sha256,
+            force=force,
+            stage=stage,
+            confirm=confirm,
         )
         if isinstance(result, dict) and "error" not in result:
             attach_batch_key_remap(

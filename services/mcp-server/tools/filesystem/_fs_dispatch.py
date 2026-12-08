@@ -78,7 +78,11 @@ OP_DOC: dict[str, tuple[str, str]] = {
         "(paths: list, sections?, export?, chunk_cursor?, expected_read_sha256?)",
         "read multiple files",
     ),
-    "write": ("(path, content)", "write/create file"),
+    "write": (
+        "(path, content, force?, stage?, confirm?)",
+        "write/create file; a shorter overwrite needs force=true or "
+        "stage=true then confirm=<token> (original stays until confirm)",
+    ),
     "append": ("(path, content)", "append to file"),
     "prepend": ("(path, content)", "prepend to file"),
     "replace": ("(path, target, content, all_occurrences?)", "replace text"),
@@ -178,6 +182,9 @@ CONTRACT_PARAMS: tuple[str, ...] = (
     "include_worktrees",
     "size_only",
     "lean",
+    "force",
+    "stage",
+    "confirm",
 )
 
 # Accepted values for the search `mode` selector (empty string == "auto").
@@ -211,6 +218,9 @@ PARAM_PURPOSE: dict[str, str] = {
         "full-file hash precondition; required to open an offset/limit window on "
         "markdown/converted documents (proof of prior md_list)"
     ),
+    "force": "admit an in-place shorter overwrite and return force_ack",
+    "stage": "write a temp body and leave the original untouched",
+    "confirm": "replace the original with the staged body for this token",
 }
 
 # unified op -> confusable params it actually consumes
@@ -221,7 +231,7 @@ OP_CONSUMES: dict[str, frozenset[str]] = {
     "read_multi": frozenset(
         {"section", "sections", "export", "chunk_cursor", "expected_read_sha256"}
     ),
-    "write": frozenset(),
+    "write": frozenset({"force", "stage", "confirm"}),
     "write_binary": frozenset(),
     "append_binary": frozenset(),
     "resolve_sha256": frozenset(),
@@ -312,8 +322,18 @@ def _param_provided(name: str, value: Any) -> bool:
         return bool(value)  # int sentinel is 0
     if name == "chunk_cursor":
         return value is not None and value != ""
-    if name in ("all_occurrences", "include_worktrees", "size_only", "lean", "export"):
+    if name in (
+        "all_occurrences",
+        "include_worktrees",
+        "size_only",
+        "lean",
+        "export",
+        "force",
+        "stage",
+    ):
         return value is True
+    if name == "confirm":
+        return bool(str(value or "").strip())
     if name == "sections":
         return bool(value)
     if name == "expected_read_sha256":
@@ -457,6 +477,9 @@ def dispatch_workspaces_op(
     chunk_cursor: int | None = None,
     expected_read_sha256: str = "",
     workspaces_target_repo: str | None = None,
+    force: bool = False,
+    stage: bool = False,
+    confirm: str = "",
 ) -> dict[str, Any]:
     """Dispatch a workspaces-sandbox fs op via the project adapter.
 
@@ -526,7 +549,7 @@ def dispatch_workspaces_op(
         fn = overflow_registry.get("write_project_file")
         if fn is None:
             return {"error": "write_project_file tool not available"}
-        return fn(path, content)
+        return fn(path, content, force=force, stage=stage, confirm=confirm)
 
     if op == "list":
         fn = overflow_registry.get("list_project_files")

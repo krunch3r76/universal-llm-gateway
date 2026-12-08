@@ -30,6 +30,7 @@ from ._paths import (
     sha256_of_file,
 )
 from ._share_uri_response import attach_dual_carry
+from ._shorten_guard import apply_shorten_policy, release_stage
 from ._write_authority import (
     classify_artifact_path,
     evaluate_house_rules_post_edit_size,
@@ -172,6 +173,9 @@ def write_file_impl(
     if_absent: bool = False,
     artifact_class: str | None = None,
     author: str | None = None,
+    force: bool = False,
+    stage: bool = False,
+    confirm: str | None = None,
 ) -> dict[str, Any]:
     """Write *content* to *path* inside the sandboxed files directory.
 
@@ -187,6 +191,11 @@ def write_file_impl(
       - Consult-class paths refuse unguarded overwrite; ``if_absent`` collisions
         name existing digest/author and may install a fork pointer.
       - Shared-document paths require ``expected_sha256`` when the file exists.
+      - A strictly shorter overwrite is refused (``write.shorten_refused``)
+        unless ``force=True`` (in-place, ``force_ack``) or ``stage=True``
+        then ``confirm=<token>`` (original untouched until confirm).
+        Create and same-or-longer replaces stay direct. ``force``, ``stage``,
+        and ``confirm`` are mutually exclusive.
 
     On success, response includes ``written_sha256``: bare lowercase hex of the
     resulting file bytes. Overwrites also include ``replaced_sha256`` when prior
@@ -233,7 +242,9 @@ def write_file_impl(
                 path=path, post_edit_text=content
             )
             if register_decision is not None:
-                return _apply_authority_rejection(path, dest, content, register_decision)
+                return _apply_authority_rejection(
+                    path, dest, content, register_decision
+                )
             if if_absent and dest.exists():
                 return write_rejection(
                     path=path,
@@ -246,7 +257,6 @@ def write_file_impl(
                         else format_sha256_uri(actual_sha256)
                     ),
                 )
-            replaced_sha256 = retain_before_overwrite(dest)
             pre_image_hex = sha256_hex_of_file(dest) if dest.is_file() else None
             # Prefix-normalize so read_sha256 (bare hex) round-trips into CAS write
             # without hand-editing (friction a:26153).
@@ -255,9 +265,7 @@ def write_file_impl(
             ):
                 expected_echo = format_sha256_uri(expected_sha256)
                 actual_echo = (
-                    None
-                    if pre_image_hex is None
-                    else format_sha256_uri(pre_image_hex)
+                    None if pre_image_hex is None else format_sha256_uri(pre_image_hex)
                 )
                 return write_rejection(
                     path=path,
@@ -270,6 +278,37 @@ def write_file_impl(
                     expected_sha256=expected_echo,
                     actual_sha256=actual_echo,
                 )
+            shorten = apply_shorten_policy(
+                dest=dest,
+                path_label=path.lstrip("/"),
+                content=content,
+                force=force,
+                stage=stage,
+                confirm=confirm,
+                prior_sha256=pre_image_hex,
+            )
+            if shorten.action == "reject":
+                return write_rejection(
+                    path=path,
+                    resolved=dest,
+                    reason=shorten.reason,
+                    message=shorten.message,
+                    prior_bytes=shorten.prior_bytes,
+                    attempted_bytes=shorten.attempted_bytes,
+                )
+            if shorten.action == "staged":
+                record(
+                    "mcp.tool.file.write_staged",
+                    path=path,
+                    resolved=str(dest),
+                    confirm_token=shorten.body.get("confirm_token"),
+                    prior_bytes=shorten.prior_bytes,
+                    staged_bytes=shorten.attempted_bytes,
+                )
+                return attach_dual_carry(
+                    shorten.body, sandbox="cortex", rel_path=path.lstrip("/")
+                )
+            replaced_sha256 = retain_before_overwrite(dest)
             try:
                 written_sha256 = write_content_durable(
                     dest,
@@ -317,6 +356,9 @@ def write_file_impl(
     }
     if replaced_sha256 is not None:
         result["replaced_sha256"] = replaced_sha256
+    result.update(shorten.ack)
+    if shorten.release_stage:
+        release_stage(dest)
     if classify_artifact_path(path, artifact_class=artifact_class) == "consult":
         result["artifact_class"] = "consult"
         result["consult_notice"] = (
