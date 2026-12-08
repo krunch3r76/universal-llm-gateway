@@ -12,7 +12,6 @@ A missing header stays on the SDK handshake path.
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from typing import TYPE_CHECKING
@@ -40,34 +39,6 @@ _PROTOCOL_HEADER = MCP_PROTOCOL_VERSION_HEADER.encode("ascii")
 _HEADERLESS_RETAINED_BODY_VERSIONS: frozenset[str] = frozenset(COMMON_PROTOCOL_VERSIONS)
 # Unsupported handshake proposals in the body are rewritten before the SDK sees them.
 _HEADERLESS_REWRITE_TARGET = "2025-11-25"
-
-# Provisional caller idle limits per mount (F6); override when measured.
-_SURFACE_CALLER_LIMIT_S: dict[str, float] = {
-    "code": float(os.environ.get("MCP_SURFACE_CONNECTION_LIMIT_CODE", "60")),
-    "life": float(os.environ.get("MCP_SURFACE_CONNECTION_LIMIT_LIFE", "120")),
-}
-# ``rag_search`` block wait per stamped mount. Measured on connector MCP mounts:
-# the connection closes at 60 s with no payload; the longest normal search return
-# observed was 58 s; each call carries 2–4 s of caller-side overhead. Keep the
-# budget below the 60 s limit with headroom for that overhead.
-_RAG_SEARCH_WAIT_BUDGET_S: dict[str, float] = {
-    "code": 50.0,
-    "life": 50.0,
-}
-
-
-def surface_caller_limit_s(surface: str | None) -> float:
-    """Return the provisional tool-connection idle limit for an MCP mount surface."""
-    if surface in _SURFACE_CALLER_LIMIT_S:
-        return _SURFACE_CALLER_LIMIT_S[surface]
-    return float(os.environ.get("MCP_RAG_SEARCH_WAIT_S", "90"))
-
-
-def rag_search_wait_budget_s(surface: str | None) -> float:
-    """Block budget for ``rag_search`` wait on the stamped mount surface."""
-    if surface in _RAG_SEARCH_WAIT_BUDGET_S:
-        return _RAG_SEARCH_WAIT_BUDGET_S[surface]
-    return float(os.environ.get("MCP_RAG_SEARCH_WAIT_S", "90"))
 
 
 class SurfaceStampMiddleware:

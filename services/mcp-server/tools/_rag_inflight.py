@@ -13,8 +13,8 @@ harmless:
 - identical requests (same canonical key from ``search_key``) share one backend
   search; later callers *attach* to the owner's result instead of starting a
   second search (``attached: true`` in their envelope);
-- ``wait`` returns inside the mount-surface wait budget (below each surface's
-  provisional connection limit; see ``dual_endpoint_http.rag_search_wait_budget_s``)
+- ``wait`` returns inside the mount-surface wait budget (below the measured
+  60 s connection cutoff; see ``resolve_wait_budget_s``)
   or raises ``SearchInFlightError`` carrying a ``search_id`` to
   poll with — the backend search keeps running on its worker thread;
 - a finished search stays cached for ``MCP_RAG_SEARCH_RESULT_TTL_S`` (default
@@ -50,7 +50,15 @@ from typing import Any
 
 from mcp_events import record
 
-WAIT_BUDGET_S = float(os.environ.get("MCP_RAG_SEARCH_WAIT_S", "90"))
+# Measured on connector MCP mounts: the connection closes at 60 s with no payload;
+# the longest normal search return observed was 58 s; each call carries 2–4 s of
+# caller-side overhead. Keep the budget below the 60 s limit with headroom.
+_MOUNT_WAIT_BUDGET_S: dict[str, float] = {
+    "code": 50.0,
+    "life": 50.0,
+}
+
+WAIT_BUDGET_S = float(os.environ.get("MCP_RAG_SEARCH_WAIT_S", "50"))
 RESULT_TTL_S = float(os.environ.get("MCP_RAG_SEARCH_RESULT_TTL_S", "600"))
 FAILED_RESULT_TTL_S = 30.0
 # Pipeline wall (model load + rerank) is ~240s; default max wall adds client buffer.
@@ -66,10 +74,8 @@ POLL_HINT = (
 
 def resolve_wait_budget_s(surface: str | None = None) -> float:
     """Return the ``rag_search`` block budget for the stamped MCP mount surface."""
-    if surface:
-        from dual_endpoint_http import rag_search_wait_budget_s
-
-        return rag_search_wait_budget_s(surface)
+    if surface in _MOUNT_WAIT_BUDGET_S:
+        return _MOUNT_WAIT_BUDGET_S[surface]
     return WAIT_BUDGET_S
 
 
