@@ -10,7 +10,10 @@ from chat_harvest.test_chrome import (
     SPECIMEN_12887_PROGRESS_BODY,
 )
 
-from agent_bus_store.producer_projection import classify_producer_link
+from agent_bus_store.producer_projection import (
+    classify_producer_link,
+    project_thread_producers,
+)
 from agent_bus_store.turns_models import ThreadStatus
 from agent_bus_store.wait_status import (
     build_suggested_next,
@@ -1017,8 +1020,8 @@ def test_a39199_replay_16643_admit_chrome_while_producer_unknown() -> None:
     )
 
 
-def test_a39199_unknown_producer_substantive_reply_still_completes() -> None:
-    """Unknown liveness must not hang when a non-chrome closeout exists (AC3)."""
+def test_a39199_unknown_producer_substantive_reply_stays_blocked() -> None:
+    """Non-terminal link: unknown producer blocks reply even when closeout exists."""
     thread = {"status": ThreadStatus.ACTIVE}
     turns = [
         _turn(1, "dispatch"),
@@ -1031,7 +1034,7 @@ def test_a39199_unknown_producer_substantive_reply_still_completes() -> None:
     ]
     comp = {"mode": "first_reply_from", "from_agent": "cursor-sdk"}
     producer = _producer("unknown")
-    assert wait_predicate_satisfied(
+    assert not wait_predicate_satisfied(
         thread,
         turns,
         after_turn=1,
@@ -1039,21 +1042,13 @@ def test_a39199_unknown_producer_substantive_reply_still_completes() -> None:
         execution_id="0e59a64f",
         producer=producer,
     )
-    reply = qualifying_reply_for_wait(
-        turns,
-        after_turn=1,
-        completion=comp,
-        execution_id="0e59a64f",
-        producer=producer,
-    )
-    assert reply is not None and reply["turn_number"] == 2
 
 
 _EXEC_9758 = "0c13ed79-781f-47db-8835-7946b0575b79"
 
 
-def test_a39323_pinned_proof_completes_while_in_flight() -> None:
-    """9758#341 — substantive cdp reply completes proof_reply_from during admit_grace."""
+def test_pinned_proof_blocked_while_in_flight_then_complete_when_terminal() -> None:
+    """Pinned proof_reply_from stays blocked while producer runs (inc 3 / ¬a:39323)."""
     thread = {"status": ThreadStatus.ACTIVE}
     turns = [
         _turn(340, "dispatch", subject="packet"),
@@ -1065,26 +1060,45 @@ def test_a39323_pinned_proof_completes_while_in_flight() -> None:
         ),
     ]
     comp = {"mode": "proof_reply_from", "from_agent": "web-anthropic"}
-    producer = {
+    in_flight = {
         "state": "in_flight",
         "execution_id": _EXEC_9758,
         "liveness_reason": "admit_grace",
         "delivery_at": None,
     }
+    assert not wait_predicate_satisfied(
+        thread,
+        turns,
+        after_turn=340,
+        completion=comp,
+        execution_id=_EXEC_9758,
+        producer=in_flight,
+    )
+    assert (
+        qualifying_reply_for_wait(
+            turns,
+            after_turn=340,
+            completion=comp,
+            execution_id=_EXEC_9758,
+            producer=in_flight,
+        )
+        is None
+    )
+    terminal = {"state": "terminal", "execution_id": _EXEC_9758}
     assert wait_predicate_satisfied(
         thread,
         turns,
         after_turn=340,
         completion=comp,
         execution_id=_EXEC_9758,
-        producer=producer,
+        producer=terminal,
     )
     reply = qualifying_reply_for_wait(
         turns,
         after_turn=340,
         completion=comp,
         execution_id=_EXEC_9758,
-        producer=producer,
+        producer=terminal,
     )
     assert reply is not None and reply["turn_number"] == 341
     assert (
@@ -1094,7 +1108,7 @@ def test_a39323_pinned_proof_completes_while_in_flight() -> None:
             after_turn=340,
             completion=comp,
             execution_id=_EXEC_9758,
-            producer=producer,
+            producer=terminal,
         )
         == "complete"
     )
@@ -1178,3 +1192,473 @@ def test_unpinned_wait_unchanged_with_cdp_admit_turn() -> None:
     comp = {"mode": "first_reply_from", "from_agent": "cursor-sdk"}
     assert is_complete(thread, turns, after_turn=1, completion=comp)
     assert derive_status(thread, turns, after_turn=1, completion=comp) == "complete"
+
+
+def _cursor_sdk_generate_link(*, linked_at: str, terminal_status=None) -> dict:
+    return {
+        "execution_id": "d6a93d64-18a9-4779-8238-89d6af49e415",
+        "pipeline_id": "cursor-sdk-generate",
+        "linked_at": linked_at,
+        "terminal_status": terminal_status,
+        "delivery_at": None,
+    }
+
+
+def _inc3_admit_only_turns() -> list:
+    return [
+        _turn(1, "dispatch", subject="team_dispatch packet"),
+        _turn(
+            2,
+            "dispatch",
+            subject="cursor-sdk generate admitted",
+            body="Worker thread `26912` — poll via poll_hint.",
+        ),
+    ]
+
+
+def test_inc3_unpinned_first_reply_blocked_at_60s_and_600s_link_age() -> None:
+    """Done-when: admit-only thread must not complete while producer is live."""
+    thread = {"status": ThreadStatus.ACTIVE}
+    turns = _inc3_admit_only_turns()
+    comp = {"mode": "first_reply_from", "from_agent": "cursor-sdk"}
+    scenarios = (
+        (
+            _cursor_sdk_generate_link(linked_at="2026-12-08T16:00:00Z"),
+            datetime(2026, 12, 8, 16, 1, 0, tzinfo=UTC),
+        ),
+        (
+            _cursor_sdk_generate_link(linked_at="2026-12-08T15:00:00Z"),
+            datetime(2026, 12, 8, 16, 10, 0, tzinfo=UTC),
+        ),
+    )
+    for link, now in scenarios:
+        producers = project_thread_producers([link], now=now)
+        assert not wait_predicate_satisfied(
+            thread,
+            turns,
+            after_turn=1,
+            completion=comp,
+            dispatch_links=[link],
+            producers=producers,
+        )
+
+
+def test_inc3_unpinned_proof_reply_blocked_at_60s_and_600s_link_age() -> None:
+    thread = {"status": ThreadStatus.ACTIVE}
+    turns = _inc3_admit_only_turns()
+    comp = {"mode": "proof_reply_from", "from_agent": "dispatch"}
+    scenarios = (
+        (
+            _cursor_sdk_generate_link(linked_at="2026-12-08T16:00:00Z"),
+            datetime(2026, 12, 8, 16, 1, 0, tzinfo=UTC),
+        ),
+        (
+            _cursor_sdk_generate_link(linked_at="2026-12-08T15:00:00Z"),
+            datetime(2026, 12, 8, 16, 10, 0, tzinfo=UTC),
+        ),
+    )
+    for link, now in scenarios:
+        producers = project_thread_producers([link], now=now)
+        assert not wait_predicate_satisfied(
+            thread,
+            turns,
+            after_turn=1,
+            completion=comp,
+            dispatch_links=[link],
+            producers=producers,
+        )
+
+
+def test_inc3_unpinned_completes_when_link_terminal_and_closeout_exists() -> None:
+    link = _cursor_sdk_generate_link(
+        linked_at="2026-12-08T15:00:00Z",
+        terminal_status="completed",
+    )
+    now = datetime(2026, 12, 8, 16, 10, 0, tzinfo=UTC)
+    producers = project_thread_producers([link], now=now)
+    thread = {"status": ThreadStatus.ACTIVE}
+    turns = [
+        *_inc3_admit_only_turns(),
+        _turn(
+            3,
+            "cursor-sdk",
+            subject="cursor-sdk CLOSEOUT d6a93d64-dispatch contract=freeform",
+            body="status: complete\nlanded.",
+        ),
+    ]
+    comp = {"mode": "first_reply_from", "from_agent": "cursor-sdk"}
+    assert wait_predicate_satisfied(
+        thread,
+        turns,
+        after_turn=1,
+        completion=comp,
+        dispatch_links=[link],
+        producers=producers,
+    )
+
+
+def test_inc3_status_done_completes_while_producer_in_flight() -> None:
+    """Ruling 13.2: status turns may complete while producer is still running."""
+    link = _cursor_sdk_generate_link(linked_at="2026-12-08T16:00:00Z")
+    now = datetime(2026, 12, 8, 16, 1, 0, tzinfo=UTC)
+    producers = project_thread_producers([link], now=now)
+    thread = {"status": ThreadStatus.ACTIVE}
+    turns = [
+        _turn(1, "dispatch", subject="packet"),
+        _turn(2, "cursor-sdk", subject="status:done", body="arc complete"),
+    ]
+    comp = {"mode": "status:done"}
+    assert wait_predicate_satisfied(
+        thread,
+        turns,
+        after_turn=1,
+        completion=comp,
+        dispatch_links=[link],
+        producers=producers,
+    )
+
+
+def test_inc3_thread_closed_completes_while_producer_in_flight() -> None:
+    link = _cursor_sdk_generate_link(linked_at="2026-12-08T16:00:00Z")
+    now = datetime(2026, 12, 8, 16, 1, 0, tzinfo=UTC)
+    producers = project_thread_producers([link], now=now)
+    thread = {"status": ThreadStatus.CLOSED}
+    turns = [_turn(1, "dispatch", subject="packet")]
+    comp = {"mode": "thread_closed"}
+    assert wait_predicate_satisfied(
+        thread,
+        turns,
+        after_turn=1,
+        completion=comp,
+        dispatch_links=[link],
+        producers=producers,
+    )
+
+
+_OLD_STALE_EXEC = "aaaaaaaa-1111-1111-1111-111111111111"
+_NEW_REUSE_EXEC = "bbbbbbbb-2222-2222-2222-222222222222"
+
+
+def _stale_old_link() -> dict:
+    return {
+        "execution_id": _OLD_STALE_EXEC,
+        "pipeline_id": "cursor-sdk-generate",
+        "linked_at": "2026-12-01T10:00:00Z",
+        "terminal_status": None,
+        "delivery_at": None,
+    }
+
+
+def _stale_new_link(*, terminal_status: str | None = "completed") -> dict:
+    return {
+        "execution_id": _NEW_REUSE_EXEC,
+        "pipeline_id": "cursor-sdk-generate",
+        "linked_at": "2026-12-08T16:00:00Z",
+        "terminal_status": terminal_status,
+        "delivery_at": "2026-12-08T16:05:00Z" if terminal_status else None,
+    }
+
+
+def _reused_thread_turns() -> list:
+    return [
+        _turn(1, "dispatch", subject="first dispatch packet"),
+        _turn(
+            2,
+            "dispatch",
+            subject=f"cursor-sdk generate admitted {_OLD_STALE_EXEC}",
+            body="older dispatch admit",
+        ),
+        _turn(3, "cursor-sdk", subject="cursor-sdk CLOSEOUT old", body="done"),
+        _turn(4, "dispatch", subject="second dispatch packet"),
+        _turn(
+            5,
+            "dispatch",
+            subject=f"cursor-sdk generate admitted {_NEW_REUSE_EXEC}",
+            body="new dispatch admit",
+        ),
+        _turn(
+            7,
+            "cursor-sdk",
+            subject=f"cursor-sdk CLOSEOUT {_NEW_REUSE_EXEC[:8]}-dispatch",
+            body="status: complete\nlanded.",
+        ),
+    ]
+
+
+def test_inc3_stale_link_does_not_block_unpinned_reply_waits() -> None:
+    """Past-grace stale link before after_turn must not block a later unpinned wait."""
+    old_link = _stale_old_link()
+    new_link = _stale_new_link()
+    now = datetime(2026, 12, 8, 16, 10, 0, tzinfo=UTC)
+    dispatch_links = [old_link, new_link]
+    producers = project_thread_producers(
+        dispatch_links,
+        now=now,
+        liveness_witnesses={_OLD_STALE_EXEC: "dead"},
+    )
+    thread = {"status": ThreadStatus.ACTIVE}
+    turns = _reused_thread_turns()
+    for mode, from_agent in (
+        ("first_reply_from", "cursor-sdk"),
+        ("proof_reply_from", "cursor-sdk"),
+    ):
+        comp = {"mode": mode, "from_agent": from_agent}
+        assert wait_predicate_satisfied(
+            thread,
+            turns,
+            after_turn=4,
+            completion=comp,
+            dispatch_links=dispatch_links,
+            producers=producers,
+        )
+
+
+def test_inc3_reused_thread_blocks_while_new_link_in_flight() -> None:
+    old_link = _stale_old_link()
+    new_link = _stale_new_link(terminal_status=None)
+    now = datetime(2026, 12, 8, 16, 10, 0, tzinfo=UTC)
+    dispatch_links = [old_link, new_link]
+    producers = project_thread_producers(dispatch_links, now=now)
+    thread = {"status": ThreadStatus.ACTIVE}
+    turns = _reused_thread_turns()[:6]
+    comp = {"mode": "first_reply_from", "from_agent": "cursor-sdk"}
+    assert not wait_predicate_satisfied(
+        thread,
+        turns,
+        after_turn=4,
+        completion=comp,
+        dispatch_links=dispatch_links,
+        producers=producers,
+    )
+
+
+def test_inc3_unpinned_rewait_after_dispatch_turn_blocks_on_progress_reply() -> None:
+    """Thread 26927 — re-wait after dispatch turn while producer still runs (bus turn 2)."""
+    exec_id = "554333d0-781f-47db-8835-7946b0575b79"
+    exec_prefix = exec_id[:8]
+    link = {
+        "execution_id": exec_id,
+        "pipeline_id": "cursor-sdk-generate",
+        "linked_at": "2026-12-08T17:46:00Z",
+        "terminal_status": None,
+        "delivery_at": None,
+    }
+    inside_grace = datetime(2026, 12, 8, 17, 47, 0, tzinfo=UTC)
+    past_grace = datetime(2026, 12, 8, 18, 0, 0, tzinfo=UTC)
+    thread = {"status": ThreadStatus.ACTIVE}
+    turns = [
+        _turn(9, "orci-job-handle-state-wake", subject="packet pointer"),
+        _turn(
+            10,
+            "cursor-sdk",
+            subject=f"cursor-sdk generate — {exec_prefix}",
+            body="admit_pending answered; worker running.",
+        ),
+        _turn(
+            11,
+            "cursor-sdk",
+            subject="cursor-sdk progress",
+            body=SPECIMEN_12887_PROGRESS_BODY,
+        ),
+        _turn(
+            12,
+            "cursor-sdk",
+            subject="cursor-sdk progress",
+            body=SPECIMEN_347_BODY,
+        ),
+    ]
+    after_turn = 11
+    dispatch_links = [link]
+    for now, witnesses in (
+        (inside_grace, None),
+        (past_grace, {exec_id: "live"}),
+    ):
+        producers = project_thread_producers(
+            [link],
+            now=now,
+            liveness_witnesses=witnesses,
+        )
+        for mode in ("first_reply_from", "proof_reply_from"):
+            comp = {"mode": mode, "from_agent": "cursor-sdk"}
+            assert not wait_predicate_satisfied(
+                thread,
+                turns,
+                after_turn=after_turn,
+                completion=comp,
+                dispatch_links=dispatch_links,
+                producers=producers,
+            )
+            assert (
+                derive_status(
+                    thread,
+                    turns,
+                    after_turn=after_turn,
+                    completion=comp,
+                    dispatch_links=dispatch_links,
+                    producers=producers,
+                )
+                != "complete"
+            )
+
+
+def test_inc3_earlier_running_link_dead_witness_does_not_block() -> None:
+    """Abandoned earlier link: reader witness dead releases a later unpinned wait."""
+    old_link = _stale_old_link()
+    new_link = _stale_new_link()
+    now = datetime(2026, 12, 8, 16, 10, 0, tzinfo=UTC)
+    dispatch_links = [old_link, new_link]
+    producers = project_thread_producers(
+        dispatch_links,
+        now=now,
+        liveness_witnesses={_OLD_STALE_EXEC: "dead"},
+    )
+    old_row = next(p for p in producers if p["execution_id"] == _OLD_STALE_EXEC)
+    assert old_row["liveness_reason"] == "stream_dead_no_terminal"
+    thread = {"status": ThreadStatus.ACTIVE}
+    turns = _reused_thread_turns()
+    comp = {"mode": "first_reply_from", "from_agent": "cursor-sdk"}
+    assert wait_predicate_satisfied(
+        thread,
+        turns,
+        after_turn=4,
+        completion=comp,
+        dispatch_links=dispatch_links,
+        producers=producers,
+    )
+
+
+def test_inc3_unpinned_wait_held_when_after_turn_equals_dispatch_admit_turn() -> None:
+    """Thread 26912 — poll_hint after_turn matches the turn that names the execution."""
+    exec_id = "554333d0-781f-47db-8835-7946b0575b79"
+    exec_prefix = exec_id[:8]
+    link = {
+        "execution_id": exec_id,
+        "pipeline_id": "cursor-sdk-generate",
+        "linked_at": "2026-12-08T17:46:00Z",
+        "terminal_status": None,
+        "delivery_at": None,
+    }
+    now = datetime(2026, 12, 8, 17, 47, 0, tzinfo=UTC)
+    producers = project_thread_producers([link], now=now)
+    thread = {"status": ThreadStatus.ACTIVE}
+    turns = [
+        _turn(9, "orci-job-handle-state-wake", subject="packet pointer"),
+        _turn(
+            10,
+            "cursor-sdk",
+            subject=f"cursor-sdk generate — {exec_prefix}",
+            body="admit_pending answered; worker running.",
+        ),
+        _turn(
+            11,
+            "cursor-sdk",
+            subject="cursor-sdk progress",
+            body=SPECIMEN_347_BODY,
+        ),
+    ]
+    after_turn = 10
+    dispatch_links = [link]
+    for mode in ("first_reply_from", "proof_reply_from"):
+        comp = {"mode": mode, "from_agent": "cursor-sdk"}
+        assert not wait_predicate_satisfied(
+            thread,
+            turns,
+            after_turn=after_turn,
+            completion=comp,
+            dispatch_links=dispatch_links,
+            producers=producers,
+        )
+        assert (
+            derive_status(
+                thread,
+                turns,
+                after_turn=after_turn,
+                completion=comp,
+                dispatch_links=dispatch_links,
+                producers=producers,
+            )
+            != "complete"
+        )
+        assert (
+            qualifying_reply_for_wait(
+                turns,
+                after_turn=after_turn,
+                completion=comp,
+                dispatch_links=dispatch_links,
+            )
+            is not None
+        )
+
+
+def test_inc3_pinned_wait_on_new_exec_ignores_stale_unknown_link() -> None:
+    old_link = _stale_old_link()
+    new_link = _stale_new_link()
+    dispatch_links = [old_link, new_link]
+    thread = {"status": ThreadStatus.ACTIVE}
+    turns = _reused_thread_turns()
+    comp = {"mode": "first_reply_from", "from_agent": "cursor-sdk"}
+    producer = classify_producer_link(
+        execution_id=_NEW_REUSE_EXEC,
+        dispatch_links=dispatch_links,
+        now=datetime(2026, 12, 8, 16, 10, 0, tzinfo=UTC),
+    )
+    assert wait_predicate_satisfied(
+        thread,
+        turns,
+        after_turn=4,
+        completion=comp,
+        execution_id=_NEW_REUSE_EXEC,
+        producer=producer,
+        dispatch_links=dispatch_links,
+    )
+
+
+def test_inc3_fix6_completed_backfill_witness_releases_earlier_unpinned_wait() -> None:
+    """GIW completed for an earlier null-terminal link releases unpinned reply wait."""
+    old_link = _stale_old_link()
+    new_link = _stale_new_link()
+    now = datetime(2026, 12, 8, 16, 10, 0, tzinfo=UTC)
+    dispatch_links = [old_link, new_link]
+    producers = project_thread_producers(
+        dispatch_links,
+        now=now,
+        liveness_witnesses={_OLD_STALE_EXEC: "dead"},
+    )
+    thread = {"status": ThreadStatus.ACTIVE}
+    turns = _reused_thread_turns()
+    comp = {"mode": "first_reply_from", "from_agent": "cursor-sdk"}
+    assert wait_predicate_satisfied(
+        thread,
+        turns,
+        after_turn=4,
+        completion=comp,
+        dispatch_links=dispatch_links,
+        producers=producers,
+    )
+
+
+def test_inc3_fix6_probe_not_found_on_earlier_link_still_holds_unpinned_wait() -> None:
+    """404 probe_not_found leaves unknown/no_liveness_signal — earlier link still holds."""
+    old_link = _stale_old_link()
+    new_link = _stale_new_link(terminal_status=None)
+    now = datetime(2026, 12, 8, 16, 10, 0, tzinfo=UTC)
+    dispatch_links = [old_link, new_link]
+    producers = project_thread_producers(
+        dispatch_links,
+        now=now,
+        liveness_witnesses={_OLD_STALE_EXEC: None},
+    )
+    old_row = next(p for p in producers if p["execution_id"] == _OLD_STALE_EXEC)
+    assert old_row["state"] == "unknown"
+    assert old_row["liveness_reason"] == "no_liveness_signal"
+    thread = {"status": ThreadStatus.ACTIVE}
+    turns = _reused_thread_turns()[:6]
+    comp = {"mode": "first_reply_from", "from_agent": "cursor-sdk"}
+    assert not wait_predicate_satisfied(
+        thread,
+        turns,
+        after_turn=4,
+        completion=comp,
+        dispatch_links=dispatch_links,
+        producers=producers,
+    )

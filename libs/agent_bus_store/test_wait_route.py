@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from agent_bus_store import create_app
 from agent_bus_store.auth import require_token
+from agent_bus_store.routes.wait import build_wait_read_hints
 
 
 def _app(tmp_path):
@@ -541,6 +542,60 @@ def test_wait_producers_orders_in_flight_before_recent_terminal(tmp_path) -> Non
         assert body["producer"]["state"] == "unknown"
 
 
+def test_wait_probes_all_dispatch_tied_past_grace_links(tmp_path, monkeypatch) -> None:
+    """Unpinned wait probes every non-terminal link past admit grace."""
+    from datetime import UTC, datetime, timedelta
+
+    from agent_bus_store.db import admit_dispatch
+    from agent_bus_store.db.connection import connect
+    from agent_bus_store.sdk_liveness import LivenessVerdict
+
+    calls: list[str | None] = []
+
+    async def _probe(**kwargs):
+        calls.append(kwargs.get("link_execution_id"))
+        return LivenessVerdict.SKIP_LIVE, "worker_live", None
+
+    monkeypatch.setattr(
+        "agent_bus_store.routes.wait.evaluate_link_liveness_async",
+        _probe,
+    )
+    with TestClient(_app(tmp_path)) as client:
+        created = client.post(
+            "/threads/with-turn",
+            json={
+                "slug": "wait-unpinned-probe",
+                "from": "claude-cursor",
+                "to": "web-anthropic",
+                "subject": "handoff",
+                "body": "brief",
+                "lifecycle_state": "pending",
+            },
+        )
+        assert created.status_code == 201
+        thread_id = created.json()["thread"]["id"]
+        for execution_id in ("exec-a", "exec-b"):
+            admit_dispatch(
+                thread_id=thread_id,
+                execution_id=execution_id,
+                pipeline_id="cursor-sdk-generate",
+            )
+        old = (datetime.now(UTC) - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with connect() as conn:
+            conn.execute(
+                "UPDATE thread_dispatch_links SET linked_at = ? WHERE thread_id = ?",
+                (old, thread_id),
+            )
+            conn.commit()
+        resp = client.get(
+            f"/threads/{thread_id}/wait"
+            "?after_turn=1&wait=0&completion=first_reply_from"
+            "&from_agent=web-anthropic"
+        )
+        assert resp.status_code == 200
+        assert set(calls) == {"exec-a", "exec-b"}
+
+
 def test_wait_probes_only_pinned_past_grace_link(tmp_path, monkeypatch) -> None:
     """N past-grace links: wait probes the pinned execution_id once.
 
@@ -560,7 +615,7 @@ def test_wait_probes_only_pinned_past_grace_link(tmp_path, monkeypatch) -> None:
         return LivenessVerdict.SKIP_LIVE, "worker_live", None
 
     monkeypatch.setattr(
-        "agent_bus_store.sdk_liveness.evaluate_link_liveness_async",
+        "agent_bus_store.routes.wait.evaluate_link_liveness_async",
         _probe,
     )
     n_links = 8
@@ -898,3 +953,535 @@ def test_wait_status_done_without_generate_producer_completes(tmp_path) -> None:
         )
         assert resp.status_code == 200
         assert resp.json()["complete"] is True
+
+
+def test_build_wait_read_hints_names_newest_link() -> None:
+    hints = build_wait_read_hints(
+        thread_id="26912",
+        dispatch_links=[
+            {"execution_id": "exec-stale", "linked_at": "2026-01-01T00:00:00Z"},
+            {"execution_id": "exec-newest", "linked_at": "2026-12-08T16:00:00Z"},
+        ],
+    )
+    rearm = [line for line in hints if line.startswith("re-arm")]
+    assert len(rearm) == 1
+    assert "execution_id=exec-newest" in rearm[0]
+
+
+_OLD_FIX6_EXEC = "aaaaaaaa-1111-1111-1111-111111111111"
+_NEW_FIX6_EXEC = "bbbbbbbb-2222-2222-2222-222222222222"
+_FIX6B_E1 = "cccccccc-1111-1111-1111-111111111111"
+_FIX6B_E2 = "dddddddd-2222-2222-2222-222222222222"
+
+
+def test_inc3_fix6b_thread_probe_completed_for_other_execution_does_not_release_e1(
+    tmp_path, monkeypatch
+) -> None:
+    """GIW dispatch-status completed naming e2 must not release still-running e1.
+
+    Break: two links on a reused thread share one probe payload; classify_probe
+    must use sole_link=False so e1 stays in_flight while e2 reads dead.
+    A sibling closeout must not complete the wait until e1 is terminal or gone.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from agent_bus_store import sdk_liveness as sl
+    from agent_bus_store.db import admit_dispatch
+    from agent_bus_store.db.connection import connect
+
+    async def _probe(_thread_id: str) -> sl.ProbeResult:
+        return sl.ProbeResult(
+            payload={"status": "completed", "execution_id": _FIX6B_E2},
+            http_status=200,
+            error=None,
+        )
+
+    async def _eval(**kwargs):
+        kwargs["probe_fn"] = _probe
+        return await sl.evaluate_link_liveness_async(**kwargs)
+
+    monkeypatch.setattr(
+        "agent_bus_store.routes.wait.evaluate_link_liveness_async",
+        _eval,
+    )
+    with TestClient(_app(tmp_path)) as client:
+        created = client.post(
+            "/threads/with-turn",
+            json={
+                "slug": "fix6b-exec-match",
+                "from": "dispatch",
+                "to": "cursor-sdk",
+                "subject": "packet",
+                "body": "brief",
+                "lifecycle_state": "pending",
+            },
+        )
+        assert created.status_code == 201
+        thread_id = created.json()["thread"]["id"]
+        for execution_id in (_FIX6B_E1, _FIX6B_E2):
+            admit_dispatch(
+                thread_id=thread_id,
+                execution_id=execution_id,
+                pipeline_id="cursor-sdk-generate",
+            )
+        old = (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with connect() as conn:
+            conn.execute(
+                "UPDATE thread_dispatch_links SET linked_at = ? WHERE thread_id = ?",
+                (old, thread_id),
+            )
+            conn.commit()
+        client.post(
+            "/turns",
+            json={
+                "thread": thread_id,
+                "from": "cursor-sdk",
+                "to": "dispatch",
+                "subject": f"cursor-sdk CLOSEOUT {_FIX6B_E2[:8]}",
+                "body": "status: complete\nlanded.",
+                "after_turn": 1,
+            },
+        )
+        resp = client.get(
+            f"/threads/{thread_id}/wait"
+            "?after_turn=1&wait=0&completion=first_reply_from"
+            "&from_agent=cursor-sdk"
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["complete"] is False
+        producers = {row["execution_id"]: row for row in body["producers"]}
+        assert producers[_FIX6B_E1]["state"] == "in_flight"
+        assert producers[_FIX6B_E1]["liveness_reason"] == "witness_live"
+        assert producers[_FIX6B_E2]["liveness_reason"] == "stream_dead_no_terminal"
+
+
+def test_inc3_fix6_completed_probe_releases_unpinned_wait_on_reused_thread(
+    tmp_path, monkeypatch
+) -> None:
+    """TERMINAL_BACKFILL completed on earlier link does not hold unpinned reply wait."""
+    from datetime import UTC, datetime, timedelta
+
+    from agent_bus_store.db import admit_dispatch
+    from agent_bus_store.db.connection import connect
+    from agent_bus_store.sdk_liveness import LivenessVerdict
+
+    async def _probe(**kwargs):
+        eid = kwargs.get("link_execution_id")
+        if eid == _OLD_FIX6_EXEC:
+            return LivenessVerdict.TERMINAL_BACKFILL, "probe_terminal", "completed"
+        return LivenessVerdict.SKIP_LIVE, "worker_live", None
+
+    monkeypatch.setattr(
+        "agent_bus_store.routes.wait.evaluate_link_liveness_async",
+        _probe,
+    )
+    with TestClient(_app(tmp_path)) as client:
+        created = client.post(
+            "/threads/with-turn",
+            json={
+                "slug": "fix6-completed-release",
+                "from": "dispatch",
+                "to": "cursor-sdk",
+                "subject": "packet",
+                "body": "brief",
+                "lifecycle_state": "pending",
+            },
+        )
+        assert created.status_code == 201
+        thread_id = created.json()["thread"]["id"]
+        for execution_id in (_OLD_FIX6_EXEC, _NEW_FIX6_EXEC):
+            admit_dispatch(
+                thread_id=thread_id,
+                execution_id=execution_id,
+                pipeline_id="cursor-sdk-generate",
+            )
+        now_s = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        old = (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with connect() as conn:
+            conn.execute(
+                "UPDATE thread_dispatch_links SET linked_at = ? WHERE execution_id = ?",
+                (old, _OLD_FIX6_EXEC),
+            )
+            conn.execute(
+                "UPDATE thread_dispatch_links SET terminal_status = 'completed', "
+                "delivery_at = ? WHERE execution_id = ?",
+                (now_s, _NEW_FIX6_EXEC),
+            )
+            conn.commit()
+        client.post(
+            "/turns",
+            json={
+                "thread": thread_id,
+                "from": "cursor-sdk",
+                "to": "dispatch",
+                "subject": f"cursor-sdk CLOSEOUT {_NEW_FIX6_EXEC[:8]}",
+                "body": "status: complete\nlanded.",
+                "after_turn": 1,
+            },
+        )
+        resp = client.get(
+            f"/threads/{thread_id}/wait"
+            "?after_turn=1&wait=0&completion=first_reply_from"
+            "&from_agent=cursor-sdk"
+        )
+        assert resp.status_code == 200
+        assert resp.json()["complete"] is True
+
+
+def test_inc3_fix6_status_and_thread_closed_waits_skip_liveness_probes(
+    tmp_path, monkeypatch
+) -> None:
+    """Status-turn and thread-close modes must not call evaluate_link_liveness_async."""
+    from datetime import UTC, datetime, timedelta
+
+    from agent_bus_store.db import admit_dispatch, close_thread
+    from agent_bus_store.db.connection import connect
+    from agent_bus_store.sdk_liveness import LivenessVerdict
+
+    calls: list[str | None] = []
+
+    async def _probe(**kwargs):
+        calls.append(kwargs.get("link_execution_id"))
+        return LivenessVerdict.SKIP_LIVE, "worker_live", None
+
+    monkeypatch.setattr(
+        "agent_bus_store.routes.wait.evaluate_link_liveness_async",
+        _probe,
+    )
+    with TestClient(_app(tmp_path)) as client:
+        created = client.post(
+            "/threads/with-turn",
+            json={
+                "slug": "fix6-skip-probe",
+                "from": "dispatch",
+                "to": "cursor-sdk",
+                "subject": "packet",
+                "body": "brief",
+                "lifecycle_state": "pending",
+            },
+        )
+        assert created.status_code == 201
+        thread_id = created.json()["thread"]["id"]
+        admit_dispatch(
+            thread_id=thread_id,
+            execution_id="exec-status-skip",
+            pipeline_id="team-dispatch",
+        )
+        old = (datetime.now(UTC) - timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with connect() as conn:
+            conn.execute(
+                "UPDATE thread_dispatch_links SET linked_at = ? WHERE thread_id = ?",
+                (old, thread_id),
+            )
+            conn.commit()
+        client.post(
+            "/turns",
+            json={
+                "thread": thread_id,
+                "from": "cursor-sdk",
+                "to": "dispatch",
+                "subject": "status:done",
+                "body": "arc complete",
+                "after_turn": 1,
+            },
+        )
+        calls.clear()
+        status_resp = client.get(
+            f"/threads/{thread_id}/wait?after_turn=1&wait=0&completion=status:done"
+        )
+        assert status_resp.status_code == 200
+        assert status_resp.json()["complete"] is True
+        assert calls == []
+
+        close_thread(thread_id)
+        closed_resp = client.get(
+            f"/threads/{thread_id}/wait?after_turn=1&wait=0&completion=thread_closed"
+        )
+        assert closed_resp.status_code == 200
+        assert closed_resp.json()["complete"] is True
+        assert calls == []
+
+
+_FIX6C_E1 = "eeeeeeee-1111-1111-1111-111111111111"
+_FIX6C_E2 = "ffffffff-2222-2222-2222-222222222222"
+
+
+def test_inc3_fix6c_completed_without_execution_id_holds_multi_link_unpinned(
+    tmp_path, monkeypatch
+) -> None:
+    """GIW completed with no execution_id must not release either past-grace link (defect A)."""
+    from datetime import UTC, datetime, timedelta
+
+    from agent_bus_store import sdk_liveness as sl
+    from agent_bus_store.db import admit_dispatch
+    from agent_bus_store.db.connection import connect
+
+    async def _probe(_thread_id: str) -> sl.ProbeResult:
+        return sl.ProbeResult(
+            payload={"status": "completed"},
+            http_status=200,
+            error=None,
+        )
+
+    async def _eval(**kwargs):
+        kwargs["probe_fn"] = _probe
+        return await sl.evaluate_link_liveness_async(**kwargs)
+
+    monkeypatch.setattr(
+        "agent_bus_store.routes.wait.evaluate_link_liveness_async",
+        _eval,
+    )
+    with TestClient(_app(tmp_path)) as client:
+        created = client.post(
+            "/threads/with-turn",
+            json={
+                "slug": "fix6c-completed-null-unpinned",
+                "from": "dispatch",
+                "to": "cursor-sdk",
+                "subject": "packet",
+                "body": "brief",
+                "lifecycle_state": "pending",
+            },
+        )
+        assert created.status_code == 201
+        thread_id = created.json()["thread"]["id"]
+        for execution_id in (_FIX6C_E1, _FIX6C_E2):
+            admit_dispatch(
+                thread_id=thread_id,
+                execution_id=execution_id,
+                pipeline_id="cursor-sdk-generate",
+            )
+        old = (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with connect() as conn:
+            conn.execute(
+                "UPDATE thread_dispatch_links SET linked_at = ? WHERE thread_id = ?",
+                (old, thread_id),
+            )
+            conn.commit()
+        resp = client.get(
+            f"/threads/{thread_id}/wait"
+            "?after_turn=1&wait=0&completion=first_reply_from"
+            "&from_agent=cursor-sdk"
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["complete"] is False
+        producers = {row["execution_id"]: row for row in body["producers"]}
+        assert producers[_FIX6C_E1]["liveness_reason"] != "stream_dead_no_terminal"
+        assert producers[_FIX6C_E2]["liveness_reason"] != "stream_dead_no_terminal"
+
+
+def test_inc3_fix6c_completed_without_execution_id_holds_multi_link_pinned(
+    tmp_path, monkeypatch
+) -> None:
+    """Pinned e1 with GIW completed sans execution_id stays in_flight (defect A, pinned)."""
+    from datetime import UTC, datetime, timedelta
+
+    from agent_bus_store import sdk_liveness as sl
+    from agent_bus_store.db import admit_dispatch
+    from agent_bus_store.db.connection import connect
+
+    async def _probe(_thread_id: str) -> sl.ProbeResult:
+        return sl.ProbeResult(
+            payload={"status": "completed"},
+            http_status=200,
+            error=None,
+        )
+
+    async def _eval(**kwargs):
+        kwargs["probe_fn"] = _probe
+        return await sl.evaluate_link_liveness_async(**kwargs)
+
+    monkeypatch.setattr(
+        "agent_bus_store.routes.wait.evaluate_link_liveness_async",
+        _eval,
+    )
+    with TestClient(_app(tmp_path)) as client:
+        created = client.post(
+            "/threads/with-turn",
+            json={
+                "slug": "fix6c-completed-null-pinned",
+                "from": "dispatch",
+                "to": "cursor-sdk",
+                "subject": "packet",
+                "body": "brief",
+                "lifecycle_state": "pending",
+            },
+        )
+        assert created.status_code == 201
+        thread_id = created.json()["thread"]["id"]
+        for execution_id in (_FIX6C_E1, _FIX6C_E2):
+            admit_dispatch(
+                thread_id=thread_id,
+                execution_id=execution_id,
+                pipeline_id="cursor-sdk-generate",
+            )
+        old = (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with connect() as conn:
+            conn.execute(
+                "UPDATE thread_dispatch_links SET linked_at = ? WHERE thread_id = ?",
+                (old, thread_id),
+            )
+            conn.commit()
+        resp = client.get(
+            f"/threads/{thread_id}/wait"
+            "?after_turn=1&wait=0&completion=first_reply_from"
+            f"&from_agent=cursor-sdk&execution_id={_FIX6C_E1}"
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["complete"] is False
+        assert body["producer"]["execution_id"] == _FIX6C_E1
+        assert body["producer"]["liveness_reason"] != "stream_dead_no_terminal"
+
+
+def test_inc3_fix6c_running_other_execution_stale_heartbeat_holds_e1_unpinned(
+    tmp_path, monkeypatch
+) -> None:
+    """Running e2 with stale heartbeat must not release still-running e1 (defect B)."""
+    from datetime import UTC, datetime, timedelta
+
+    from agent_bus_store import sdk_liveness as sl
+    from agent_bus_store.db import admit_dispatch
+    from agent_bus_store.db.connection import connect
+
+    stale_hb = (datetime.now(UTC) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    async def _probe(_thread_id: str) -> sl.ProbeResult:
+        return sl.ProbeResult(
+            payload={
+                "status": "running",
+                "execution_id": _FIX6C_E2,
+                "last_heartbeat_at": stale_hb,
+            },
+            http_status=200,
+            error=None,
+        )
+
+    async def _eval(**kwargs):
+        kwargs["probe_fn"] = _probe
+        return await sl.evaluate_link_liveness_async(**kwargs)
+
+    monkeypatch.setattr(
+        "agent_bus_store.routes.wait.evaluate_link_liveness_async",
+        _eval,
+    )
+    with TestClient(_app(tmp_path)) as client:
+        created = client.post(
+            "/threads/with-turn",
+            json={
+                "slug": "fix6c-stale-other-exec",
+                "from": "dispatch",
+                "to": "cursor-sdk",
+                "subject": "packet",
+                "body": "brief",
+                "lifecycle_state": "pending",
+            },
+        )
+        assert created.status_code == 201
+        thread_id = created.json()["thread"]["id"]
+        for execution_id in (_FIX6C_E1, _FIX6C_E2):
+            admit_dispatch(
+                thread_id=thread_id,
+                execution_id=execution_id,
+                pipeline_id="cursor-sdk-generate",
+            )
+        old = (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with connect() as conn:
+            conn.execute(
+                "UPDATE thread_dispatch_links SET linked_at = ? WHERE thread_id = ?",
+                (old, thread_id),
+            )
+            conn.commit()
+        resp = client.get(
+            f"/threads/{thread_id}/wait"
+            "?after_turn=1&wait=0&completion=first_reply_from"
+            "&from_agent=cursor-sdk"
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["complete"] is False
+        producers = {row["execution_id"]: row for row in body["producers"]}
+        assert producers[_FIX6C_E1]["liveness_reason"] != "stream_dead_no_terminal"
+
+
+def test_inc3_fix6c_completed_names_e1_releases_and_reply_completes_wait(
+    tmp_path, monkeypatch
+) -> None:
+    """Completed probe naming e1 releases e1; a later closeout still completes the wait."""
+    from datetime import UTC, datetime, timedelta
+
+    from agent_bus_store import sdk_liveness as sl
+    from agent_bus_store.db import admit_dispatch
+    from agent_bus_store.db.connection import connect
+
+    async def _probe(_thread_id: str) -> sl.ProbeResult:
+        return sl.ProbeResult(
+            payload={"status": "completed", "execution_id": _FIX6C_E1},
+            http_status=200,
+            error=None,
+        )
+
+    async def _eval(**kwargs):
+        kwargs["probe_fn"] = _probe
+        return await sl.evaluate_link_liveness_async(**kwargs)
+
+    monkeypatch.setattr(
+        "agent_bus_store.routes.wait.evaluate_link_liveness_async",
+        _eval,
+    )
+    with TestClient(_app(tmp_path)) as client:
+        created = client.post(
+            "/threads/with-turn",
+            json={
+                "slug": "fix6c-completed-e1-release",
+                "from": "dispatch",
+                "to": "cursor-sdk",
+                "subject": "packet",
+                "body": "brief",
+                "lifecycle_state": "pending",
+            },
+        )
+        assert created.status_code == 201
+        thread_id = created.json()["thread"]["id"]
+        for execution_id in (_FIX6C_E1, _FIX6C_E2):
+            admit_dispatch(
+                thread_id=thread_id,
+                execution_id=execution_id,
+                pipeline_id="cursor-sdk-generate",
+            )
+        now_s = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        old = (datetime.now(UTC) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with connect() as conn:
+            conn.execute(
+                "UPDATE thread_dispatch_links SET linked_at = ? WHERE thread_id = ?",
+                (old, thread_id),
+            )
+            conn.execute(
+                "UPDATE thread_dispatch_links SET terminal_status = 'completed', "
+                "delivery_at = ? WHERE execution_id = ?",
+                (now_s, _FIX6C_E2),
+            )
+            conn.commit()
+        client.post(
+            "/turns",
+            json={
+                "thread": thread_id,
+                "from": "cursor-sdk",
+                "to": "dispatch",
+                "subject": f"cursor-sdk CLOSEOUT {_FIX6C_E2[:8]}",
+                "body": "status: complete\nlanded.",
+                "after_turn": 1,
+            },
+        )
+        resp = client.get(
+            f"/threads/{thread_id}/wait"
+            "?after_turn=1&wait=0&completion=first_reply_from"
+            "&from_agent=cursor-sdk"
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["complete"] is True
+        producers = {row["execution_id"]: row for row in body["producers"]}
+        assert producers[_FIX6C_E1]["liveness_reason"] == "stream_dead_no_terminal"

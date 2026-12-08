@@ -28,9 +28,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any, Literal, TypedDict
 
 from agent_seat.registry import normalize_bus_address
+from bus_watch.admit_waiter import coord_admit_subject_matches
 from chat_harvest.chrome import (
     is_failed_relay_envelope_subject,
     substantive_reply_body,
@@ -57,6 +59,7 @@ __all__ = [
     "classify_producer_link",
     "derive_status",
     "is_complete",
+    "reply_predicate_satisfied",
     "wait_predicate_satisfied",
     "qualifying_reply_for_wait",
     "is_dead_wait_no_auto_producer",
@@ -370,6 +373,8 @@ def _is_cdp_generate_admit_subject(subject: str) -> bool:
 def _is_pinned_interim_producer_turn(turn: dict[str, Any]) -> bool:
     """Turns that may appear while a pinned producer is still running (a:39199)."""
     subject = str(turn.get("subject") or "")
+    if coord_admit_subject_matches(subject):
+        return True
     if _is_cdp_generate_admit_subject(subject):
         return True
     author = normalize_bus_address(str(turn.get("from_agent") or ""))
@@ -379,6 +384,121 @@ def _is_pinned_interim_producer_turn(turn: dict[str, Any]) -> bool:
 
 
 _MIN_EXECUTION_SUBJECT_PREFIX = 8
+_REPLY_BLOCKED_PRODUCER_STATES = frozenset({"in_flight", "unknown"})
+
+
+def _turn_names_execution(turn: dict[str, Any], execution_id: str) -> bool:
+    """True when the turn subject or body names ``execution_id`` (full or prefix)."""
+    ident = str(execution_id or "").strip()
+    if not ident:
+        return False
+    blob = f"{turn.get('subject') or ''}\n{turn.get('body') or ''}"
+    if ident in blob:
+        return True
+    return _subject_names_execution(turn, ident)
+
+
+def _link_admit_turn(turns: list[dict[str, Any]], execution_id: str) -> int | None:
+    """First turn that binds this dispatch link, using thread turns only."""
+    for turn in sorted(turns, key=lambda row: row["turn_number"]):
+        if _turn_names_execution(turn, execution_id):
+            return int(turn["turn_number"])
+    return None
+
+
+def _link_scoped_to_unpinned_wait(
+    *,
+    execution_id: str,
+    after_turn: int,
+    turns: list[dict[str, Any]],
+    dispatch_links: list[dict[str, Any]] | None,
+) -> bool:
+    """True when the link was first named on or after the wait pointer turn.
+
+    Placement uses the first turn that names the execution. If none,
+    ``linked_at`` on the dispatch link row is compared to the pointer turn's
+    ``created_at`` when both exist.
+    """
+    admit = _link_admit_turn(turns, execution_id)
+    if admit is not None:
+        return admit >= after_turn
+    link = next(
+        (
+            row
+            for row in (dispatch_links or [])
+            if row.get("execution_id") == execution_id
+        ),
+        None,
+    )
+    if link is None:
+        return False
+    pointer = next((t for t in turns if t["turn_number"] == after_turn), None)
+    linked_raw = link.get("linked_at")
+    pointer_raw = pointer.get("created_at") if pointer else None
+    if not linked_raw or not pointer_raw:
+        return False
+    linked_ts = _parse_link_timestamp(linked_raw)
+    pointer_ts = _parse_link_timestamp(pointer_raw)
+    if linked_ts is None or pointer_ts is None:
+        return False
+    return linked_ts >= pointer_ts
+
+
+def _earlier_link_holds_unpinned_wait(producer_row: dict[str, Any]) -> bool:
+    """Whether a pre-pointer dispatch link still blocks an unpinned reply wait.
+
+    Uses the same producer projection the pinned path reads (``thread_dispatch_links``
+    row + optional reader witness). Terminal link rows and ``stream_dead_no_terminal``
+    do not hold. Indeterminate ``unknown`` (probe defer, missing signal) holds on the
+    safe side.
+    """
+    state = producer_row.get("state")
+    if state == "terminal":
+        return False
+    if (
+        state == "unknown"
+        and producer_row.get("liveness_reason") == "stream_dead_no_terminal"
+    ):
+        return False
+    return state in _REPLY_BLOCKED_PRODUCER_STATES
+
+
+def _link_holds_unpinned_wait(
+    *,
+    execution_id: str,
+    after_turn: int,
+    turns: list[dict[str, Any]],
+    dispatch_links: list[dict[str, Any]] | None,
+    producer_row: dict[str, Any] | None = None,
+) -> bool:
+    """Unpinned reply waits honor live producers on scoped and earlier links.
+
+    Links first named on or after ``after_turn`` hold while the producer blocks.
+    Earlier links on a reused thread hold under the same rule unless the liveness
+    record already reports terminal or dead.
+    """
+    if _link_scoped_to_unpinned_wait(
+        execution_id=execution_id,
+        after_turn=after_turn,
+        turns=turns,
+        dispatch_links=dispatch_links,
+    ):
+        return True
+    if producer_row is None:
+        return True
+    return _earlier_link_holds_unpinned_wait(producer_row)
+
+
+def _parse_link_timestamp(raw: Any) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        ts = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=UTC)
+    return ts
 
 
 def _subject_names_execution(turn: dict[str, Any], execution_id: str) -> bool:
@@ -401,34 +521,33 @@ def qualifying_reply_for_wait(
     completion: Completion,
     execution_id: str | None = None,
     producer: dict[str, Any] | None = None,
+    dispatch_links: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Qualifying turn for wait snapshots, honoring pinned producer liveness."""
     mode = completion.get("mode", "first_reply_from")
     from_agent = completion.get("from_agent")
     producer_state = (producer or {}).get("state")
     pinned = bool(execution_id)
+    dispatch_tied = not pinned and bool(dispatch_links)
 
-    # first_reply_from stays blocked for the whole admit-grace window (a:39199).
-    # proof_reply_from may complete on a substantive reply for this execution
-    # while the link is still in_flight (agent-bus:9758#341 / a:39323).
-    if pinned and producer_state == "in_flight" and mode != "proof_reply_from":
+    # Pinned reply waits stay blocked while the producer reads running (inc 3).
+    if (
+        pinned
+        and producer_state in _REPLY_BLOCKED_PRODUCER_STATES
+        and mode in {"first_reply_from", "proof_reply_from"}
+    ):
         return None
 
-    # Pinned reply waits skip interim producer chrome for every liveness reading
-    # except in_flight (witness/grace). Unknown after probe timeout used to fall
-    # through to plain qualifying_reply and complete on cdp generate admit (S1).
-    if pinned and mode in {"first_reply_from", "proof_reply_from"}:
+    # Pinned and dispatch-tied reply waits skip interim producer chrome. Unpinned
+    # waits on dispatch-linked threads use the same filter so admit chrome cannot
+    # read as closeout (inc 3).
+    if (pinned or dispatch_tied) and mode in {"first_reply_from", "proof_reply_from"}:
         if mode == "proof_reply_from":
-            require_execution = producer_state == "in_flight"
 
             def _accept_proof(turn: dict[str, Any]) -> bool:
-                if _is_pinned_interim_producer_turn(turn) or not _is_proof_turn(turn):
-                    return False
-                if require_execution and not _subject_names_execution(
-                    turn, execution_id or ""
-                ):
-                    return False
-                return True
+                return not _is_pinned_interim_producer_turn(turn) and _is_proof_turn(
+                    turn
+                )
 
             return qualifying_reply(
                 turns,
@@ -454,7 +573,7 @@ def qualifying_reply_for_wait(
     return qualifying_reply(turns, after_turn=after_turn, from_agent=from_agent)
 
 
-def wait_predicate_satisfied(
+def reply_predicate_satisfied(
     thread_row: dict[str, Any],
     turns: list[dict[str, Any]],
     *,
@@ -462,17 +581,12 @@ def wait_predicate_satisfied(
     completion: Completion,
     execution_id: str | None = None,
     producer: dict[str, Any] | None = None,
+    dispatch_links: list[dict[str, Any]] | None = None,
 ) -> bool:
-    """True when the wait may report ``complete`` (pinned in_flight blocks early)."""
+    """True when the caller's completion predicate holds on thread turns alone."""
     mode = completion.get("mode", "first_reply_from")
     if mode == "thread_closed":
         return thread_row["status"] == ThreadStatus.CLOSED
-    if (
-        execution_id
-        and mode == "first_reply_from"
-        and (producer or {}).get("state") == "in_flight"
-    ):
-        return False
     if mode in STATUS_COMPLETION_MODES:
         return (
             qualifying_status_turn(turns, after_turn=after_turn, status_token=str(mode))
@@ -485,8 +599,77 @@ def wait_predicate_satisfied(
             completion=completion,
             execution_id=execution_id,
             producer=producer,
+            dispatch_links=dispatch_links,
         )
         is not None
+    )
+
+
+def _producer_blocks_wait_complete(
+    *,
+    execution_id: str | None,
+    producer: dict[str, Any] | None,
+    producers: list[dict[str, Any]] | None,
+    dispatch_links: list[dict[str, Any]] | None,
+    mode: str,
+    after_turn: int,
+    turns: list[dict[str, Any]],
+) -> bool:
+    """Reply-only completions wait for a terminal (or unlinked) dispatch producer."""
+    if mode not in {"first_reply_from", "proof_reply_from"}:
+        return False
+    if execution_id:
+        return (producer or {}).get("state") in _REPLY_BLOCKED_PRODUCER_STATES
+    if not dispatch_links:
+        return False
+    for row in producers or []:
+        if row.get("state") not in _REPLY_BLOCKED_PRODUCER_STATES:
+            continue
+        eid = row.get("execution_id")
+        if not eid:
+            continue
+        if _link_holds_unpinned_wait(
+            execution_id=str(eid),
+            after_turn=after_turn,
+            turns=turns,
+            dispatch_links=dispatch_links,
+            producer_row=row,
+        ):
+            return True
+    return False
+
+
+def wait_predicate_satisfied(
+    thread_row: dict[str, Any],
+    turns: list[dict[str, Any]],
+    *,
+    after_turn: int,
+    completion: Completion,
+    execution_id: str | None = None,
+    producer: dict[str, Any] | None = None,
+    producers: list[dict[str, Any]] | None = None,
+    dispatch_links: list[dict[str, Any]] | None = None,
+) -> bool:
+    """True when the wait may report ``complete`` (producer in_flight blocks reply-only)."""
+    mode = completion.get("mode", "first_reply_from")
+    if not reply_predicate_satisfied(
+        thread_row,
+        turns,
+        after_turn=after_turn,
+        completion=completion,
+        execution_id=execution_id,
+        producer=producer,
+        dispatch_links=dispatch_links,
+    ):
+        return False
+    return not _producer_blocks_wait_complete(
+        execution_id=execution_id,
+        producer=producer,
+        producers=producers,
+        dispatch_links=dispatch_links,
+        mode=mode,
+        after_turn=after_turn,
+        turns=turns,
     )
 
 
@@ -557,6 +740,7 @@ def derive_status(
     execution_id: str | None = None,
     dispatch_links: list[dict[str, Any]] | None = None,
     producer: dict[str, Any] | None = None,
+    producers: list[dict[str, Any]] | None = None,
 ) -> WaitStatus:
     """Map thread state to an observable wait status.
 
@@ -578,6 +762,8 @@ def derive_status(
         completion=completion,
         execution_id=execution_id,
         producer=producer,
+        producers=producers,
+        dispatch_links=dispatch_links,
     ):
         return "complete"
     mode = completion.get("mode", "first_reply_from")

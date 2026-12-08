@@ -26,7 +26,13 @@ from ..db import (
     normalize_thread_id,
 )
 from ..producer_projection import project_thread_producers
-from ..sdk_liveness import reader_liveness_witness_async
+from ..sdk_liveness import (
+    LivenessVerdict,
+    _linked_at_within_grace,
+    _witness_from_verdict,
+    evaluate_link_liveness_async,
+    reader_liveness_witness_async,
+)
 from ..wait_status import (
     DEAD_WAIT_DETAIL,
     DEAD_WAIT_ERROR,
@@ -50,9 +56,149 @@ router = APIRouter(dependencies=[Depends(require_token)])
 # remains a separate historical SSE/tools ceiling — do not conflate with wait.
 MAX_WAIT_SECONDS = 60.0
 _POLL_INTERVAL_SECONDS = 1.0
+
+
+def build_wait_read_hints(
+    *,
+    thread_id: str,
+    dispatch_links: list[dict[str, Any]],
+) -> list[str]:
+    """Read recipe when ``execution_id`` was omitted on a dispatch-linked wait."""
+    hints: list[str] = []
+    if dispatch_links:
+        hints.append(f'agent_bus thread {thread_id} subject "cursor-sdk generate —"')
+        hints.append(
+            f"agent_bus(op=get, thread={thread_id}, projection=summary) — "
+            "dispatch_links carry execution_id for poll_hint"
+        )
+    for link in reversed(dispatch_links):
+        execution_id = link.get("execution_id")
+        if execution_id:
+            hints.append(
+                "re-arm agent_bus wait with the same completion/from_agent and "
+                f"execution_id={execution_id}"
+            )
+            break
+    return hints
+
+
 _GENERATE_PIPELINE_ID = "cursor-sdk-generate"
 _STATUS_DONE_UNSATISFIABLE = "cursor_sdk_status_done_unsatisfiable"
 _STATUS_DONE_FIX_HINT = "completion=first_reply_from from_agent=cursor-sdk"
+
+
+def _completion_skips_liveness_probes(completion: Completion) -> bool:
+    """Status-turn and thread-close waits never read producer liveness (inc 3 / 13.2)."""
+    mode = completion.get("mode", "first_reply_from")
+    return mode == "thread_closed" or mode in STATUS_COMPLETION_MODES
+
+
+def _multi_link_dead_witness_matches_probe(
+    *,
+    sole_link: bool,
+    link_execution_id: str,
+    probe_execution_id: object,
+) -> bool:
+    """On multi-link threads, dead witnesses require the probe to name this link's execution."""
+    if sole_link:
+        return True
+    if not probe_execution_id:
+        return False
+    return str(probe_execution_id) == str(link_execution_id)
+
+
+async def _reader_liveness_witness_for_wait_async(
+    *,
+    thread_id: str,
+    execution_id: str,
+    linked_at: object,
+    now: datetime,
+    pipeline_id: str | None = None,
+    sole_link: bool = True,
+) -> Literal["live", "dead"] | None:
+    """Wait-path witness: ``sdk_liveness`` verdicts plus completed TERMINAL_BACKFILL.
+
+    GIW dispatch-status ``completed`` for the link's execution reads ``dead`` for
+    hold decisions without writing ``terminal_status``. ``probe_not_found`` and
+    other non-terminal verdicts still return None (hold on unknown).
+    """
+    if _linked_at_within_grace(linked_at, now):
+        return None
+    if pipeline_id == "cdp-generate":
+        return await reader_liveness_witness_async(
+            thread_id=thread_id,
+            execution_id=execution_id,
+            linked_at=linked_at,
+            now=now,
+            pipeline_id=pipeline_id,
+        )
+    probe_capture: dict[str, Any] = {}
+    verdict, reason, terminal = await evaluate_link_liveness_async(
+        thread_id=thread_id,
+        link_execution_id=execution_id,
+        sole_link=sole_link,
+        probe_capture=probe_capture,
+    )
+    probe_populated = "execution_id" in probe_capture
+    probe_execution_id = probe_capture.get("execution_id")
+    witness = _witness_from_verdict(verdict, reason)
+    if (
+        witness == "dead"
+        and not sole_link
+        and probe_populated
+        and not _multi_link_dead_witness_matches_probe(
+            sole_link=False,
+            link_execution_id=execution_id,
+            probe_execution_id=probe_execution_id,
+        )
+    ):
+        witness = None
+    if witness is not None:
+        return witness
+    if verdict is LivenessVerdict.TERMINAL_BACKFILL and terminal == "completed":
+        if sole_link or not probe_populated:
+            return "dead"
+        if _multi_link_dead_witness_matches_probe(
+            sole_link=False,
+            link_execution_id=execution_id,
+            probe_execution_id=probe_execution_id,
+        ):
+            return "dead"
+    return None
+
+
+async def _dispatch_tied_liveness_witnesses(
+    *,
+    thread_id: str,
+    dispatch_links: list[dict[str, Any]],
+    now: datetime,
+    completion: Completion,
+) -> dict[str, Literal["live", "dead"] | None]:
+    """Reader witnesses for unpinned waits — one probe per non-terminal link.
+
+    Uses GIW dispatch-status (or cdp leg probe). Links inside admit grace are
+    not probed (witness None). Status-turn and thread-close waits skip probing.
+    """
+    if _completion_skips_liveness_probes(completion):
+        return {}
+    sole_link = len(dispatch_links) == 1
+    witnesses: dict[str, Literal["live", "dead"] | None] = {}
+    for link in dispatch_links:
+        if link.get("terminal_status"):
+            continue
+        execution_id = link.get("execution_id")
+        if not execution_id:
+            continue
+        eid = str(execution_id)
+        witnesses[eid] = await _reader_liveness_witness_for_wait_async(
+            thread_id=thread_id,
+            execution_id=eid,
+            linked_at=link.get("linked_at"),
+            now=now,
+            pipeline_id=link.get("pipeline_id"),
+            sole_link=sole_link,
+        )
+    return witnesses
 
 
 async def _pinned_reader_witness(
@@ -61,6 +207,7 @@ async def _pinned_reader_witness(
     execution_id: str | None,
     dispatch_links: list[dict[str, Any]],
     now: datetime,
+    completion: Completion,
 ) -> tuple[
     Literal["live", "dead"] | None,
     dict[str, Literal["live", "dead"] | None] | None,
@@ -72,6 +219,8 @@ async def _pinned_reader_witness(
     existing timeout. Awaits the async GIW probe so a hung peer cannot pin the
     uvicorn thread. Does not write ``terminal_status``.
     """
+    if _completion_skips_liveness_probes(completion):
+        return None, None
     if not execution_id:
         return None, None
     row = next(
@@ -80,12 +229,14 @@ async def _pinned_reader_witness(
     )
     if row is None or row.get("terminal_status"):
         return None, None
-    witness = await reader_liveness_witness_async(
+    sole_link = len(dispatch_links) == 1
+    witness = await _reader_liveness_witness_for_wait_async(
         thread_id=thread_id,
         execution_id=execution_id,
         linked_at=row.get("linked_at"),
         now=now,
         pipeline_id=row.get("pipeline_id"),
+        sole_link=sole_link,
     )
     return witness, {execution_id: witness}
 
@@ -113,12 +264,26 @@ async def _snapshot(
     turns = get_thread_turns_asc(thread_id)
     pointer = next((t for t in turns if t["turn_number"] == after_turn), None)
     clock = datetime.now(UTC)
-    pinned_witness, witness_map = await _pinned_reader_witness(
-        thread_id=thread_id,
-        execution_id=execution_id,
-        dispatch_links=dispatch_links,
-        now=clock,
-    )
+    if execution_id:
+        pinned_witness, witness_map = await _pinned_reader_witness(
+            thread_id=thread_id,
+            execution_id=execution_id,
+            dispatch_links=dispatch_links,
+            now=clock,
+            completion=completion,
+        )
+    else:
+        pinned_witness = None
+        witness_map = (
+            await _dispatch_tied_liveness_witnesses(
+                thread_id=thread_id,
+                dispatch_links=dispatch_links,
+                now=clock,
+                completion=completion,
+            )
+            if dispatch_links
+            else None
+        )
     producer = classify_producer_link(
         execution_id=execution_id,
         dispatch_links=dispatch_links,
@@ -131,8 +296,17 @@ async def _snapshot(
         completion=completion,
         execution_id=execution_id,
         producer=producer,
+        dispatch_links=dispatch_links,
     )
     reply_turn = reply["turn_number"] if reply else None
+    if execution_id:
+        producers = [producer]
+    else:
+        producers = project_thread_producers(
+            dispatch_links,
+            now=clock,
+            liveness_witnesses=witness_map,
+        )
     complete = wait_predicate_satisfied(
         thread_row,
         turns,
@@ -140,6 +314,8 @@ async def _snapshot(
         completion=completion,
         execution_id=execution_id,
         producer=producer,
+        producers=producers,
+        dispatch_links=dispatch_links,
     )
     wait_status = derive_status(
         thread_row,
@@ -149,6 +325,7 @@ async def _snapshot(
         execution_id=execution_id,
         dispatch_links=dispatch_links,
         producer=producer,
+        producers=producers,
     )
     suggested = build_suggested_next(
         thread_row,
@@ -158,23 +335,20 @@ async def _snapshot(
         after_turn=after_turn,
         turns=turns,
     )
-    # A pinned probe asks for one producer. Listing every dispatch link
-    # (~70 rows, ~14 KB on role:root 16416) tripped KERNEL-H (a:39827).
-    # The thread-wide registry remains the unpinned wait.
-    if execution_id:
-        producers = [producer]
-    else:
-        producers = project_thread_producers(
-            dispatch_links,
-            now=clock,
-            liveness_witnesses=witness_map,
+    read_hints: list[str] | None = None
+    if execution_id is None and dispatch_links:
+        read_hints = build_wait_read_hints(
+            thread_id=thread_id,
+            dispatch_links=dispatch_links,
         )
     return {
         "thread_id": thread_id,
+        "execution_id": execution_id,
         "complete": complete,
         "status": wait_status,
         "producer": producer,
         "producers": producers,
+        "read": read_hints,
         "suggested_next": suggested,
         # push_required is never asserted under C (no observable push signal).
         # The field is retained at constant False for forward-compat with a

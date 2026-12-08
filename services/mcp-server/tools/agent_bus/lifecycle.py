@@ -369,11 +369,10 @@ def _wait_dispatch(
         "thread": thread,
         "completion": completion,
         "wait_seconds": wait_clamped,
+        "execution_id": execution_id,
     }
     if from_agent:
         wait_called_payload["from_agent"] = from_agent
-    if execution_id:
-        wait_called_payload["execution_id"] = execution_id
     pkg.record("mcp.agentbus.wait.called", **wait_called_payload)
     terminal_status = "error"
     try:
