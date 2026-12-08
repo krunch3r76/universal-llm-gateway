@@ -57,30 +57,18 @@ Closeout harvest — sole recipe: `ladder` § **Selective reading of closeouts (
 
 ### Molten / Dispatch Desk tabs — no sub-agents (standing)
 
-- `Molten tab (gui_host from cursor-environment_ws map) ∨ Dispatch Desk child tab ⇒ lean_dispatch posture ∧ ¬sub-agents`.
-- `¬sub-agents` := ¬ native `Task` / explore / generalPurpose / background workers / nested IDE agents (operator-named Task exceptions above do **not** lift this for Molten desk lanes).
-- `posture` := thin context · packet in / envelope out · ¬inherit parent transcript unless the packet passes it · heavy legs off-tab via `team_dispatch` (or Desk commission).
-- Specimen (still true): in-tab sub-agents confused desk tracking — bind holds for every Molten dispatched tab, including `orion-node`.
-
-**Closeout wake (standing).** `team_dispatch ⇒ wake subscription(that dispatch's closeout thread)` as part of the dispatch.
+- `Molten tab (gui_host from cursor-environment_ws map) ∨ Dispatch Desk child ⇒ lean_dispatch ∧ ¬sub-agents`.
+- `¬sub-agents` := ¬ native `Task` / explore / generalPurpose / background workers / nested IDE agents (operator-named Task exceptions above do **not** lift this).
+- `posture` := thin context · packet in/out · ¬inherit parent transcript unless packet says so · heavy legs via `team_dispatch`/Desk.
+- Specimen: in-tab sub-agents confused desk tracking — bind holds on every Molten desk, incl. `orion-node`.
+- Closeout wake: `team_dispatch ⇒` subscribe that closeout thread.
 
 ### Molten Dispatch Desk — fresh-hop boot
 
-Subscribe payload (both branches): `{agent:"cursor", thread_scope:<id>, surface:"cursor", display:<gui_host e.g. orion-node|:8|jupiter>, title:<short>, agent_id:<this-tab UUID>, bound_by:"desk-hop"}`. Departing seat unsubscribes hop/house tip wake(s) ≺ hop; successor subscribes on arrival (`skill:hop` § Wake subscription lifecycle). Desk owns the **review closeout wake** (Grok/`team_dispatch` review results arrive as wakes on the worker thread — desk must subscribe that thread as part of the review workflow). Both wake kinds are handoff lifecycle. Hop mint/focus path: `molten-background-tab_ws` + skill `hop`.
+Payload: `{agent:"cursor", thread_scope, surface:"cursor", display:<gui_host>, title, agent_id:<this-tab UUID>, bound_by:"desk-hop"}`. Unsubscribe ≺ hop; successor `subscribe` on arrival (`skill:hop`). Desk owns review-closeout wake. Mint/focus: `molten-background-tab_ws` + `hop`.
 
-#### NEW HOP — no predecessor
-
-1. **agent_id:** session meta / `CURSOR_CONVERSATION_ID` (+ `whereami` with that `transcript_id`) ⇒ Desk `agent_id`.
-2. **Subscribe** home + each live lane mailbox with the payload above.
-3. **TAB_READY** on the home mailbox (`from_agent_id` + body `agent_id=` + subscription ids).
-
-#### HOPPED — has predecessor
-
-Specimen: claim pointer `61ee2fd5` while live conversation was `38004c0c` — claim/prior sub `agent_id` = prior only, never self.
-
-1. **agent_id:** same as NEW HOP step 1 (session meta); ignore stale claim `address` / prior subscription `agent_id`.
-2. **Re-subscribe** home + live lanes with this-tab UUID (payload above).
-3. **TAB_READY ≺ claim_update ≺ land:** TAB_READY as NEW HOP; then `claim_update` on each Desk-held claim (`address_patch` → `cursor://agent/<this-tab UUID>`, `work_status` current). Only after that, commission land-commit / implement (`team_dispatch` lane B). Steer proof = successful `claim_update`.
+- **NEW:** `agent_id` = session meta / `CURSOR_CONVERSATION_ID`; subscribe home+lanes; `TAB_READY` on home.
+- **HOPPED:** same `agent_id` source (ignore stale claim/`agent_id`); re-subscribe; `TAB_READY` ≺ `claim_update` (`address_patch` → `cursor://agent/<uuid>`) ≺ land. Steer proof = `claim_update`.
 
 ## Grok Bot seats
 
