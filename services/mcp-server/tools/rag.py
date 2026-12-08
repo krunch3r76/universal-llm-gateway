@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import httpx
 from mcp_events import monotonic_now, record
+from request_profile import current_request_metadata
 from transport_utils import make_sync_client
 
 from ._rag_http import (
@@ -30,6 +31,7 @@ from ._rag_inflight import (
     UnknownSearchError,
     admit_search,
     attach_search,
+    resolve_wait_budget_s,
     search_key,
 )
 from ._rag_mapped import (
@@ -71,6 +73,12 @@ def rag_post(path: str, body: dict[str, Any], *, timeout: float) -> dict[str, An
     return _rag_post_http(STARGATE_URL, path, body, timeout=timeout)
 
 
+def _mcp_mount_surface() -> str | None:
+    meta = current_request_metadata() or {}
+    surface = meta.get("surface")
+    return str(surface) if surface else None
+
+
 def _attach_rag_search(
     search_id: str,
     *,
@@ -87,8 +95,9 @@ def _attach_rag_search(
                 "re-issue the original search."
             )
         }
+    wait_budget = resolve_wait_budget_s(_mcp_mount_surface())
     try:
-        envelope = ticket.stamp(ticket.wait())
+        envelope = ticket.stamp(ticket.wait(wait_s=wait_budget))
     except SearchInFlightError as pending:
         return pending.envelope()
     return project_rag_search_envelope(envelope, projection=projection)
@@ -345,8 +354,9 @@ def register_rag_tools(mcp: FastMCP) -> None:
         degrade dense retrieval — use parallel calls per concept instead.
 
         Parallel calls are safe: identical requests share one backend search, and
-        every envelope carries ``search_id``. A call that outlives the wait budget
-        (``MCP_RAG_SEARCH_WAIT_S``, default 90 s) returns ``status: "in_flight"``
+        every envelope carries ``search_id``. The wait budget depends on the MCP
+        mount surface that stamped the call (below that surface's connection
+        limit). A call that outlives the budget returns ``status: "in_flight"``
         with ``search_id`` — the search is still running, not failed. Poll with
         ``search_id=`` (or re-issue the identical call); neither starts a new search.
 
@@ -398,6 +408,8 @@ def register_rag_tools(mcp: FastMCP) -> None:
             ``default_scope`` or ``classifier``.
             Still running: {"status": "in_flight", "search_id", "elapsed_s",
                             "wait_budget_s", "poll"} — not an error.
+            Re-issuing the identical query attaches to the running search
+            (``search_key`` / ``_by_key``); a finished result is kept 600 s.
             On error:   {"error": "<message>", "search_id"?} (+ ``scope_note`` when unscoped)
         """
         if search_id:
@@ -449,8 +461,9 @@ def register_rag_tools(mcp: FastMCP) -> None:
             )
 
         ticket = admit_search(search_key(query, pipeline_options), _start)
+        wait_budget = resolve_wait_budget_s(_mcp_mount_surface())
         try:
-            envelope = ticket.stamp(ticket.wait())
+            envelope = ticket.stamp(ticket.wait(wait_s=wait_budget))
         except SearchInFlightError as pending:
             return pending.envelope()
         return project_rag_search_envelope(envelope, projection=projection)

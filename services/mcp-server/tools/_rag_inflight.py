@@ -13,8 +13,9 @@ harmless:
 - identical requests (same canonical key from ``search_key``) share one backend
   search; later callers *attach* to the owner's result instead of starting a
   second search (``attached: true`` in their envelope);
-- ``wait`` returns inside ``MCP_RAG_SEARCH_WAIT_S`` (default 90 s, under the
-  120 s client wall) or raises ``SearchInFlightError`` carrying a ``search_id`` to
+- ``wait`` returns inside the mount-surface wait budget (below each surface's
+  provisional connection limit; see ``dual_endpoint_http.rag_search_wait_budget_s``)
+  or raises ``SearchInFlightError`` carrying a ``search_id`` to
   poll with — the backend search keeps running on its worker thread;
 - a finished search stays cached for ``MCP_RAG_SEARCH_RESULT_TTL_S`` (default
   600 s), so a poll or a redundant re-issue returns ``cache_hit: true`` without
@@ -61,6 +62,15 @@ POLL_HINT = (
     'rag(op="search", arguments=\'{"search_id": "<search_id>"}\') or re-issue the '
     "identical call; both attach to the running search, neither starts a new one."
 )
+
+
+def resolve_wait_budget_s(surface: str | None = None) -> float:
+    """Return the ``rag_search`` block budget for the stamped MCP mount surface."""
+    if surface:
+        from dual_endpoint_http import rag_search_wait_budget_s
+
+        return rag_search_wait_budget_s(surface)
+    return WAIT_BUDGET_S
 
 
 @dataclass
