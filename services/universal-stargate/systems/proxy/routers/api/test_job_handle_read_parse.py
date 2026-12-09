@@ -45,7 +45,6 @@ def _client(tmp_path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     [
         ("rs-01234567-0123456789ab", "rag"),
         ("rs-0123456789ab", "rag"),
-        (_AC4_UUID, "pipeline_async"),
     ],
 )
 def test_parse_and_get_success(
@@ -65,6 +64,25 @@ def test_parse_and_get_success(
     assert body["reason"] is None
     assert body["sources_consulted"] == []
     datetime.fromisoformat(body["as_of"].replace("Z", "+00:00"))
+
+
+def test_uuid_pipeline_not_ready(
+    tmp_path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert parse_job_handle(_AC4_UUID) is not None
+    assert parse_job_handle(_AC4_UUID).kind == "pipeline_async"  # type: ignore[union-attr]
+    client = _client(tmp_path, monkeypatch)
+    resp = client.get(f"/api/v1/capabilities/handles/{_AC4_UUID}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["handle"] == _AC4_UUID
+    assert body["kind"] == "pipeline_async"
+    assert body["state"] == "unknown"
+    assert body["reason"] == "pipeline_system_unavailable"
+    assert len(body["sources_consulted"]) == 1
+    row = body["sources_consulted"][0]
+    assert row["source"] == "pipeline_tracker"
+    assert row["reason"] == "pipeline_system_unavailable"
 
 
 def test_garbage_handle_422(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:

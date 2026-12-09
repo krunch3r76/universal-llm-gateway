@@ -8,13 +8,14 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import httpx
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from transport_utils import DEFAULT_JOBS_URL, make_async_client
 from universal_logging import get_logger
 
-from ...dependencies import get_auth_dependency
+from ...dependencies import get_auth_dependency, get_proxy
+from ...stargate_core import StargateProxy
 from .capability_vocabulary import bearer_for
 from .pipelines_dispatch import _error_response
 
@@ -73,6 +74,16 @@ def map_jobs_native_status(native_status: object) -> tuple[HandleState, str | No
     return mapped, native_status, None
 
 
+class SourceConsultedRow(BaseModel):
+    """One store observation listed on multi-store handle reads."""
+
+    source: str
+    status: str | None = None
+    state: HandleState = "unknown"
+    as_of: str
+    reason: str | None = None
+
+
 class JobHandleReadResponse(BaseModel):
     """Handle read envelope; jobs kind is journal-backed on S2."""
 
@@ -89,7 +100,7 @@ class JobHandleReadResponse(BaseModel):
             "adapters must set a non-null §1.1 reason on any unknown they emit."
         ),
     )
-    sources_consulted: list[str] = Field(default_factory=list)
+    sources_consulted: list[SourceConsultedRow] = Field(default_factory=list)
 
 
 def job_handle_read_response(handle: str, kind: HandleKind) -> JobHandleReadResponse:
@@ -197,7 +208,18 @@ async def _read_jobs_handle(handle: str) -> JobHandleReadResponse:
     )
 
 
+def _proxy(request: Request) -> StargateProxy | None:
+    override = request.app.dependency_overrides.get(get_proxy)
+    if override is not None:
+        return override()
+    try:
+        return get_proxy()
+    except RuntimeError:
+        return None
+
+
 async def read_job_handle(
+    request: Request,
     handle: str,
     _user: dict[str, object] = Depends(get_auth_dependency),
 ) -> JobHandleReadResponse | JSONResponse:
@@ -211,4 +233,8 @@ async def read_job_handle(
         )
     if parsed.kind == "jobs":
         return await _read_jobs_handle(parsed.handle)
+    if parsed.kind == "pipeline_async":
+        from .job_handle_execution import read_pipeline_async_handle
+
+        return await read_pipeline_async_handle(parsed.handle, _proxy(request))
     return job_handle_read_response(parsed.handle, parsed.kind)
