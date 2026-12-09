@@ -301,13 +301,16 @@ def _op_assert(
             has_auditor = any(w.get("category") == "auditor" for w in warnings)
             hints = []
             if has_staging:
+                aid = (result.get("item") or {}).get("id")
+                staging_fields = [
+                    w["field"]
+                    for w in warnings
+                    if w.get("category", "staging") == "staging" and w.get("field")
+                ]
+                field = staging_fields[0] if staging_fields else "reasoning_summary"
                 hints.append(
-                    "assertion routed to staging — to graduate to committed, "
-                    "supersede with the missing reasoning_summary or chunk_id "
-                    "(carryover preserves all other fields; the new row is the "
-                    "committed version). For metadata-only patches on an existing "
-                    "row, assertion_update accepts reasoning_summary, "
-                    "evidence_uris, and review_notes (see dispatch op contract)."
+                    "assertion routed to staging — graduate via "
+                    f"assertion_update(assertion_id={aid}, {field}=...)"
                 )
             if has_auditor:
                 hints.append(

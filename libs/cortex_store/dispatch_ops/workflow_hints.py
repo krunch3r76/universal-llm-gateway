@@ -84,7 +84,11 @@ _WORKFLOW_HINTS: dict[str, str] = {
         "after close: seed content assertions on relevant entities (decisions, observations); "
         "post to agent bus thread 480 with session debrief; "
         "entity_get on transcript_entity_id to confirm the full record. "
-        "Review staged_assertions from review_queue (F2) — to graduate, supersede each with the missing reasoning_summary or chunk_id (carryover preserves the rest; new row is the committed version). For metadata-only patches on an existing row, assertion_update accepts reasoning_summary, evidence_uris, and review_notes (see dispatch op contract)."
+        "Review staged_assertions from review_queue (F2) — graduate each via "
+        "assertion_update(assertion_id=<id>, reasoning_summary=... or the missing "
+        "field named in the staging warning, e.g. evidence_uris). "
+        "assertion_update accepts reasoning_summary, evidence_uris, and review_notes "
+        "on existing rows."
     ),
     "session_close_preflight": (
         "on ok=true: proceed to session_close with same args. "
