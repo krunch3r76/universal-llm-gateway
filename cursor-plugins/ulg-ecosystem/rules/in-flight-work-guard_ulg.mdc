@@ -16,7 +16,7 @@ apply_tier: required_gate
 
 - `dispatch_active(work) ∧ overlap ⇒ ¬ edit paths the dispatch owns ∧ ¬ "head start while SDK runs"` — poll `agent_bus.wait`, read the thread, harvest the closeout; edits stay **outside** the overlap.
 - `queued cursor-sdk dispatch ⇒ ¬ cancel "as cleanup"` — author the packet **≺** firing; lead verify **after** terminal closeout.
-- `live converse lane / live CSE ⇒ ¬ tear down` — author the packet **≺** firing; lead verify **after** terminal closeout.
+- `a converse lane / live CSE ⇒ ¬ tear down` — author the packet **≺** firing; lead verify **after** terminal closeout.
 - `private request lane runs ∧ empty active_work ⇒ ¬ infer "no active CDP"` — read that thread; transport idle ≠ bus idle.
 - `¬ hop ∧ ¬ re-stream ∧ ¬ refuse PARK to "keep the tab alive"` — PARK; tab ⟂ session.
 

@@ -17,7 +17,7 @@ Applies to all Cursor-surface models.
 
 **P3.2 — Work-complete needs a quoted finish.** `claim(work_complete ∨ shipped ∨ done; served work) ⇒ same turn quotes path-explicit commit proof ∧ serving-process recycle proof`. Recycle-without-commit ≠ finishing. Seat self-report ("I should commit") ≠ evidence. Fluency ≠ the act; trust tool payloads.
 
-**P3.3 — Evidence ≺ "absent".** `GetDynamicTools` lists primary tools only: `0 matches ⇏ tool missing`. `report(MCP tool unavailable) ⇒ tool_search(query="<name>") on user-vortex-code first`; hit ⇒ call via returned `dispatch_template` (`dispatch(tool="<name>", arguments='{…}')`). `absence report ⇒ name each tool_search run ∧ its result`; `¬tool_search run ⇒ say "not in GetDynamicTools; tool_search not run"`, ¬ "unavailable".
+**P3.3 — Evidence ≺ "absent".** `GetDynamicTools` lists primary tools only: `0 matches ⇏ tool missing`. `report(MCP tool unavailable) ⇒ tool_search(query="<name>") on user-vortex-code first`; hit ⇒ call via returned `dispatch_template` (`dispatch(tool="<name>", arguments='{…}')`). `absence report ⇒ name each search run ∧ its result`; `¬tool_search result ⇒ "not in GetDynamicTools; tool_search not run"`, ¬ "unavailable".
 
 **P4 — ¬ hold the turn on long waits.** `shell expected >~30s ⇒ block_until_ms: 0 ∨ short smoke wait`; ¬ sit in `AwaitShell` ∧ ¬ multi-minute polling. Exception: a CDP harvest blocking the next action polls on short slices (≤5–10s once idle), ¬ bare long sleeps.
 
