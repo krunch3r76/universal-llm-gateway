@@ -124,36 +124,23 @@ class ServerConfig:
                 f"Must be one of: {valid_poolings}"
             )
 
-    def _memory_load_cli_args(self, *, supports_load_mode: bool) -> list[str]:
-        """Emit memory-load flags for the binary's CLI generation.
+    def _memory_load_cli_args(self) -> list[str]:
+        """Map ``no_mmap`` / ``mlock`` to llama-server ``--load-mode``.
 
-        Newer llama-server: ``--load-mode {auto,none,mmap,mlock,mmap+mlock}``.
-        Older llama-server: ``--no-mmap`` / ``--mlock``.
+        Supported modes: ``none`` | ``mlock`` | ``mmap+mlock``.
+        Default (mmap, no mlock) omits the flag → binary ``auto``.
+        Legacy ``--mlock`` / ``--no-mmap`` are not emitted — not supported.
         """
-        if supports_load_mode:
-            if self.no_mmap and self.mlock:
-                return ["--load-mode", "mlock"]
-            if self.no_mmap and not self.mlock:
-                return ["--load-mode", "none"]
-            if not self.no_mmap and self.mlock:
-                return ["--load-mode", "mmap+mlock"]
-            # no_mmap=False, mlock=False → binary default (auto)
-            return []
+        if self.no_mmap and self.mlock:
+            return ["--load-mode", "mlock"]
+        if self.no_mmap and not self.mlock:
+            return ["--load-mode", "none"]
+        if not self.no_mmap and self.mlock:
+            return ["--load-mode", "mmap+mlock"]
+        return []
 
-        args: list[str] = []
-        if self.no_mmap:
-            args.append("--no-mmap")
-        if self.mlock:
-            args.append("--mlock")
-        return args
-
-    def to_cli_args(self, *, supports_load_mode: bool = False) -> list[str]:
-        """Convert configuration to llama-server CLI arguments.
-
-        Args:
-            supports_load_mode: When True, emit ``--load-mode`` instead of
-                legacy ``--mlock`` / ``--no-mmap`` (Jupiter-era binaries).
-        """
+    def to_cli_args(self) -> list[str]:
+        """Convert configuration to llama-server CLI arguments."""
         args = ["llama-server"]
 
         # Model configuration
@@ -203,7 +190,7 @@ class ServerConfig:
         # Advanced options
         if self.flash_attn and self.n_gpu_layers != 0:
             args.extend(["--flash-attn", "on"])
-        args.extend(self._memory_load_cli_args(supports_load_mode=supports_load_mode))
+        args.extend(self._memory_load_cli_args())
         if self.numa:
             args.append("--numa")
 

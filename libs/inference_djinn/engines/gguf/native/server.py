@@ -19,7 +19,7 @@ import httpx
 from universal_event_bus.events.debug import emit_debug_event
 from universal_logging import get_logger
 
-from .binary import find_llama_server, supports_load_mode
+from .binary import find_llama_server
 from .config import ServerConfig
 
 logger = get_logger(__name__)
@@ -162,14 +162,11 @@ class LlamaServerManager:
         binary_path = find_llama_server()
         logger.info(f"🚀 [llama-server] Binary: {binary_path}")
 
-        # Build command — probe binary for --load-mode vs legacy --mlock
-        use_load_mode = supports_load_mode(binary_path)
-        cmd = self.config.to_cli_args(supports_load_mode=use_load_mode)
+        # Build command
+        cmd = self.config.to_cli_args()
         # Replace first element (llama-server) with full path
         cmd[0] = binary_path
-        logger.info(
-            f"🚀 [llama-server] Command (load_mode={use_load_mode}): {' '.join(cmd)}"
-        )
+        logger.info(f"🚀 [llama-server] Command: {' '.join(cmd)}")
 
         # Remove stale socket from previous crash (bind() fails if file exists)
         if self.config.socket_path:
