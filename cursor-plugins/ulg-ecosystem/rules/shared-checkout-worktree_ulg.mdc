@@ -1,5 +1,5 @@
 ---
-description: Attended IDE on master; side/review via clean worktree; ¬push ∨ open PR unless operator names push/PR/publish.
+description: Attended IDE stays on master; side or review work uses a clean worktree; ¬ push or open a PR unnamed.
 alwaysApply: true
 rule_category: workflow
 apply_tier: required_gate

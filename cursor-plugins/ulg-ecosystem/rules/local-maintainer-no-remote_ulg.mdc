@@ -25,7 +25,7 @@ Mirror of always-on: `origin = backup/mirror only` · review close = local `@sha
 - Backup required ⇒ leave synchronization to Kaywan (origin follows hub master, not the reverse).
 - `origin/master` tip outside hub HEAD ancestry ⇒ surface the repository-authority discrepancy to Kaywan; ¬ rebase the hub from origin (hub master may be ahead of origin).
 
-`sole_maintainer_local` ⇒ ¬push ∧ ¬gh_pr ∧ ¬ask(pr) unless the operator names that act ("push", "open a PR", `gh pr create`, "publish the branch")
+`sole_maintainer_local ⇒ ¬push ∧ ¬gh_pr ∧ ¬ask(pr)` unless the operator names that act ("push", "open a PR", `gh pr create`, "publish the branch")
 ¬ `git push` ∨ set upstream to publish ⇒ local commits on a feature/worktree branch when commit is in scope
 ¬ `gh pr create` ∨ compare-URL as the review close ⇒ local branch `@sha` + `git diff --stat <base>..HEAD`
 ¬ "Should I open a PR?" ⇒ stop after the local review package

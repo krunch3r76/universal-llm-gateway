@@ -17,11 +17,11 @@ trigger_match_terms:
 ---
 # Claude.ai CDP Navigation (trigger)
 
-`web-anthropic ∨ jupiter-cdp ∨ Cowork ∨ project-ask ∨ bus-nudge in scope` ⇒ apply CDP navigation discipline (skill + standing constraints below) before advising manual operator push ∨ transport
+`web-anthropic ∨ jupiter-cdp ∨ Cowork ∨ project-ask ∨ bus-nudge` in scope ⇒ apply CDP navigation discipline (skill + standing constraints below) before advising manual operator push ∨ transport
 
 Bus address: endpoint = `web-anthropic`; CDP = substrate/session (`web-anthropic-cdp`, `execution_id`) — ¬ mint seat `cdp`; poll `from_agent=web-anthropic`; skill SOT: `claude-ai-cdp-navigation` § Bus address vs CDP substrate
 
-Cowork Chrome tab does not keep a session alive (`decision:cse-tab-decoupled-from-session`, operator 2026-08-20): tab, generate-stream, fleet attach, ∧ private bus lane are independent lifetimes
+tab ⟂ session — Cowork Chrome tab does not keep a session alive (`decision:cse-tab-decoupled-from-session`, operator 2026-08-20): tab, generate-stream, fleet attach, ∧ private bus lane are independent lifetimes
 `open(tab) ⇏ alive(session ∨ stream)`; `¬stream ⇏ dead(session ∨ lane)`; ¬ hop, re-stream, ∨ refuse PARK to keep the tab/session warm ⇒ PARK is legal (independent lifetimes)
 
 ## Skill homes
@@ -36,10 +36,10 @@ mid-mission stream stop ⇒ load both; do not treat poller-retain rules as answe
 ## When (always-on)
 
 task, operator message, ∨ open agent-bus work involves web-anthropic handoff/reply/push vs CDP choice ⇒ apply
-Jupiter `project-ask` / `claude-ai-sync-jupiter` ⇒ apply
-Cowork continuity ∨ multi-stop bus-nudge ⇒ apply
-authoring any packet / prompt for web-anthropic via CDP ⇒ apply
-unexpected CSE idle ∨ streaming stopped ⇒ apply (pair with `cdp-operator-proxy`)
+task, operator message, ∨ open agent-bus work involves Jupiter `project-ask` / `claude-ai-sync-jupiter` ⇒ apply
+task, operator message, ∨ open agent-bus work involves Cowork continuity ∨ multi-stop bus-nudge ⇒ apply
+task, operator message, ∨ open agent-bus work involves authoring any packet / prompt for web-anthropic via CDP ⇒ apply
+task, operator message, ∨ open agent-bus work involves unexpected CSE idle ∨ streaming stopped ⇒ apply (pair with `cdp-operator-proxy`)
 
 ## Standing dispatch constraints (skill is SOT)
 
@@ -55,18 +55,18 @@ until operator override ∨ substrate change (friction 24906):
 
 ## Anti-patterns
 
-default advice to "Push to web" ∨ manual open claude.ai ⇒ CDP via `team_dispatch(model=cdp/…)` per skill
-default binder/consult to leftover `project_ask` recipe ⇒ prefer `team_dispatch`; IF6 submit is CLI; warm paste is `cse_session(op=followup)`
-transport advice without loading CDP skill ⇒ `Use the claude-ai-cdp-navigation skill` first
+¬ default advice to "Push to web" ∨ manual open claude.ai ⇒ CDP via `team_dispatch(model=cdp/…)` per skill
+¬ default binder/consult to leftover `project_ask` recipe ⇒ prefer `team_dispatch`; IF6 submit is CLI; warm paste is `cse_session(op=followup)`
+¬ transport advice without loading CDP skill ⇒ `Use the claude-ai-cdp-navigation skill` first
 ¬ claim `workspaces://` unreachable on web; ∨ cite `.cursor/skills/…` as the skill-delivery path ⇒ prefer `cortex://` packaging for speed; Claude-slug engage ∨ inline non-slugs for skills
-lead stages RAG then "merges" into deliverable when MCP `rag` is available ⇒ executing agent owns MCP `rag`; mapped URI is priming only
-aborting a CSE ∨ dispatch because arc path changed ⇒ poll private bus lane + paste into live converse; abort only with explicit operator auth (`in-flight-work-guard_ulg.mdc`)
-`active_work` empty ⇒ "CDP unreachable / arc dead" ⇒ transport idle ≠ bus idle — operator-proxy commissions live on the private request lane (bus thread)
-skip `mcp`/`cdp_ask` (or any service) restart because it "would drop Cowork attach" ∨ "this IDE/CSE session is in-flight" (`mcp_session_hot`) ⇒ IDE and claude.ai are resilient — `drop(attach) ∧ ¬end(CSE ∨ IDE chat)`; recover after `wait_healthy` (`restart-drain-discipline` § CSE vs service)
-hop ∨ keep streaming so open Cowork tab "stays alive" ⇒ tab ⟂ session — PARK / idle tab is legal; hop is MCP-refresh ∨ successor-confirmed continuity, never tab-keepalive (`decision:cse-tab-decoupled-from-session`)
-re-poll aborted `execution_id` expecting reconnect ⇒ dead id — warm submit same `holder` + `converse=true` for Cowork CSE; bus continuity = request thread
-blame poller retain when Opus self-stopped after a leg ⇒ load `cdp-operator-proxy` inv 30; page `cse-stream-stop` if unauthorized
-treat card-toolbar Google Drive label as file location / Drive write ⇒ it is the export-dropdown trigger (choices: optional Drive — fleet never uses — ∨ Download); artifact bytes live in Outputs / in-chat card body — skill § File-card chrome
-treat Stargate `status=running` as "on claude.ai" ⇒ delivery = `chat_url` ∨ followup `send_verified` — skill § Dispatch delivery
-read `free_slots` as ask-mint room ⇒ `session=ask, job=freeform`: `other_count` vs `advisor_reserve` — skill § Parallel Chrome
-copy CDP mechanics into this rule ⇒ defer to skill SOT
+¬ lead stages RAG then “merges” into deliverable when MCP `rag` is available ⇒ executing agent owns MCP `rag`; mapped URI is priming only
+¬ abort a CSE ∨ dispatch because arc path changed ⇒ poll private bus lane + paste into live converse; abort only with explicit operator auth (`in-flight-work-guard_ulg.mdc`)
+¬ read `active_work` empty as "CDP unreachable / arc dead" ⇒ transport idle ≠ bus idle — operator-proxy commissions live on the private request lane (bus thread)
+¬ skip `mcp`/`cdp_ask` (or any service) restart because it “would drop Cowork attach” ∨ “this IDE/CSE session is in-flight” (`mcp_session_hot`) ⇒ IDE and claude.ai are resilient — `drop(attach) ∧ ¬end(CSE ∨ IDE chat)`; recover after `wait_healthy` (`restart-drain-discipline` § CSE vs service)
+¬ hop ∨ keep streaming so open Cowork tab “stays alive” ⇒ tab ⟂ session — PARK / idle tab is legal; hop is MCP-refresh ∨ successor-confirmed continuity, never tab-keepalive (`decision:cse-tab-decoupled-from-session`)
+¬ re-poll aborted `execution_id` expecting reconnect ⇒ dead id — warm submit same `holder` + `converse=true` for Cowork CSE; bus continuity = request thread
+¬ blame poller retain when Opus self-stopped after a leg ⇒ load `cdp-operator-proxy` inv 30; page `cse-stream-stop` if unauthorized
+¬ treat card-toolbar Google Drive label as file location / Drive write ⇒ it is the export-dropdown trigger (choices: optional Drive — fleet never uses — ∨ Download); artifact bytes live in Outputs / in-chat card body — skill § File-card chrome
+¬ treat Stargate `status=running` as “on claude.ai” ⇒ delivery = `chat_url` ∨ followup `send_verified` — skill § Dispatch delivery
+¬ read `free_slots` as ask-mint room ⇒ `session=ask, job=freeform`: `other_count` vs `advisor_reserve` — skill § Parallel Chrome
+¬ copy CDP mechanics into this rule ⇒ defer to skill SOT

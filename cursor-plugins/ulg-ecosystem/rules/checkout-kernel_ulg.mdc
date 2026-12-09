@@ -6,8 +6,8 @@ apply_tier: required_gate
 ---
 # Checkout kernel
 
-`¬attribute(path, this_session ∨ this_dispatch) ⇒ ¬delete(path) ∧ ¬revert(path); cannot trace origin ⇒ leave ∧ flag ∧ ask before delete; delete only when proven yours ∨ operator-directed`
-sole shared `master` (Lane A) untracked ∨ dirty ∨ noise ⇒ treat as parallel WIP
+`¬attribute(path, this_session ∨ this_dispatch) ⇒ ¬delete(path) ∧ ¬revert(path)`; cannot trace origin ⇒ leave ∧ flag; ask before delete; delete only when proven yours ∨ operator-directed
+sole shared `master` (Lane A) untracked ∨ dirty ∨ "noise" ⇒ usually parallel WIP
 `??` ∨ same-mtime ∨ absent-from-`files_expected` ∨ `status=partial` ⇒ not authorship evidence
 `cursor-sdk/lane-{thread}` Lane-B worktree ⇒ same rule
 
@@ -22,10 +22,10 @@ Specimen: `cortex://notes/system/sidecars/review-voice-consumer-map-return-27177
 
 ## Vocabulary
 
-`commit` ≡ repository checkpoint, not activation, not a human permission gate (not "waiting to be asked to commit")
+`commit` = repository checkpoint, not activation, not a human permission gate (not "waiting to be asked to commit")
 `work_complete` ⇒ commit is a required finishing act
-`deploy` ≡ propagate a tree/commit identity
-`activate` ∨ `go live` ⇒ land ≺ path-explicit commit of session paths ≺ recycle every serving process ∧ graph stamp (`restart-drain-discipline`)
+`deploy` = propagate a tree/commit identity
+`activate` ∨ `go live` = finish: land ≺ path-explicit commit of session paths ≺ recycle every serving process ∧ graph stamp (`restart-drain-discipline`)
 recycle-from-dirty-tree ⇒ exceptional, not the ordinary-live default; `live@sha` is already commit-then-recycle
 liveness proof ⇒ `fleet_liveness(code_ref=…)`; repo timestamps ∨ `recent_commits` ⇒ low-confidence fallback
 
@@ -41,10 +41,11 @@ bind a:29557
 
 ## Lanes
 
-attended IDE ⇒ live shared checkout
+attended IDE = live shared checkout
 need feature/review/land branch on shared tip ⇒ ¬ `git checkout` the shared tip onto that branch — use always-apply `shared-checkout-worktree_ulg` (clean `git worktree add`; shared tip stays `master` ∨ whatever it already holds)
 `cursor-sdk` generate ⇒ pass `lane="B"` for every top-level admit, including cortex-only, read-only, ∧ `sdk_mode=plan` (throwaway worktree is the default checkout)
-empty `files_expected` ∧ omit `lane` ⇒ Lane A, not Lane B
+omit `lane` ⇒ not Lane B
+empty `files_expected` ∧ omit `lane` ⇒ Lane A
 Lane A is the exception, not the read-only lane
 ¬ omit `lane` ∨ pass `lane="A"` because work is read-only ∨ to avoid a tree ⇒ `lane="B"` for every top-level admit
 `lane="A"` only on `CURSOR_LANE_B_SCOPE_REFUSED` ∨ explicit operator request for shared master
