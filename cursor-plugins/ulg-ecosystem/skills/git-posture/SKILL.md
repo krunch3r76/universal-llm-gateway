@@ -1,5 +1,5 @@
 ---
-description: "On coding sessions — file existence, canonicality, authorship, done-ness, work-complete finishing (land → commit → recycle), git CLI, cursor-sdk implement substrate truth before inferring state, dirty_master, or a land that says refusing merge-out. Overlap: commit both sides, then merge; never stash or restore."
+description: "On coding sessions — file existence, canonicality, authorship, done-ness, work-complete finishing (land → commit → recycle), git CLI, or cursor-sdk implement substrate truth before inferring state."
 ---
 
 # Git Posture & Truth Substrate

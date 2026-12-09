@@ -193,12 +193,6 @@ def checked_out_master_dirty(
                 "NOT landed@working-tree\n"
                 f"hub-porcelain:{porcelain}\n"
                 "checked-out master worktree has divergent dirt on landing "
-                f"path {rel!r} ({worktree_path!r}); refusing merge-out. "
-                "Next: fold both sides into the lane file, commit that path, "
-                "make the hub copy byte-identical, then git merge "
-                "cursor-sdk/lane-<id> into master. Do not stash, restore, "
-                "checkout HEAD --, or ask the operator to discard the dirt. "
-                "git_land accepts only arc/<name>. Procedure: checkout-kernel "
-                "and git-posture § Pre-land dirty tree."
+                f"path {rel!r} ({worktree_path!r}); refusing merge-out"
             )
     return False, ""
