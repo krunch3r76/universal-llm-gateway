@@ -130,6 +130,32 @@ def PipelineDispatchRejected(  # noqa: N802
 
 
 @event_factory
+def PipelineResultEvidenceNonconforming(  # noqa: N802
+    execution_id: str,
+    member: str,
+    reason: str,
+    declaration_sha256: str,
+) -> Event:
+    """Emitted when a declared member's terminal JSON fails result-evidence check.
+
+    Payload:
+        execution_id: Execution UUID
+        member: Pipeline / member identifier
+        reason: ``no_structured_result`` or ``schema_violation``
+        declaration_sha256: Handler declaration hash at check time
+    """
+    return Event(
+        signal="pipeline.result_evidence.nonconforming",
+        payload={
+            "execution_id": execution_id,
+            "member": member,
+            "reason": reason,
+            "declaration_sha256": declaration_sha256,
+        },
+    )
+
+
+@event_factory
 def PipelineDispatchTrackerExpired(  # noqa: N802
     pipeline_id: str,
     execution_id: str,

@@ -24,14 +24,21 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 from fastapi import HTTPException
 from fastapi.responses import Response
+from pydantic import BaseModel, ValidationError
 from universal_event_bus import Event
 from universal_logging import get_logger
 
 from ...registry import PipelineRegistry
+from ...registry.handler_declarations import (
+    _json_safe_validation_errors,
+    declaration_sha256,
+    resolve_step_handler_class,
+)
+from ..events.dispatch import PipelineResultEvidenceNonconforming
 from ..execution.concurrency_backend import (
     ConcurrencyBackend,
     InProcessConcurrencyBackend,
@@ -67,6 +74,57 @@ if TYPE_CHECKING:
     from ..schemas import FragmentRef, PipelineSpec, StepConfig
 
 logger = get_logger(__name__)
+
+_ResultEvidenceReason = Literal["no_structured_result", "schema_violation"]
+
+
+class _ResultEvidenceFailure(TypedDict):
+    reason: _ResultEvidenceReason
+    errors: list[Any]
+    member: str
+    declaration_sha256: str
+
+
+def _check_result_evidence(
+    prepared: PreparedPipelineExecution,
+    outcome: PipelineExecutionOutcome,
+) -> tuple[dict[str, Any] | None, _ResultEvidenceFailure | None]:
+    """Validate terminal JSON for members that declare ``result_model``.
+
+    Returns ``(validated_data, None)`` on success, ``(None, None)`` when no
+    declaration applies, or ``(None, failure)`` when evidence is non-conforming.
+    """
+    handler_class = resolve_step_handler_class(prepared.pipeline)
+    if handler_class is None or "result_model" not in handler_class.__dict__:
+        return None, None
+
+    member = prepared.pipeline.id
+    decl_sha = declaration_sha256(handler_class)
+    model_cls = handler_class.__dict__["result_model"]
+    if not isinstance(model_cls, type) or not issubclass(model_cls, BaseModel):
+        return None, None
+
+    terminal_json = outcome.terminal_json
+    if not isinstance(terminal_json, dict):
+        return None, {
+            "reason": "no_structured_result",
+            "errors": [],
+            "member": member,
+            "declaration_sha256": decl_sha,
+        }
+
+    try:
+        validated = model_cls.model_validate(terminal_json)
+    except ValidationError as exc:
+        errors = _json_safe_validation_errors(exc)
+        return None, {
+            "reason": "schema_violation",
+            "errors": errors,
+            "member": member,
+            "declaration_sha256": decl_sha,
+        }
+
+    return validated.model_dump(mode="json"), None
 
 
 class PipelineExecutor:
@@ -280,6 +338,33 @@ class PipelineExecutor:
             outcome = await self._run_prepared_execution(
                 prepared, monitor_disconnect=False
             )
+            result_data, evidence_failure = _check_result_evidence(prepared, outcome)
+            if evidence_failure is not None:
+                self._publish_event(
+                    prepared.pipeline_context,
+                    PipelineResultEvidenceNonconforming(
+                        execution_id=execution_id,
+                        member=evidence_failure["member"],
+                        reason=evidence_failure["reason"],
+                        declaration_sha256=evidence_failure["declaration_sha256"],
+                    ),
+                )
+                tracker.fail_execution(
+                    execution_id,
+                    code="result_evidence_nonconforming",
+                    message=(
+                        "member ran; its result was refused: "
+                        f"{evidence_failure['reason']}"
+                    ),
+                    data={
+                        "reason": evidence_failure["reason"],
+                        "errors": evidence_failure["errors"],
+                        "member_completed": True,
+                        "member": evidence_failure["member"],
+                        "declaration_sha256": evidence_failure["declaration_sha256"],
+                    },
+                )
+                return
             tracker.complete_execution(
                 execution_id,
                 content=outcome.content,
@@ -292,6 +377,7 @@ class PipelineExecutor:
                 stop=outcome.stop,
                 archive_uri=outcome.archive_uri,
                 tool_errors=outcome.tool_errors,
+                data=result_data,
             )
         except asyncio.CancelledError:
             tracker.fail_execution(

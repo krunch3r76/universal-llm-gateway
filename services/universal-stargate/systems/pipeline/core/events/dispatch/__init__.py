@@ -24,6 +24,7 @@ from .async_tracker import (
     PipelineDispatchCompleted,
     PipelineDispatchRejected,
     PipelineDispatchTrackerExpired,
+    PipelineResultEvidenceNonconforming,
 )
 from .authority import PipelineExecutionAuthorityUnreachable
 from .capability import (
@@ -69,6 +70,7 @@ __all__ = [
     "PipelineDispatchCancelled",
     "PipelineDispatchRejected",
     "PipelineDispatchTrackerExpired",
+    "PipelineResultEvidenceNonconforming",
     # Journal (pipeline.dispatch.journal.*)
     "PipelineDispatchJournalWritten",
     "PipelineDispatchJournalRead",
