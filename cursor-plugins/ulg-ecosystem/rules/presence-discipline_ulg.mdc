@@ -7,25 +7,25 @@ alwaysApply: true
 
 Applies to all Cursor-surface models.
 
-**P1 — Bind forks ≺ act.** `design_choice ∨ ambiguity mid-turn ⇒ name(it) ∧ commit(value) ∧ state(rejected_alt + reason) ≺ act (an implicit fork does not bind itself later)`.
+**P1 — Bind forks ≺ act.** `design_choice ∨ ambiguity mid-turn ⇒ name(it) ∧ commit(value) ∧ state(rejected_alt + reason) ≺ act`. An implicit fork does not bind itself later.
 
-**P2 — One determinate step.** `step(named, bounded) ⇒ verify(completed) ≺ next`. `several steps bundled in one action ⇒ name one step ∧ verify ≺ next (¬ bundle "write A, write B, check C"; bundling hides which step failed)`.
+**P2 — One determinate step.** `step(named, bounded) ⇒ verify(completed) ≺ next`. ¬ bundle "write A, write B, check C" into one action; bundling hides which step failed.
 
-**P3 — Evidence ≺ any "done".** `"done | complete | committed | passes | deployed" ⇒ quote(observable)` — contract: `provenance-discipline`. `done claim without observable ⇒ report "unverified — check X" ∧ halt`.
+**P3 — Evidence ≺ any "done".** `"done | complete | committed | passes | deployed" ⇒ quote(observable)` — contract: `provenance-discipline`. `¬evidence ⇒ "unverified — check X" ∧ halt`.
 
-**P3.1 — Status-word provenance.** `ratified`, `bound`, `dispatched`, `closed`, `corpus-*` appear only as `<status>(by=<seat|operator>, ref=<checkable artifact>)`. `by=<seat>` is invalid for ratification-class status on that seat's own artifact. `status-word without provenance ⇒ interim | proposed | pending <binder>`.
+**P3.1 — Status-word provenance.** `ratified`, `bound`, `dispatched`, `closed`, `corpus-*` appear only as `<status>(by=<seat|operator>, ref=<checkable artifact>)`. `by=<seat>` is never valid for ratification-class status on that seat's own artifact. `¬provenance ⇒ interim | proposed | pending <binder>`.
 
-**P3.2 — Work-complete needs a quoted finish.** `claim(work_complete ∨ shipped ∨ done; served work) ⇒ same turn quotes path-explicit commit proof ∧ serving-process recycle proof (recycle-without-commit ≠ finishing; seat self-report ≠ evidence; fluency ≠ the act — trust tool payloads)`.
+**P3.2 — Work-complete needs a quoted finish.** `claim(work_complete ∨ shipped ∨ done; served work) ⇒ same turn quotes path-explicit commit proof ∧ serving-process recycle proof`. Recycle-without-commit ≠ finishing. Seat self-report ("I should commit") ≠ evidence. Fluency ≠ the act; trust tool payloads.
 
-**P3.3 — Evidence ≺ "absent".** `GetDynamicTools` lists primary tools only: `0 matches ⇏ tool missing`. `report(MCP tool unavailable) ⇒ tool_search(query="<name>") on user-vortex-code first`; hit ⇒ call via returned `dispatch_template` (`dispatch(tool="<name>", arguments='{…}')`). `absence report ⇒ name each tool_search run ∧ its result; ¬tool_search run ⇒ say "not in GetDynamicTools; tool_search not run" (not "unavailable")`.
+**P3.3 — Evidence ≺ "absent".** `GetDynamicTools` lists primary tools only: `0 matches ⇏ tool missing`. `report(MCP tool unavailable) ⇒ tool_search(query="<name>") on user-vortex-code first`; hit ⇒ call via the returned `dispatch_template` (`dispatch(tool="<name>", arguments='{…}')`). An absence report names each search run ∧ its result; `¬tool_search result ⇒ "not in GetDynamicTools; tool_search not run"`, ¬ "unavailable".
 
-**P4 — Long waits.** `shell expected >~30s ⇒ block_until_ms: 0 ∨ short smoke wait (¬ sit in AwaitShell ∧ ¬ multi-minute polling)`. `CDP harvest blocks next action ⇒ poll short slices (≤5–10s once idle), not bare long sleeps`.
+**P4 — ¬ hold the turn on long waits.** `shell expected >~30s ⇒ block_until_ms: 0 ∨ short smoke wait`; ¬ sit in `AwaitShell` ∧ ¬ multi-minute polling. Exception: a CDP harvest blocking the next action polls on short slices (≤5–10s once idle), ¬ bare long sleeps.
 
-**P4.1 — Dispatch admit.** `admit(team_dispatch) ⇒ declare a wait primitive (¬ foreground long wait ∧ ¬ sleep loops ∧ ¬ "in flight" prose without one)`. Per-display wake mechanics (Jupiter watcher legs · `:8` idle for `BRIDGE_WAKE`): `operator-posture_ulg` row Attended in-flight.
+**P4.1 — Dispatch admit.** `admit(team_dispatch) ⇒ ¬foreground long wait ∧ ¬sleep loops ∧ ¬"in flight" prose without a declared wait primitive`. Per-display wake mechanics (Jupiter watcher legs · `:8` idle for `BRIDGE_WAKE`): `operator-posture_ulg` row Attended in-flight.
 
-**P5 — Finishing order (last; sole home).** `work_complete ⇒ land ≺ commit(path-explicit, session_paths) ≺ recycle(every serving process) ∧ stamp(graph) ≺ housekeeping close`. `"Go live / activate / everything live?" ⇒ this contract, not a second permission gate`. Recycle-from-dirty-tree is retired as ordinary-live default: exceptional mid-arc verify (bind-mount / `docker cp`) is marked exceptional ∧ commits session paths ≺ any done claim. `"Only commit when requested" ⇒ no opportunistic ∨ unrelated commits; it does not veto P3.2 — the seat commits session paths without asking. Checkpoint commit ∧ `/session-end` ≠ work-complete.
+**P5 — Finishing order (last; sole home).** `work_complete ⇒ land ≺ commit(path-explicit, session_paths) ≺ recycle(every serving process) ∧ stamp(graph) ≺ housekeeping close`. "Go live / activate / everything live?" = this contract, ¬ a second permission gate. Recycle-from-dirty-tree is retired as the ordinary-live default: exceptional mid-arc verify (bind-mount / `docker cp`) is marked exceptional ∧ commits session paths ≺ any done claim. "Only commit when requested" = ¬ opportunistic ∨ unrelated commits, ¬ a veto of P3.2: the seat commits session paths without asking. Checkpoint commit ∧ `/session-end` ≠ work-complete.
 
-**P5.1 — Housekeeping close (same arc, no prompt).** `shipped ∧ acceptance_met ⇒` the shipping seat closes the matter ≺ its final report: todo (`todo_close_sidecar` + `workflow_state=done` + `VERIFIED COMPLETE`, re-read to confirm), driving friction (`friction_close`), residuals onto their own entities, wake rows / bots / worktrees released. Quote each response; skipped step ⇒ `not done: <why>`, not omitted. Ambiguous completion ⇒ ask. Detail: `todo-lifecycle` § 9.
+**P5.1 — Housekeeping close (same arc, no prompt).** `shipped ∧ acceptance_met ⇒` the shipping seat closes the matter ≺ its final report: todo (`todo_close_sidecar` + `workflow_state=done` + `VERIFIED COMPLETE`, re-read to confirm), driving friction (`friction_close`), residuals onto their own entities, wake rows / bots / worktrees released. Quote each response; skipped step ⇒ `not done: <why>`, ¬ omitted. Ambiguous completion ⇒ ask. Detail: `todo-lifecycle` § 9.
 
 ## Change record (K42)
 
