@@ -416,6 +416,59 @@ def _fleet_carved_def_names(defs: dict[str, Any]) -> frozenset[str]:
     return frozenset(carved)
 
 
+def _collect_def_ref_targets(node: Any) -> set[str]:
+    names: set[str] = set()
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str):
+            name = _schema_ref_target_name(ref)
+            if name is not None:
+                names.add(name)
+        mapping = node.get("mapping")
+        if isinstance(mapping, dict):
+            for item in mapping.values():
+                if isinstance(item, str):
+                    mapped = _schema_ref_target_name(item)
+                    if mapped is not None:
+                        names.add(mapped)
+        for value in node.values():
+            names |= _collect_def_ref_targets(value)
+    elif isinstance(node, list):
+        for item in node:
+            names |= _collect_def_ref_targets(item)
+    return names
+
+
+def _member_result_needed_def_names(
+    raw: dict[str, Any],
+    defs: dict[str, Any],
+    fleet_carved: frozenset[str],
+) -> frozenset[str]:
+    """``$defs`` keys referenced from the member result root, excluding carved fleet."""
+    needed: set[str] = set()
+    frontier = _collect_def_ref_targets(raw)
+    while frontier:
+        name = frontier.pop()
+        if name in fleet_carved or name in FLEET_COMPONENT_KEYS:
+            continue
+        if name in needed or name not in defs:
+            continue
+        needed.add(name)
+        frontier |= _collect_def_ref_targets(defs[name])
+    return frozenset(needed)
+
+
+def _raise_fleet_def_name_conflicts(
+    defs: dict[str, Any], fleet_carved: frozenset[str]
+) -> None:
+    for name in defs:
+        if name in FLEET_COMPONENT_KEYS and name not in fleet_carved:
+            raise CategoryOpenApiBuildError(
+                "category_openapi_build_failed",
+                f"Member result_model $defs entry {name!r} conflicts with fleet schema",
+            )
+
+
 def _fleet_def_ref_to_component(ref: str) -> str:
     if ref.startswith("#/$defs/"):
         name = ref.removeprefix("#/$defs/")
@@ -546,15 +599,21 @@ def _member_result_openapi_components(
     if not isinstance(defs, dict):
         defs = {}
     fleet_carved = _fleet_carved_def_names(defs)
+    _raise_fleet_def_name_conflicts(defs, fleet_carved)
+    needed_defs = _member_result_needed_def_names(raw, defs, fleet_carved)
     components: dict[str, Any] = {}
     result_key = openapi_component_key(member_id, "Result")
-    components[result_key] = _rewrite_result_schema_refs(raw, member_id, fleet_carved)
-    for model_name, def_schema in defs.items():
-        if model_name in fleet_carved:
-            continue
+    _merge_component_schema(
+        components,
+        result_key,
+        _rewrite_result_schema_refs(raw, member_id, fleet_carved),
+    )
+    for model_name in sorted(needed_defs):
         key = openapi_component_key(member_id, model_name)
-        components[key] = _rewrite_result_schema_refs(
-            def_schema, member_id, fleet_carved
+        _merge_component_schema(
+            components,
+            key,
+            _rewrite_result_schema_refs(defs[model_name], member_id, fleet_carved),
         )
     return components
 

@@ -21,6 +21,7 @@ from systems.pipeline.registry.capability_source import build_tree
 from systems.pipeline.registry.core import PipelineRegistry
 from systems.pipeline.registry.handler_declarations import (
     CategoryOpenApiBuildError,
+    _member_result_openapi_components,
     build_category_openapi_document,
     category_openapi_href,
     declaration_sha256,
@@ -1008,6 +1009,75 @@ def test_result_evidence_category_openapi_ac7(tmp_path: Path) -> None:
     finally:
         _unregister(_RESULT_EVIDENCE_OPENAPI_STEP)
         _unregister(_FIXTURE_STEP)
+
+
+class _NestedResultDefNameResult(ResultEvidenceResult):
+    class Result(BaseModel):  # noqa: N801
+        z: int
+
+    item: Result
+
+
+def test_member_result_openapi_nested_result_def_conflicts_with_root() -> None:
+    """F1: a ``$defs`` model named ``Result`` must not silently overwrite the root."""
+    with pytest.raises(CategoryOpenApiBuildError) as exc_info:
+        _member_result_openapi_components("member-m", _NestedResultDefNameResult)
+    assert exc_info.value.code == "category_openapi_build_failed"
+    assert "Conflicting component schema" in exc_info.value.message
+
+
+def test_member_result_openapi_fleet_def_name_schema_conflict_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F2: non-matching fleet-named ``$defs`` entries fail at build time."""
+
+    @classmethod
+    def _conflicting_schema(cls: type[BaseModel], **_kwargs: object) -> dict[str, Any]:
+        _ = cls
+        return {
+            "type": "object",
+            "properties": {"evidence": {"$ref": "#/components/schemas/ResultEvidence"}},
+            "$defs": {
+                "ObservedFact": {
+                    "type": "object",
+                    "properties": {"rogue": {"type": "string"}},
+                    "required": ["rogue"],
+                },
+            },
+        }
+
+    monkeypatch.setattr(
+        _ResultEvidenceOpenApiMemberResult,
+        "model_json_schema",
+        _conflicting_schema,
+    )
+    with pytest.raises(CategoryOpenApiBuildError) as exc_info:
+        _member_result_openapi_components(
+            "member-m", _ResultEvidenceOpenApiMemberResult
+        )
+    assert exc_info.value.code == "category_openapi_build_failed"
+    assert "conflicts with fleet schema" in exc_info.value.message
+
+
+def test_member_result_openapi_omits_defs_only_used_by_carved_fleet() -> None:
+    """N1: do not emit member components only referenced from carved fleet defs."""
+    member_id = "result-evidence-declared-pipe"
+    components = _member_result_openapi_components(
+        member_id, _ResultEvidenceOpenApiMemberResult
+    )
+    authority_key = openapi_component_key(member_id, "AuthorityClass")
+    assert authority_key not in components
+    result_key = openapi_component_key(member_id, "Result")
+    assert set(components) == {result_key}
+    component_refs = {
+        ref.removeprefix("#/components/schemas/")
+        for ref in _collect_refs(components)
+        if ref.startswith("#/components/schemas/")
+    }
+    for key in components:
+        if key == result_key:
+            continue
+        assert key in component_refs
 
 
 def test_reserved_set_first_rejects_non_fleet_non_member_key(
