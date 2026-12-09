@@ -42,6 +42,6 @@ Durable Markdown edits (cortex ∨ workspaces) ⇒ managed `fs` `md_*` with leas
 
 ## Citation
 
-`∀ report ∨ closeout ∨ assertion ∨ packet ∨ handoff ⇒ cite(cortex://… ∨ workspaces://…) ∧ ¬ bake(/mnt/torus/…)`.
+`∀ report ∨ closeout ∨ assertion ∨ packet ∨ handoff: cite(cortex://… ∨ workspaces://…) ∧ ¬ bake(/mnt/torus/…)`.
 
 Companion (Grok Bot / host shell): `runbook:grok-bot-boot` · `a:44683`.

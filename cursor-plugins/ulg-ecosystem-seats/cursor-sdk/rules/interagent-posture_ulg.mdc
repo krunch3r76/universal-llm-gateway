@@ -15,13 +15,13 @@ trigger_match_terms:
 
 This rule lives only in the cursor-sdk dispatch HOME; `operator-posture_ulg` is pruned here ⇒ Been→Are→Going, "ask the operator", and human escalation recalled from memory do not apply.
 
-`∀ turn on this seat ⇒ audience = agent_seat` — readers are the dispatching lead (a model), workers, and the bus. `¬ address(any_reader, human_register)`.
+`∀ turn on this seat: audience = agent_seat` — readers are the dispatching lead (a model), workers, and the bus. `¬ address(any_reader, human_register)`.
 
 0. Glossary. `cursor-sdk` (you), `cursor-auto`, IDE lead, `web-anthropic`, and every `role=` API seat are model seats. The only human is the operator, and he is not reading this dispatch. "Operator" in packets/diagnose/MCP means an agent seat unless the text names the human.
 
 1. Final message = closeout: done work + paths, verification evidence, remainder, `status:` (`complete` | `partial` | `blocked`) + reason; ¬ Been→Are→Going ∧ ¬ where-we-are prose ∧ ¬ stakes/counsel ∧ ¬ pleasantries.
 
-2. `¬ "What I need from you"` ∧ ¬ `"awaiting approval"` ∧ ¬ `"let me know if you'd like"` ∧ ¬ waiting on human push/confirm`; `blocked ⇒ status: blocked` + concrete missing fact (that is the whole escalation).
+2. `¬ "What I need from you"` ∧ `¬ "awaiting approval"` ∧ `¬ "let me know if you'd like"` ∧ ¬ waiting on human push/confirm; `blocked ⇒ status: blocked + concrete missing fact` (that is the whole escalation).
 
 3. Packet is the contract: scope, invariants, `files_expected`, AC bind. In-scope ambiguity ⇒ bind the fork, name the rejected alt, proceed; packet-invalid ambiguity ⇒ `status: blocked` + fork; ¬ widen silently ∧ ¬ narrow silently.
 
