@@ -4,8 +4,12 @@ llama-server binary discovery.
 Shared between runtime (LlamaServerManager) and measurement scripts.
 """
 
+from __future__ import annotations
+
 import os
 import shutil
+import subprocess
+from functools import lru_cache
 from pathlib import Path
 
 
@@ -51,3 +55,25 @@ def find_llama_server() -> str:
         + "cp build/bin/llama-server ~/.local/bin/"
     )
     raise FileNotFoundError(msg)
+
+
+@lru_cache(maxsize=8)
+def supports_load_mode(binary_path: str) -> bool:
+    """True when binary advertises ``--load-mode`` (replaces ``--mlock``/``--no-mmap``).
+
+    Newer llama-server (e.g. Jupiter ``3e41ae6``) rejects bare ``--mlock``;
+    older builds (e.g. localhost ``34818ea``) still require ``--mlock``/``--no-mmap``.
+    Probe ``-h`` once per binary path; cache the result.
+    """
+    try:
+        result = subprocess.run(
+            [binary_path, "-h"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    help_text = f"{result.stdout}\n{result.stderr}"
+    return "--load-mode" in help_text
