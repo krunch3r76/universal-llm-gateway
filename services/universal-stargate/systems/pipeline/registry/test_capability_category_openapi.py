@@ -10,7 +10,11 @@ from typing import Any, Generic, TypeVar
 
 import capability_tree.capability_urls as capability_urls
 import pytest
-from admission_common.result_evidence import FLEET_COMPONENT_KEYS, ResultEvidenceResult
+from admission_common.result_evidence import (
+    FLEET_COMPONENT_KEYS,
+    ResultEvidenceResult,
+    shared_component_schemas,
+)
 from capability_tree.capability_urls import capability_url
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -1057,6 +1061,76 @@ def test_member_result_openapi_fleet_def_name_schema_conflict_raises(
         )
     assert exc_info.value.code == "category_openapi_build_failed"
     assert "conflicts with fleet schema" in exc_info.value.message
+
+
+class _LocalResultEvidenceNameConflictResult(ResultEvidenceResult):
+    class ResultEvidence(BaseModel):  # noqa: N801
+        z: int
+
+    shadow: ResultEvidence
+
+
+def test_member_result_openapi_local_result_evidence_name_conflict_raises() -> None:
+    """F3: local ``ResultEvidence`` names must carve to fleet or fail closed."""
+    with pytest.raises(CategoryOpenApiBuildError) as exc_info:
+        _member_result_openapi_components(
+            "member-m", _LocalResultEvidenceNameConflictResult
+        )
+    assert exc_info.value.code == "category_openapi_build_failed"
+    assert "conflicts with fleet schema" in exc_info.value.message
+
+
+def test_member_result_openapi_module_qualified_fleet_def_carves_to_bare_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F3: pydantic-qualified fleet ``$defs`` rewrite to bare fleet component keys."""
+    qualified = "admission_common__result_evidence__ResultEvidence"
+    fleet_schema = shared_component_schemas()["ResultEvidence"]
+
+    @classmethod
+    def _qualified_fleet_schema(
+        cls: type[BaseModel], **_kwargs: object
+    ) -> dict[str, Any]:
+        _ = cls
+        return {
+            "type": "object",
+            "properties": {"evidence": {"$ref": f"#/$defs/{qualified}"}},
+            "$defs": {qualified: dict(fleet_schema)},
+        }
+
+    monkeypatch.setattr(
+        _ResultEvidenceOpenApiMemberResult,
+        "model_json_schema",
+        _qualified_fleet_schema,
+    )
+    components = _member_result_openapi_components(
+        "member-m", _ResultEvidenceOpenApiMemberResult
+    )
+    result_key = openapi_component_key("member-m", "Result")
+    assert set(components) == {result_key}
+    assert (
+        components[result_key]["properties"]["evidence"]["$ref"]
+        == "#/components/schemas/ResultEvidence"
+    )
+    for key in components:
+        _, model_name = openapi_component_key_parts(key)
+        assert "admission_common" not in model_name
+
+
+def test_member_result_openapi_never_emits_module_qualified_fleet_copy() -> None:
+    """No ``member__*admission_common*ResultEvidence`` keys for conforming models."""
+    member_id = "result-evidence-declared-pipe"
+    components = _member_result_openapi_components(
+        member_id, _ResultEvidenceOpenApiMemberResult
+    )
+    for key in components:
+        if key in FLEET_COMPONENT_KEYS:
+            continue
+        _, model_name = openapi_component_key_parts(key)
+        for fleet_key in FLEET_COMPONENT_KEYS:
+            assert model_name != fleet_key
+            assert not model_name.endswith(f"__{fleet_key}")
+            assert "admission_common" not in model_name
 
 
 def test_member_result_openapi_omits_defs_only_used_by_carved_fleet() -> None:
