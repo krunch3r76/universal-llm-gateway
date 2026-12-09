@@ -19,6 +19,7 @@ import httpx
 from capability_tree.capability_urls import capability_url
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
+from openapi_mcp.binding import x_mcp
 from pydantic import ValidationError
 from transport_utils import make_async_client
 from universal_logging import get_logger
@@ -52,6 +53,7 @@ from .capability_vocabulary import (
     rewrite_link_header,
 )
 from .git import _filter_request_headers, _filter_response_headers
+from .job_handle_read import JobHandleReadResponse, read_job_handle
 from .pipelines_dispatch import DispatchRequest, _error_response, admit_dispatch
 
 router = APIRouter(tags=["capabilities"])
@@ -903,6 +905,22 @@ async def capability_first(
         )
     category, member = owners[0]
     return _canonical_redirect(request, capability_url(category.name, member))
+
+
+router.add_api_route(
+    "/capabilities/handles/{handle}",
+    read_job_handle,
+    methods=["GET"],
+    response_model=JobHandleReadResponse,
+    operation_id="job_handle_read",
+    openapi_extra=x_mcp("read", tool="pipeline", readonly=True),
+    tags=["capabilities"],
+    description=(
+        "Read a job handle (S1 stub). reason null with state unknown means no "
+        "adapter is wired for this kind; adapters must set a non-null §1.1 reason "
+        "on any unknown they emit."
+    ),
+)
 
 
 @router.api_route(
