@@ -13,7 +13,7 @@ trigger_match_terms:
 ---
 # Skill Surface — cursor-sdk seat
 
-**Seat wall.** The IDE rule is pruned here: no skill picker, no Reload Window, no Customize session — lead duties. One obligation survives.
+`cursor-sdk seat ⇒ no skill picker, no Reload Window, no Customize session` (lead duties pruned; one obligation survives).
 
 ## Invariant
 
@@ -23,15 +23,16 @@ edit(cursor-plugins/ulg-ecosystem/{skills,commands,rules}/ ∨ census)
        scripts/cursor/install-ecosystem-plugin.sh
 ```
 
-Bare invocation without that HOME prefix exits 1: `REFUSED` from `dispatch_home_host_guard` (overlay HOME). The script always rsyncs Glass dests and warns if a host is unreachable. Copies land in `~/.cursor/plugins/local/ulg-ecosystem/`. `¬install ⇒ landed, not live`. Do not hand-copy. Do not pass `--local-only`.
+`install script without HOME prefix ⇒ exit 1 REFUSED from dispatch_home_host_guard` (overlay HOME). The script always rsyncs Glass dests and warns if a host is unreachable. Copies land in `~/.cursor/plugins/local/ulg-ecosystem/`. `¬ install ⇒ landed, not live`; `¬ hand-copy ∧ ¬ pass --local-only` (run the install script with real HOME in the fenced block).
 
-| SoT path you touched | Install required? |
-|---|---|
-| `cursor-plugins/ulg-ecosystem/{skills,commands}/` | **Yes** |
-| `cursor-plugins/ulg-ecosystem/rules/*_ulg.mdc` (+ `RULES_ULG_CENSUS`) | **Yes** |
-| `{repo}/.cursor/skills/` or `*_ws.mdc` | No — checkout-local, read live |
-| `cursor-plugins/ulg-ecosystem-seats/` | No — read from SoT at dispatch setup |
+`touched cursor-plugins/ulg-ecosystem/{skills,commands}/ ⇒ install required`.
 
-**Not yours.** Claude-slug bundle regeneration and Customize upload, `SKILLS_CENSUS` membership decisions, picker-staleness notes: do not attempt — name it in the closeout and let the lead route it.
+`touched cursor-plugins/ulg-ecosystem/rules/*_ulg.mdc (+ RULES_ULG_CENSUS) ⇒ install required`.
 
-**Skill bodies.** Say `Use the `{slug}` skill` and let the harness fetch it. Do **not** `fs`-read a `SKILL.md` into context to "load" a skill — that is the authoring path, and it burns the budget the skill layer exists to save.
+`touched {repo}/.cursor/skills/ or *_ws.mdc ⇒ no install — checkout-local, read live`.
+
+`touched cursor-plugins/ulg-ecosystem-seats/ ⇒ no install — read from SoT at dispatch setup`.
+
+`Claude-slug bundle regen ∨ Customize upload ∨ SKILLS_CENSUS membership ∨ picker-staleness ⇒ do not attempt on this seat` (name it in the closeout and let the lead route it).
+
+`load skill ⇒ say Use the {slug} skill and let the harness fetch it ∧ ¬ fs-read a SKILL.md into context to "load" it` (authoring path burns the budget the skill layer exists to save).

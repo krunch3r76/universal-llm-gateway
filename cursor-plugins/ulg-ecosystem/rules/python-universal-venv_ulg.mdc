@@ -6,5 +6,12 @@ apply_tier: required_gate
 ---
 # Python — universal venv
 
-`python | pip | pytest | ruff ≡ "$HOME/.venvs/universal/bin/<tool>"` (Python 3.12) in hub **∧** every satellite; ¬ private project venvs. `bare name ⇒ which python resolves inside .venvs/universal in this shell first` — agent/Glass terminals do not auto-activate ∧ a prior terminal's activation does not carry. The shared venv's `sitecustomize.py` injects `universal-llm-gateway/libs/` onto `sys.path` ⇒ libs import directly (`from process_ipc.core import ...`). `AGENT_BUS_DB_PATH` host fill: `ulg_agent_bus_env.pth` (`rule:endpoint-data-access`).
+`python | pip | pytest | ruff in hub ∨ any satellite ⇒ "$HOME/.venvs/universal/bin/<tool>"` (Python 3.12) ∧ ¬ private project venvs.
+
+`bare name ⇒ which python resolves inside .venvs/universal in this shell first` (agent/Glass terminals do not auto-activate ∧ a prior terminal's activation does not carry).
+
+The shared venv's `sitecustomize.py` injects `universal-llm-gateway/libs/` onto `sys.path` ⇒ libs import directly (`from process_ipc.core import ...`).
+
+`AGENT_BUS_DB_PATH` host fill: `ulg_agent_bus_env.pth` (`rule:endpoint-data-access`).
+
 Pins/roster: `install-ecosystem-plugin.sh` · `SATELLITES.txt` · Use the `satellite-workspace` skill.

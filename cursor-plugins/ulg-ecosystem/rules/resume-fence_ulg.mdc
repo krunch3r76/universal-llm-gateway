@@ -4,16 +4,18 @@ alwaysApply: true
 ---
 # Resume fence — first-hop arming
 
-`operator_message ~ ^resume \d+ ⇒`
+`operator_message ~ ^resume \d+ ∧ first ULG hop ⇒ continuity(op=resume, thread=T)`; on user-vortex-code overflow ⇒ dispatch(tool="continuity", arguments='{"op":"resume","thread":"T"}') (direct continuity ⇒ not found); `¬ GetDynamicTools ∨ tool_search first` (hook nudges those bleed tools while armed ∧ never denies).
 
-1. **First ULG hop:** `continuity(op=resume, thread=T)`. On `user-vortex-code` it is **overflow** ⇒ `dispatch(tool="continuity", arguments='{"op":"resume","thread":"T"}')` (direct `continuity` ⇒ not found). ¬ `GetDynamicTools` / `tool_search` first — the hook nudges those bleed tools while `armed`, ∧ never denies.
-2. Pour = one `tape` call (∨ the inline bundle). `tape`, `get`, `cortex`, `rename_chat`, `retrieve`, file reads stay undenied. `rs_*` handle ⇒ `retrieve` exactly once (it pops).
-3. `bundle landed ⇒ cite ids from read_set.citable`. A durable `agent_bus send` may carry the bundle's `fence_id`; `tab id known ⇒ pass transcript_id on continuity(op=resume)` (FIX-15).
+`operator_message ~ ^resume \d+ ∧ pour ⇒ one tape call ∨ the inline bundle`; tape, get, cortex, rename_chat, retrieve, file reads ⇒ stay undenied; `rs_* handle ⇒ retrieve` exactly once (it pops).
 
-IDE hook = first-hop nudge, ¬ a lock; `permission` is never `deny`. `sessionStart` drops the local marker ⇒ a Cursor restart unfences the tab.
+`bundle landed ⇒ cite ids from read_set.citable`; durable agent_bus send may carry the bundle's fence_id; `tab id known ⇒ pass transcript_id on continuity(op=resume)` (FIX-15).
+
+`IDE hook ⇒ first-hop nudge, ¬ a lock`; `permission ⇒ never deny`; `sessionStart drops the local marker ⇒ Cursor restart unfences the tab`.
 
 ## Bundle pickup — verbatim ≺ paraphrase
 
-Read the bundle top-down ≺ any sketchboard, card, ∨ prior-tab prose. A lower row does not outrank the tip; row 1.5 orients intent ∧ ¬ overrides the tip's facts. Spoken reply = `operator-posture` Rule 3, starting at the aim — this block does not open it. Fence id ∧ head sha join the receipts line. `open_line: null` is normal ⇒ ¬ fill that gap from a sketchboard.
+`bundle pickup ⇒ read top-down ≺ any sketchboard, card, ∨ prior-tab prose`.
+
+`lower bundle row ⇒ ¬ outrank the tip` (row 1.5 orients intent only); spoken reply = operator-posture Rule 3, starting at the aim — this block does not open it; fence id ∧ head sha join the receipts line; `open_line: null ⇒ normal ∧ ¬ fill that gap from a sketchboard`.
 
 detail: skill `checkpoint-discipline` § Resume fence bundle rows.

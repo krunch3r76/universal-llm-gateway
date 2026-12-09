@@ -13,7 +13,7 @@ trigger_match_terms:
 ---
 # Share URI ↔ local map (Cursor)
 
-**Invariant:** `map(ShareURI → local mount) = awareness for batch/script host work` ∧ `¬ substitute for MCP on Share URIs` ∧ `durable prose cites Share URIs only`.
+`map(ShareURI → local mount) = awareness for batch/script host work ∧ ¬ substitute for MCP on Share URIs ∧ durable prose cites Share URIs only`.
 
 | Share | Local mount (Cursor IDE ∧ cursor-sdk hosts that mount the ULG shares) |
 |---|---|
@@ -26,18 +26,22 @@ trigger_match_terms:
 
 `mapped mount = host read/lookup affordance, ¬ write grant`; `visible(path) ⇏ authorized(durable mutation)`.
 
-| Class | Where |
-|---|---|
-| Doc / Share I/O — navigate, read, edit Markdown ∧ Share-backed docs (**default**) | MCP on the Share URI (`fs` / `fs_read` / `md_list` / section-scoped `md_read`, `cortex`, …): metadata, lease/CAS, section scoping, context-window protection a raw mount read lacks |
-| Batch scripts, host loops, one-shot lookup when MCP is the wrong tool | local mount (awareness only) |
-| **Writes** ∧ write-bearing repo shell (`pytest`, `ruff` on tracked tree, state-mutating `git`) | **verified assigned worktree only** — `{GIT_INTEGRATION_WORKTREE_ROOT}/{repo_basename}/lane-{thread_id}` (repo name exactly once; branch `cursor-sdk/lane-{thread_id}`). SoT: `runbook:grok-host-preflight` (`cortex://notes/system/runbooks/grok-host-preflight.md`) § Assigned worktree resolution · § Checkout isolation |
-| Raw IDE/shell writes without verified lane-B assignment (incl. hub / lane-A shared checkout under `workspaces://universal-llm-gateway/…`) | **Refuse** ⇒ commission **Composer** via `team_dispatch` `seat=cursor-sdk` `lane=B`; ¬ write on hub |
-| Durable Markdown edits (cortex ∨ workspaces) | managed `fs` `md_*` with lease/CAS (`expected_sha256` where required) ∨ a CLI invoking the same managed op; ¬ unverified shell `Write` against Share mount roots |
+`doc ∨ Share-backed Markdown navigate/read/edit (default) ⇒ MCP on the Share URI (fs / fs_read / md_list / section-scoped md_read, cortex, …)` (metadata, lease/CAS, section scoping, context-window protection a raw mount read lacks).
 
-`map exists ⇏ drop MCP for Read / Grep / shell on the mount`. `libs/markdown_sections` = in-process/script use of the same mounts, ¬ a seat substitute for MCP `md_*`.
+`batch scripts ∨ host loops ∨ one-shot lookup when MCP is the wrong tool ⇒ local mount (awareness only)`.
+
+`writes ∨ write-bearing repo shell (pytest, ruff on tracked tree, state-mutating git) ⇒ verified assigned worktree only` — `{GIT_INTEGRATION_WORKTREE_ROOT}/{repo_basename}/lane-{thread_id}` (repo name exactly once; branch `cursor-sdk/lane-{thread_id}`); SoT: `runbook:grok-host-preflight` (`cortex://notes/system/runbooks/grok-host-preflight.md`) § Assigned worktree resolution · § Checkout isolation.
+
+`raw IDE/shell writes without verified lane-B assignment (incl. hub / lane-A shared checkout under workspaces://universal-llm-gateway/…) ⇒ commission Composer via team_dispatch seat=cursor-sdk lane=B ∧ ¬ write on hub`.
+
+`durable Markdown edits (cortex ∨ workspaces) ⇒ managed fs md_* with lease/CAS (expected_sha256 where required) ∨ a CLI invoking the same managed op ∧ ¬ unverified shell Write against Share mount roots`.
+
+`map exists ⇒ ¬ drop MCP for Read / Grep / shell on the mount` (mount map is not a substitute for those MCP paths).
+
+`libs/markdown_sections` = in-process/script use of the same mounts ∧ ¬ a seat substitute for MCP md_* (seat path: MCP md_*).
 
 ## Citation
 
-`∀ report ∨ closeout ∨ assertion ∨ packet ∨ handoff: cite(cortex://… ∨ workspaces://…) ∧ ¬bake(/mnt/torus/…)`.
+`∀ report ∨ closeout ∨ assertion ∨ packet ∨ handoff ⇒ cite(cortex://… ∨ workspaces://…) ∧ ¬ bake(/mnt/torus/…)`.
 
 Companion (Grok Bot / host shell): `runbook:grok-bot-boot` · `a:44683`.
