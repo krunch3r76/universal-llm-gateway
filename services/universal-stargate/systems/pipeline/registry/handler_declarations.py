@@ -168,17 +168,71 @@ def _result_model_schema(handler_class: type) -> dict[str, Any] | None:
 
 _OPENAPI_SCHEMA_REF_TEMPLATE = "#/components/schemas/{model}"
 _COMPONENT_REF_PREFIX = "#/components/schemas/"
-_OAS_COMPONENT_SEGMENT_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
+_OAS_SEGMENT_LITERAL_RE = re.compile(r"^[A-Za-z0-9.-]$")
+_OAS_SEGMENT_ESCAPE_RE = re.compile(r"^[0-9a-f]{2}$")
 
 
-def _oas_component_segment(segment: str) -> str:
-    """Encode a member/model segment into a legal OpenAPI 3.1 component map key."""
-    if _OAS_COMPONENT_SEGMENT_RE.fullmatch(segment):
-        return segment
-    return "enc_" + "".join(
-        ch if _OAS_COMPONENT_SEGMENT_RE.fullmatch(ch) else f"_{ord(ch):02x}"
-        for ch in segment
-    )
+def _encode_oas_component_segment(segment: str) -> str:
+    """Encode one member or model segment for OpenAPI 3.1 ``components.schemas`` keys.
+
+    ASCII letters, digits, ``.``, and ``-`` pass through; every other UTF-8 byte is
+    written as ``_`` plus two lowercase hex digits. Raises ``ValueError`` when the
+    segment is empty or not strict UTF-8 encodable (unpaired surrogates refused).
+    """
+    if not segment:
+        raise ValueError("openapi component segment must be non-empty")
+    try:
+        raw = segment.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(
+            f"openapi component segment {segment!r} is not strict UTF-8 encodable"
+        ) from exc
+    parts: list[str] = []
+    for byte in raw:
+        ch = chr(byte)
+        if _OAS_SEGMENT_LITERAL_RE.fullmatch(ch):
+            parts.append(ch)
+        else:
+            parts.append(f"_{byte:02x}")
+    return "".join(parts)
+
+
+def _decode_oas_component_segment(encoded: str) -> str:
+    """Inverse of :func:`_encode_oas_component_segment` for canonical encoded segments.
+
+    Scans ``_`` escapes (exactly two lowercase hex digits per byte), accepts only
+    ``[A-Za-z0-9._-]`` literals, strict UTF-8 decodes the byte buffer, and requires
+    re-encoding to match ``encoded``. Raises ``ValueError`` on empty input, illegal
+    characters, bad escapes, invalid UTF-8, or non-canonical forms (for example
+    ``_61`` for ``a``).
+    """
+    if not encoded:
+        raise ValueError("openapi component segment must be non-empty")
+    buf = bytearray()
+    index = 0
+    length = len(encoded)
+    while index < length:
+        ch = encoded[index]
+        if ch == "_":
+            if index + 2 >= length:
+                raise ValueError("incomplete openapi component segment escape")
+            hex_pair = encoded[index + 1 : index + 3]
+            if not _OAS_SEGMENT_ESCAPE_RE.fullmatch(hex_pair):
+                raise ValueError("invalid openapi component segment escape")
+            buf.append(int(hex_pair, 16))
+            index += 3
+        elif _OAS_SEGMENT_LITERAL_RE.fullmatch(ch):
+            buf.append(ord(ch))
+            index += 1
+        else:
+            raise ValueError("illegal character in openapi component segment")
+    try:
+        decoded = bytes(buf).decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("openapi component segment is not valid UTF-8") from exc
+    if _encode_oas_component_segment(decoded) != encoded:
+        raise ValueError("openapi component segment is not canonical")
+    return decoded
 
 
 class CategoryOpenApiBuildError(Exception):
@@ -191,8 +245,36 @@ class CategoryOpenApiBuildError(Exception):
 
 
 def openapi_component_key(member_id: str, model_name: str) -> str:
-    """Deterministic OpenAPI component name: ``{member_id}__{model_name}`` (OAS-safe)."""  # noqa: E501
-    return f"{_oas_component_segment(member_id)}__{_oas_component_segment(model_name)}"
+    """Build the deterministic ``components.schemas`` key for one member model.
+
+    Encodes ``member_id`` and ``model_name`` separately (see
+    :func:`_encode_oas_component_segment`) and joins them with exactly one ``__``
+    separator. Raises ``ValueError`` when either segment is empty or not encodable.
+    """
+    return (
+        f"{_encode_oas_component_segment(member_id)}"
+        f"__{_encode_oas_component_segment(model_name)}"
+    )
+
+
+def openapi_component_key_parts(key: str) -> tuple[str, str]:
+    """Split a component key into ``(member_id, model_name)``.
+
+    Splits on the first ``__`` only, decodes each side with
+    :func:`_decode_oas_component_segment`, and raises ``ValueError`` when the key
+    lacks a separator, either side is empty, or the encoded sides are malformed.
+    """
+    separator = key.find("__")
+    if separator < 0:
+        raise ValueError("openapi component key missing __ separator")
+    member_encoded = key[:separator]
+    model_encoded = key[separator + 2 :]
+    if not member_encoded or not model_encoded:
+        raise ValueError("openapi component key has empty member or model side")
+    return (
+        _decode_oas_component_segment(member_encoded),
+        _decode_oas_component_segment(model_encoded),
+    )
 
 
 def category_openapi_href(category: str) -> str:

@@ -22,7 +22,9 @@ from systems.pipeline.registry.handler_declarations import (
     CategoryOpenApiBuildError,
     build_category_openapi_document,
     category_openapi_href,
+    declaration_sha256,
     openapi_component_key,
+    openapi_component_key_parts,
 )
 from systems.proxy.dependencies import get_auth_dependency, get_proxy
 from systems.proxy.routers.api import capabilities as capability_routes
@@ -38,6 +40,8 @@ _COLLISION_STEP_B = "d1_collision_b_fixture_v1"
 _CHARSET_STEP = "d1_charset_openapi_fixture_v1"
 _ENCODE_COLLISION_STEP_A = "d1_encode_collision_a_fixture_v1"
 _ENCODE_COLLISION_STEP_B = "d1_encode_collision_b_fixture_v1"
+_SEPARATOR_COLLISION_STEP_A = "d1_separator_collision_a_fixture_v1"
+_SEPARATOR_COLLISION_STEP_B = "d1_separator_collision_b_fixture_v1"
 _ROOT_OVER_BASE_STEP = "d1_root_over_base_openapi_fixture_v1"
 
 _OAS_COMPONENT_KEY_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
@@ -150,6 +154,25 @@ class _EncodeCollisionHandlerA:
 class _EncodeCollisionHandlerB:
     step_type = _ENCODE_COLLISION_STEP_B
     args_model = _collision_args_model("b", str)
+    mutates = "read"
+
+
+def _separator_collision_args_model(
+    model_name: str, field: str, annotation: type
+) -> type[BaseModel]:
+    inner = type(model_name, (BaseModel,), {"__annotations__": {field: annotation}})
+    return type("Args", (BaseModel,), {"__annotations__": {"nested": inner}})
+
+
+class _SeparatorCollisionHandlerA:
+    step_type = _SEPARATOR_COLLISION_STEP_A
+    args_model = _separator_collision_args_model("C", "a", int)
+    mutates = "read"
+
+
+class _SeparatorCollisionHandlerB:
+    step_type = _SEPARATOR_COLLISION_STEP_B
+    args_model = _separator_collision_args_model("b__C", "b", str)
     mutates = "read"
 
 
@@ -656,14 +679,10 @@ def test_build_failure_listing_and_member_get_still_succeed(
         _unregister(_FIXTURE_STEP)
 
 
-def test_encoding_collision_same_component_segment_raises(
+def test_encoding_collision_members_both_prefixed_distinct_keys(
     tmp_path: Path,
 ) -> None:
-    """Ids ``a/b`` and the literal encoded segment must not merge different schemas."""
-    from systems.pipeline.registry.handler_declarations import _oas_component_segment
-
-    literal_id = _oas_component_segment("a/b")
-    assert literal_id == "enc_a_2fb"
+    """``a/b`` and literal ``enc_a_2fb`` members stay distinct under injective keys."""
     root = tmp_path / "pipelines"
     domain = root / "demo"
     domain.mkdir(parents=True)
@@ -671,19 +690,207 @@ def test_encoding_collision_same_component_segment_raises(
     _write(domain / "slash.yaml", _declared_yaml("a/b", _ENCODE_COLLISION_STEP_A))
     _write(
         domain / "literal.yaml",
-        _declared_yaml(literal_id, _ENCODE_COLLISION_STEP_B),
+        _declared_yaml("enc_a_2fb", _ENCODE_COLLISION_STEP_B),
     )
     try:
         _register(_EncodeCollisionHandlerA)
         _register(_EncodeCollisionHandlerB)
         registry = _registry(root)
-        with pytest.raises(CategoryOpenApiBuildError) as exc_info:
-            build_category_openapi_document(registry.pipelines, "demo", "d")
-        assert exc_info.value.code == "category_openapi_build_failed"
-        assert "Conflicting component schema" in exc_info.value.message
+        doc = build_category_openapi_document(registry.pipelines, "demo", "d")
+        schemas = doc["components"]["schemas"]
+        key_slash = openapi_component_key("a/b", "Shared")
+        key_literal = openapi_component_key("enc_a_2fb", "Shared")
+        assert key_slash == "a_2fb__Shared"
+        assert key_literal == "enc_5fa_5f2fb__Shared"
+        assert key_slash in schemas
+        assert key_literal in schemas
+        assert schemas[key_slash] != schemas[key_literal]
+        assert len(doc["paths"]) == 2
+        assert_document_refs_resolve(doc)
     finally:
         _unregister(_ENCODE_COLLISION_STEP_A)
         _unregister(_ENCODE_COLLISION_STEP_B)
+
+
+def test_separator_collision_members_both_in_document(tmp_path: Path) -> None:
+    """Old ``a__b``/``C`` vs ``a``/``b__C`` merge now yields distinct component keys."""
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(domain / "ab.yaml", _declared_yaml("a__b", _SEPARATOR_COLLISION_STEP_A))
+    _write(domain / "a.yaml", _declared_yaml("a", _SEPARATOR_COLLISION_STEP_B))
+    try:
+        _register(_SeparatorCollisionHandlerA)
+        _register(_SeparatorCollisionHandlerB)
+        registry = _registry(root)
+        doc = build_category_openapi_document(registry.pipelines, "demo", "d")
+        key_ab = openapi_component_key("a__b", "C")
+        key_a = openapi_component_key("a", "b__C")
+        assert key_ab == "a_5f_5fb__C"
+        assert key_a == "a__b_5f_5fC"
+        schemas = doc["components"]["schemas"]
+        assert schemas[key_ab] != schemas[key_a]
+        assert len(doc["paths"]) == 2
+        assert_document_refs_resolve(doc)
+
+        app = FastAPI()
+        app.include_router(capability_routes.router, prefix="/api/v1")
+        app.dependency_overrides[get_proxy] = lambda: SimpleNamespace(
+            pipeline_registry=registry,
+            is_pipeline_system_ready=True,
+        )
+        app.dependency_overrides[get_auth_dependency] = lambda: {}
+        client = TestClient(app)
+        resp = client.get("/api/v1/capabilities/demo/openapi.json")
+        assert resp.status_code == 200, resp.text
+        route_doc = resp.json()
+        assert capability_url("demo", "a__b", "validate") in route_doc["paths"]
+        assert capability_url("demo", "a", "validate") in route_doc["paths"]
+        assert_document_refs_resolve(route_doc)
+    finally:
+        _unregister(_SEPARATOR_COLLISION_STEP_A)
+        _unregister(_SEPARATOR_COLLISION_STEP_B)
+
+
+_OPENAPI_KEY_ROUND_TRIP_TABLE: list[tuple[str, str]] = [
+    ("a__b", "C"),
+    ("a", "b__C"),
+    ("a/b", "M"),
+    ("enc_a_2fb", "M"),
+    ("x_", "_y"),
+    ("x", "__y"),
+    ("plain", "café"),
+    ("plain", "𐍈"),
+    ("nested-pipe", "Box[int]"),
+    ("web-tab-probe", "Args"),
+]
+
+
+def test_openapi_component_key_round_trip_and_alphabet() -> None:
+    keys: list[str] = []
+    for member_id, model_name in _OPENAPI_KEY_ROUND_TRIP_TABLE:
+        key = openapi_component_key(member_id, model_name)
+        assert openapi_component_key_parts(key) == (member_id, model_name)
+        assert _OAS_COMPONENT_KEY_RE.fullmatch(key), key
+        keys.append(key)
+    assert len(keys) == len(set(keys))
+
+
+def test_openapi_component_key_golden_shapes() -> None:
+    assert openapi_component_key("pipe-a", "Shared") == "pipe-a__Shared"
+    assert openapi_component_key("a/b", "M") == "a_2fb__M"
+    assert (
+        openapi_component_key("root-base-pipe", "_NestedInner")
+        == "root-base-pipe___5fNestedInner"
+    )
+    assert openapi_component_key("web-tab-probe", "Args") == "web-tab-probe__Args"
+
+
+@pytest.mark.parametrize(
+    "bad_key",
+    [
+        "_61__Args",
+        "a___61__X",
+        "bad_5F__M",
+        "a/b__M",
+        "no-separator",
+        "__M",
+        "a__",
+    ],
+)
+def test_openapi_component_key_parts_refuses_malformed(bad_key: str) -> None:
+    with pytest.raises(ValueError):
+        openapi_component_key_parts(bad_key)
+
+
+def test_openapi_component_key_encoder_refuses_empty_and_surrogate() -> None:
+    with pytest.raises(ValueError):
+        openapi_component_key("", "Args")
+    with pytest.raises(ValueError):
+        openapi_component_key("member", "")
+    with pytest.raises(ValueError):
+        openapi_component_key("bad\ud800", "Args")
+
+
+def test_openapi_component_key_parts_refuses_invalid_utf8_escape() -> None:
+    with pytest.raises(ValueError):
+        openapi_component_key_parts("_ff__Args")
+
+
+def test_document_schema_keys_and_refs_match_oas_alphabet(tmp_path: Path) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "charset.yaml", _declared_yaml("pipe@name:with/slash", _CHARSET_STEP)
+    )
+    _write(domain / "nested.yaml", _declared_yaml("nested-pipe", _NESTED_STEP))
+    try:
+        _register(_CharsetOpenApiHandler)
+        _register(_NestedOpenApiHandler)
+        registry = _registry(root)
+        doc = build_category_openapi_document(registry.pipelines, "demo", "d")
+        for key in doc["components"]["schemas"]:
+            assert _OAS_COMPONENT_KEY_RE.fullmatch(key), key
+        for ref in _collect_refs(doc):
+            if ref.startswith("#/components/schemas/"):
+                tail = ref.removeprefix("#/components/schemas/")
+                assert _OAS_COMPONENT_KEY_RE.fullmatch(tail), tail
+    finally:
+        _unregister(_CHARSET_STEP)
+        _unregister(_NESTED_STEP)
+
+
+def test_safe_fixture_documents_byte_identical_json(tmp_path: Path) -> None:
+    """Members whose ids and model names are OAS-literal stay byte-identical."""
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(domain / "a.yaml", _declared_yaml("pipe-a", _COLLISION_STEP_A))
+    _write(domain / "b.yaml", _declared_yaml("pipe-b", _COLLISION_STEP_B))
+    _write(domain / "declared.yaml", _declared_yaml("declared-pipe", _FIXTURE_STEP))
+    try:
+        _register(_CollisionHandlerA)
+        _register(_CollisionHandlerB)
+        _register(_OpenApiFixtureHandler)
+        registry = _registry(root)
+        doc = build_category_openapi_document(registry.pipelines, "demo", "d")
+        schemas = doc["components"]["schemas"]
+        assert "pipe-a__Shared" in schemas
+        assert "pipe-b__Shared" in schemas
+        canonical = json.dumps(doc, sort_keys=True)
+        doc_again = build_category_openapi_document(registry.pipelines, "demo", "d")
+        assert json.dumps(doc_again, sort_keys=True) == canonical
+    finally:
+        _unregister(_COLLISION_STEP_A)
+        _unregister(_COLLISION_STEP_B)
+        _unregister(_FIXTURE_STEP)
+
+
+def test_fixture_declaration_sha256_unchanged_by_openapi_key_encoding() -> None:
+    """OpenAPI key encoding does not touch declaration payload hashing."""
+    expected = {
+        _OpenApiFixtureHandler: (
+            "ad2e6cb91429ec40271d1e6db916decdcaec6428d2a4641c6e28376f8b8ad8c0"
+        ),
+        _CollisionHandlerA: (
+            "665533a874407b0a59147b62a66080452ee74a614ff2945e761be72ebae7d454"
+        ),
+        _CollisionHandlerB: (
+            "e5d63e77833c7de7e32f53ba07044bb1c69027b844e64bb1bd2563801e815c84"
+        ),
+        _NestedOpenApiHandler: (
+            "28af0edbb5598c1abecaf63b67479d85af9995ad8a75a7a017d3a68232608876"
+        ),
+        _CharsetOpenApiHandler: (
+            "bbed8c8a2d9ca83cf3d1d102e48e319fc47cf3bf9d020be376ce06352747cac8"
+        ),
+    }
+    for handler, digest in expected.items():
+        assert declaration_sha256(handler) == digest
 
 
 def test_verbatim_empty_category_document_json(tmp_path: Path) -> None:
