@@ -167,6 +167,39 @@ def test_author_family_threading_material(
     assert att.required is expected_required
 
 
+def test_normalize_review_evidence_wires_reviewer_family() -> None:
+    from implement_admission.review_attestation_apply import ReviewEvidence
+
+    doc_hash = "d" * 64
+
+    class Reader:
+        def entity_get(self, entity_id: str, **kwargs):  # noqa: ANN003
+            return {
+                "id": entity_id,
+                "name": "dispatch infra",
+                "attributes": {
+                    "acceptance_criteria": ["wire admission handoff"],
+                    "files_expected": ["libs/implement_admission/routing.py"],
+                    "content_hash": f"sha256:{doc_hash}",
+                },
+            }
+
+    body = f"VERDICT: APPROVE read_sha256={doc_hash}\n"
+    spec = normalize(
+        "todo:foo",
+        cortex=Reader(),
+        author_family="cursor-sdk",
+        review_evidence=ReviewEvidence(
+            body=body,
+            reviewer_seat_or_family="grok-bot",
+            reviewed_hash=doc_hash,
+        ),
+    )
+    att = spec.provenance.review_attestation
+    assert att.reviewer_family == "grok"
+    assert att.disposition == "pass"
+
+
 def test_normalize_author_family_conservative_unknown() -> None:
     assert normalize_author_family(None) == "unknown"
     assert normalize_author_family("") == "unknown"

@@ -2410,3 +2410,33 @@ async def test_caller_inventory_absent_without_parent_instruction() -> None:
     )
     assert build is not None
     assert "<caller_inventory" not in build.prompt
+
+
+def test_gap5_explicit_auto_review_child_false_blocks_spawn() -> None:
+    _write_generate_ctx("exec-gap5-opt-out", auto_review_child=False)
+    ctx = read_admission_context("exec-gap5-opt-out")
+    assert ctx is not None
+    assert should_spawn_review_child(ctx) is False
+
+
+def test_gap5_auth_path_second_review_trigger() -> None:
+    from systems.frontier_consult.implementation_review_spawn_policy import (
+        auth_path_trigger_observed,
+    )
+
+    assert auth_path_trigger_observed(
+        packet_text="update credential store in services/auth",
+        files_expected=None,
+    )
+
+
+def test_gap5_wire_contract_prefix_list_cited() -> None:
+    from systems.frontier_consult.implementation_review_spawn_policy import (
+        IMPLEMENTATION_REVIEW_WIRE_CONTRACT_PREFIXES,
+        wire_contract_trigger_observed,
+    )
+
+    assert IMPLEMENTATION_REVIEW_WIRE_CONTRACT_PREFIXES
+    assert wire_contract_trigger_observed(
+        [f"{IMPLEMENTATION_REVIEW_WIRE_CONTRACT_PREFIXES[0]}admission.py"]
+    )

@@ -369,3 +369,89 @@ def test_admission_context_round_trip_review_spawn_fields() -> None:
     assert ctx.dispatch_lane == _PATH_SIM_ADMIT_GATE
     assert ctx.suppress_review_spawn is True
     assert should_spawn_review_child(ctx) is False
+
+
+def test_second_implementation_review_refused_without_trigger() -> None:
+    from systems.frontier_consult.generate_lane_ac_observer import (
+        resolve_second_implementation_review_refusal,
+    )
+
+    head = "a" * 40
+    prior = f"VERDICT: APPROVE range={head}..{head} head={head}\n"
+    assert (
+        resolve_second_implementation_review_refusal(
+            packet_text="docs/readme only",
+            files_expected=["docs/readme.md"],
+            commit_head=head,
+            prior_review_body=prior,
+            prior_review_head=head,
+        )
+        is True
+    )
+
+
+def test_second_implementation_review_admitted_on_wire_contract_trigger() -> None:
+    from systems.frontier_consult.generate_lane_ac_observer import (
+        resolve_second_implementation_review_refusal,
+    )
+    from systems.frontier_consult.implementation_review_spawn_policy import (
+        IMPLEMENTATION_REVIEW_WIRE_CONTRACT_PREFIXES,
+    )
+
+    head = "a" * 40
+    prior = f"VERDICT: APPROVE range={head}..{head} head={head}\n"
+    files = [f"{IMPLEMENTATION_REVIEW_WIRE_CONTRACT_PREFIXES[0]}route.py"]
+    assert (
+        resolve_second_implementation_review_refusal(
+            packet_text="routine change",
+            files_expected=files,
+            commit_head=head,
+            prior_review_body=prior,
+            prior_review_head=head,
+        )
+        is False
+    )
+
+
+def test_second_implementation_review_admitted_on_coverage_gap_marker() -> None:
+    from systems.frontier_consult.generate_lane_ac_observer import (
+        resolve_second_implementation_review_refusal,
+    )
+
+    head = "a" * 40
+    prior = (
+        f"VERDICT: APPROVE range={head}..{head} head={head}\n"
+        "measurement_owner: agent-bus:24863\n"
+        "blocking_findings: cov-1\n"
+        "actual_extent=partial\n"
+    )
+    assert (
+        resolve_second_implementation_review_refusal(
+            packet_text="services/foo.py",
+            files_expected=["libs/bar.py"],
+            commit_head=head,
+            prior_review_body=prior,
+            prior_review_head=head,
+        )
+        is False
+    )
+
+
+def test_second_implementation_review_different_head_admitted() -> None:
+    from systems.frontier_consult.generate_lane_ac_observer import (
+        resolve_second_implementation_review_refusal,
+    )
+
+    head = "a" * 40
+    other = "b" * 40
+    prior = f"VERDICT: APPROVE range={head}..{head} head={head}\n"
+    assert (
+        resolve_second_implementation_review_refusal(
+            packet_text="services/foo.py",
+            files_expected=["libs/bar.py"],
+            commit_head=other,
+            prior_review_body=prior,
+            prior_review_head=head,
+        )
+        is False
+    )
