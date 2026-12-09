@@ -1,5 +1,5 @@
 ---
-description: cursor-sdk restart posture — landed is not live; arm the drain, report the intent id, exit; never kill or force GIW.
+description: cursor-sdk restart posture — landed ≠ live; arm the drain, report the intent id, exit; ¬ kill ∧ ¬ force GIW.
 alwaysApply: true
 rule_category: engineering
 apply_tier: required_gate
@@ -14,33 +14,36 @@ trigger_match_terms:
 ---
 # Restart Drain — cursor-sdk seat
 
-**Seat wall.** The IDE rule is pruned here; MCP/CSE window classification, `cdp_ask` recovery, and continuity hops are **lead** concerns. Three things bind on you.
+cursor-sdk seat ⇒ MCP/CSE window classification, `cdp_ask` recovery, and continuity hops are lead concerns (the IDE rule is pruned here). Three things bind on you.
 
 ## 1. Landed ≠ live
 
-`edit(service_source) ⇒ ¬live(change)` until that service restarts. A commit is not a deployment. Do not report a source change as in effect, and do not verify against a process that predates your commit.
+`edit(service_source) ⇒ ¬live(change)` until that service restarts (a commit is not a deployment); source change ⇒ report landed ∧ verify after restart; ¬ report it as in effect ∨ verify against a process that predates your commit.
 
-`live` and `live@<sha>` are different claims. `live@<sha>` additionally requires a path-explicit commit before restart, equal-or-ancestor `code_ref_satisfied` proof, process identity movement, and dirty-path disclosure. Dirty-checkout restarts remain legal for a **mid-arc needed restart** (never withhold because the tree is dirty) but are not work_complete — report `live` plus tree state, never exact `live@<sha>`.
+`live` and `live@<sha>` are different claims. `live@<sha>` additionally requires a path-explicit commit before restart, equal-or-ancestor `code_ref_satisfied` proof, process identity movement, and dirty-path disclosure. Mid-arc needed restart ∧ dirty checkout ⇒ arm it ∧ report `live` + tree state; ¬ withhold because the tree is dirty (a dirty-checkout restart is legal mid-arc but not work_complete); ¬ claim exact `live@<sha>` from a dirty-checkout restart.
 
 ## 2. Arm the restart, then exit
 
-`manage(action="sync_restart", service=…)` is **drain-gated**: in-flight work runs to completion and the process is signalled only once idle. `status=deferred, state=draining` with a `restart_intent_id` is **success**, not a failure to act.
+`manage(action="sync_restart", service=…)` is drain-gated: in-flight work runs to completion and the process is signalled only once idle. `status=deferred, state=draining` with a `restart_intent_id` is success, not a failure to act.
 
 ```
 you hold the write lease ⇒ exit(now) ∧ ¬poll_in_window
 ```
 
-Your own dispatch **is** the in-flight work the drain waits on, so polling `wait_healthy` while you hold the lease can never converge. Arm it, put the `restart_intent_id` in your closeout, finish. The drain converges after you exit.
+Your own dispatch is the in-flight work the drain waits on ⇒ polling `wait_healthy` while you hold the lease cannot converge; needed restart ⇒ arm it, put the `restart_intent_id` in your closeout, finish (the drain converges after you exit).
 
 ## 3. Never kill — and never force GIW
 
-- `pkill` / `kill` / `docker stop` for lifecycle: **forbidden.** Use `manage`.
-- `force=true` on **`git_integration_worker`**: **forbidden.** A forced stop can truncate a dispatch mid-commit — quite possibly your own.
-- No service is forced by default (K48). `busy(G1) ⇒ wait(drain)`. A force needs a coordinator `force_reason` announced to Kaywan or maestro first; `manage` refuses caller force over busy G1 without one (409); mcp force is allowed only when busy is life_hot only (`a:39670`).
-- Do not skip a needed restart because the service is busy. Arm it and report.
+`lifecycle ⇒ manage(action="sync_restart"|"restart"|"stop")`; `¬ use pkill / kill / docker stop for lifecycle`.
+
+`git_integration_worker`: arm the drain (`status=deferred`, `restart_intent_id`); ¬ force ∧ ¬ kill (a forced stop can truncate a dispatch mid-commit — quite possibly your own).
+
+No service is forced by default (K48): `busy(G1) ⇒ wait(drain)`. A force needs a coordinator `force_reason` announced to Kaywan or maestro first; `manage` refuses caller force over busy G1 without one (409); mcp force is allowed only when busy is life_hot only (`a:39670`).
+
+`needed restart ∧ service busy ⇒ arm ∧ report ∧ ¬ skip because busy`.
 
 ## Closeout duty
 
-Touched service source ⇒ say which service, whether a restart was armed, the `restart_intent_id`, and the claim class `live` | `live@sha` | `not_live` | `drain_pending`. `edit(served_path) ≻ arm ⇒ stale intent ⇒ re-arm`. Claiming live requires a post-restart probe you almost certainly cannot run — say `landed` / `drain_pending` and let the lead verify.
+Touched service source ⇒ closeout names the service, whether a restart was armed, the `restart_intent_id`, and the claim class `live` | `live@sha` | `not_live` | `drain_pending`. `edit(served_path) ≻ arm ⇒ stale intent ⇒ re-arm`. Live claim ⇒ say `landed` / `drain_pending` ∧ let the lead verify (a live claim requires a post-restart probe you almost certainly cannot run).
 
-**Work-complete finishing (last).** land → path-explicit commit of session/lane paths → arm recycle. `status: complete` without a quoted commit + `restart_intent_id` (or a named skip) is invalid; commit is not a human permission gate.
+Work-complete finishing (last): land → path-explicit commit of session/lane paths → arm recycle. `status: complete` without a quoted commit + `restart_intent_id` (or a named skip) is invalid; commit is not a human permission gate.

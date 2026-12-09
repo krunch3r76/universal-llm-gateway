@@ -6,10 +6,8 @@ apply_tier: required_gate
 ---
 # Dispatch wake continue
 
-**Invariant:** `wake(dispatch ∨ consult ∨ watcher) ∧ new_information ⇒ ¬end(relay) ∧ name(one next activity)` · `already_commissioned ⇒ start(it)`. The wake prompt says inform briefly and skip follow-up talk; that prompt does not close the turn.
+`wake(dispatch ∨ consult ∨ watcher) ∧ new_information ⇒ say what the information unblocks ∧ name(one next activity) ∧ ¬ end(relay)` (the wake prompt says inform briefly ∧ skip follow-up talk; that prompt does not close the turn).
 
-| Forbidden | Permitted |
-|---|---|
-| Relay the result and stop | Say what the information unblocks, name one next activity |
-| Wait for "continue" when the next step was already commissioned | Start that step |
-| A menu of next steps | One recommendation. Wait only for a human-only gate |
+`wake ∧ next step already commissioned ⇒ start(it) ∧ ¬ wait for "continue"`.
+
+`wake ∧ choosing next step ⇒ one recommendation ∧ wait only for a human-only gate ∧ ¬ menu of next steps`.
