@@ -46,10 +46,20 @@ class _ConformingHandler:
     result_model = _ConformingMemberResult
 
 
+def _unregister_fixture_handler(step_type: str) -> None:
+    from systems.pipeline.core.domain_router import get_domain_router
+
+    HandlerRegistry._generic_handler_classes.pop(step_type, None)
+    get_domain_router()._generic_handler_classes.pop(step_type, None)
+
+
 @pytest.fixture
-def _registered_handlers() -> None:
+def _registered_handlers() -> Generator[None, None, None]:
     HandlerRegistry.register_class(_BareOkHandler)
     HandlerRegistry.register_class(_ConformingHandler)
+    yield
+    _unregister_fixture_handler(_FIXTURE_STEP)
+    _unregister_fixture_handler(_CONFORMING_STEP)
 
 
 def _valid_evidence_payload() -> dict[str, object]:
@@ -148,9 +158,7 @@ def test_check_undeclared_member_returns_none_pair(
 def test_check_no_structured_result(
     _registered_handlers: None,
 ) -> None:
-    prepared, outcome = _prepared_for(
-        step_type=_FIXTURE_STEP, terminal_json=None
-    )
+    prepared, outcome = _prepared_for(step_type=_FIXTURE_STEP, terminal_json=None)
     data, failure = _check_result_evidence(prepared, outcome)
     assert data is None
     assert failure is not None
@@ -177,9 +185,7 @@ def test_check_success_returns_validated_dump(
     _registered_handlers: None,
 ) -> None:
     payload = _valid_evidence_payload()
-    prepared, outcome = _prepared_for(
-        step_type=_CONFORMING_STEP, terminal_json=payload
-    )
+    prepared, outcome = _prepared_for(step_type=_CONFORMING_STEP, terminal_json=payload)
     data, failure = _check_result_evidence(prepared, outcome)
     assert failure is None
     expected = _ConformingMemberResult.model_validate(payload).model_dump(mode="json")
@@ -200,9 +206,7 @@ def _capture_publish(executor: PipelineExecutor) -> list[object]:
 async def test_execute_async_nonconforming_emits_event_once_and_fails(
     _registered_handlers: None,
 ) -> None:
-    prepared, outcome = _prepared_for(
-        step_type=_FIXTURE_STEP, terminal_json=None
-    )
+    prepared, outcome = _prepared_for(step_type=_FIXTURE_STEP, terminal_json=None)
     executor = PipelineExecutor(
         registry=MagicMock(),
         request_executor=MagicMock(),
@@ -239,9 +243,7 @@ async def test_execute_async_conforming_passes_data_to_complete(
     _registered_handlers: None,
 ) -> None:
     payload = _valid_evidence_payload()
-    prepared, outcome = _prepared_for(
-        step_type=_CONFORMING_STEP, terminal_json=payload
-    )
+    prepared, outcome = _prepared_for(step_type=_CONFORMING_STEP, terminal_json=payload)
     executor = PipelineExecutor(
         registry=MagicMock(),
         request_executor=MagicMock(),
