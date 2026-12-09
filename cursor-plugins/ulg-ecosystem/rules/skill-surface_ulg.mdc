@@ -6,12 +6,12 @@ apply_tier: catalog
 ---
 # Skill surface
 
-`domain_shift(new service ∨ tool surface ∨ operational domain) ⇒ scan(<available_skills> by description) ∧ load(matched description-gated rules) ≺ advise ∨ act`; follow skills as `Use the <slug> skill` (¬ fs-read skill SOT into context).
+`domain_shift(new service ∨ tool surface ∨ operational domain) ⇒ scan(<available_skills> by description) ∧ load(matched description-gated rules) ≺ advise ∨ act`; skills ⇒ follow as `Use the <slug> skill` ∧ ¬ fs-read skill SOT into context.
 
-**Cursor owns sync.** `edit(cursor-plugins/ulg-ecosystem/{skills,commands,rules} ∨ census) ⇒ run(scripts/cursor/install-ecosystem-plugin.sh) ∧ verify($HOME ∧ PLUGIN_INSTALL_DESTS copies match SoT)` same turn; Claude-slug bodies (`shared_sync` / uploadable `life_local`) additionally regen ∧ upload ∧ verify; `cursor_only` never uploads. Installed trees = copies; Reload Window ≠ install. `¬ask(operator, install ∨ upload ∨ "sync the plugin")` · `¬claim(live)` ≺ the install/upload ran this session.
+`edit(cursor-plugins/ulg-ecosystem/{skills,commands,rules} ∨ census) ⇒ run(scripts/cursor/install-ecosystem-plugin.sh) ∧ verify($HOME ∧ PLUGIN_INSTALL_DESTS copies match SoT)` same turn; Claude-slug bodies (`shared_sync` / uploadable `life_local`) ⇒ regen ∧ upload ∧ verify additionally; `cursor_only` never uploads. Installed trees = copies; Reload Window ≠ install. `¬ask(operator, install ∨ upload ∨ "sync the plugin")` ∧ run the install this turn (Cursor owns sync); `¬claim(live)` until the install/upload ran this session ∧ install ≺ verify ≺ claim.
 
-`new_or_edited(command) ⇒ unfinished until this turn quotes cmp MATCH` for that file under `$HOME/.cursor/plugins/local/ulg-ecosystem/commands/` **∧** each dest in `PLUGIN_INSTALL_DESTS.txt`. Commit ≠ install: install ≺ quote MATCH ≺ commit, same turn, ¬ waiting to be told.
+`new_or_edited(command) ⇒ unfinished until this turn quotes cmp MATCH` for that file under `$HOME/.cursor/plugins/local/ulg-ecosystem/commands/` ∧ each dest in `PLUGIN_INSTALL_DESTS.txt`. Commit ≠ install: install ≺ quote MATCH ≺ commit, same turn; ¬ wait to be told.
 
-Census slugs live in the plugin tree only; ¬ re-add under `{repo}/.cursor/skills` ∨ `.claude/skills`. Runbook: Use the `claude-ai-bundle-sync` skill · placement `cursor-rule-placement_ulg`.
+Census slugs ⇒ plugin tree only; ¬ re-add under `{repo}/.cursor/skills` ∨ `.claude/skills`. Runbook: Use the `claude-ai-bundle-sync` skill · placement `cursor-rule-placement_ulg`.
 
-**Work-complete finishing (last).** Install = land of the plugin copy, ¬ a substitute for the session-path commit. Order: `presence-discipline` P5; here `recycle(serving processes) ⇐ MCP/tool-search descriptors changed` only.
+Work-complete finishing (last): `presence-discipline` P5 order; `install = land of the plugin copy ∧ ¬ substitute for the session-path commit`; here `recycle(serving processes) ⇐ MCP/tool-search descriptors changed` only.
