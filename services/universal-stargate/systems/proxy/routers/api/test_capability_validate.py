@@ -695,6 +695,7 @@ def test_member_get_links_validate_legacy_keys_unchanged(tmp_path: Path) -> None
         assert "args_schema" not in body
         payload = {
             "args_model_schema": _VALIDATE_ARGS_SCHEMA_LITERAL,
+            "result_model_schema": None,
             "mutates": "read",
             "end_states": None,
             "next": None,

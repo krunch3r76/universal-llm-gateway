@@ -30,6 +30,7 @@ from systems.pipeline.registry.handler_declarations import (
 )
 from systems.proxy.dependencies import get_auth_dependency, get_proxy
 from systems.proxy.routers.api import capabilities as capability_routes
+from systems.proxy.routers.api.test_capability_validate import _ValidateFixtureHandler
 
 pytestmark = pytest.mark.offline
 
@@ -242,6 +243,9 @@ def _sha256_payload(payload: dict[str, Any]) -> str:
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
+
+
+_FIXTURE_HANDLER_STEP_PREFIXES = ("l1_", "v1_validate_")
 
 
 @pytest.fixture(autouse=True)
@@ -922,16 +926,30 @@ def test_conforming_read_class_result_model_loads(tmp_path: Path) -> None:
         _unregister("l1_conforming_result_model_fixture_v1")
 
 
-def test_declaration_sha256_moves_when_result_model_schema_key_added() -> None:
-    legacy = _legacy_declaration_payload_without_result_model_schema(
-        _DescribeFixtureHandler
-    )
+@pytest.mark.parametrize(
+    "handler_class",
+    [_DescribeFixtureHandler, _ValidateFixtureHandler],
+    ids=["describe_fixture", "validate_fixture"],
+)
+def test_declaration_sha256_moves_when_result_model_schema_key_added(
+    handler_class: type,
+) -> None:
+    legacy = _legacy_declaration_payload_without_result_model_schema(handler_class)
     current = {
         **legacy,
         "result_model_schema": None,
     }
     assert _sha256_payload(legacy) != _sha256_payload(current)
-    assert declaration_sha256(_DescribeFixtureHandler) == _sha256_payload(current)
+    assert declaration_sha256(handler_class) == _sha256_payload(current)
+
+
+def test_production_handlers_do_not_declare_result_model() -> None:
+    """AC8: no shipped handler class attribute result_model (fixtures excluded)."""
+    HandlerRegistry._ensure_initialized()
+    for step_type, handler_class in HandlerRegistry._generic_handler_classes.items():
+        if step_type.startswith(_FIXTURE_HANDLER_STEP_PREFIXES):
+            continue
+        assert "result_model" not in handler_class.__dict__, step_type
 
 
 def test_member_get_preserves_legacy_key_values(tmp_path: Path) -> None:
