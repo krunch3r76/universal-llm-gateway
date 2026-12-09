@@ -1,5 +1,5 @@
 ---
-description: Restart drain — needed restart; busy never skips ∨ park; GIW never forced; landed ≠ live.
+description: Restart drain — fires when needed; busy never skips ∨ park; GIW never forced; landed ≠ live.
 alwaysApply: true
 rule_category: engineering
 apply_tier: required_gate
