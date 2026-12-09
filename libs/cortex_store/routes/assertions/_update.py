@@ -323,7 +323,7 @@ def _apply_assertion_update(
                 else:
                     validation = validate_assertion(synthetic)
                     update_map["quality_score"] = validation.quality_score
-                    if not validation.route_to_staging:
+                    if not validation.rejected and not validation.route_to_staging:
                         update_map["review_status"] = "committed"
                         update_map["reviewer"] = _SYSTEM_GRADUATION_REVIEWER
                         update_map["reviewed_at"] = now

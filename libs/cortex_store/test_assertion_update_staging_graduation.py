@@ -307,6 +307,37 @@ def test_still_staged_update_returns_next_hint(
     assert "evidence_uris" in nxt
 
 
+def test_staged_hard_reject_high_score_after_patch_stays_staged_f6(
+    graduation_env: sqlite3.Connection,
+) -> None:
+    """F6: hard_reject without route_to_staging must not graduate at score >= 0.7."""
+    aid = 462844
+    claim = "Inference staged row without observed_at for F6 repro."
+    graduation_env.execute(
+        "INSERT INTO assertions ("
+        "id, entity_id, claim, confidence, evidence, claim_hash, "
+        "derivation_type, evidence_uris, quality_score, review_status"
+        ") VALUES (?, ?, ?, 'believed', 'fixture evidence long enough for quality', ?, "
+        "'inference', ?, 0.5, 'staged')",
+        (
+            aid,
+            _ENTITY,
+            claim,
+            compute_claim_hash(_ENTITY, claim),
+            '["https://example.com/src"]',
+        ),
+    )
+    graduation_env.commit()
+
+    updated = _update_assertion_impl(aid, {"reasoning_summary": _REASONING})
+    assert updated["review_status"] == "staged"
+    assert updated["reasoning_summary"] == _REASONING
+    assert updated.get("quality_score") is not None
+    assert updated["quality_score"] >= 0.7
+    nxt = updated.get("_next") or ""
+    assert "observed_at" in nxt
+
+
 def test_staged_hard_reject_patch_applied_stays_staged_with_hint(
     graduation_env: sqlite3.Connection,
 ) -> None:
