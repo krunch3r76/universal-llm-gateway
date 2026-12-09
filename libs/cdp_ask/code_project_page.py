@@ -13,7 +13,7 @@ from chat_harvest.models import (
     classify_chat_url,
     claude_code_project_key,
 )
-from chat_harvest.readonly_cdp import ReadonlyCDP
+from chat_harvest.readonly_cdp import ReadonlyCDP, bridge_dial_url
 from claude_bundles.cdp_registry.tab_rows_reopen import select_page_by_target_id
 from claude_bundles.compose_attest import approval_mode_chip, compose_mode_fingerprint
 from claude_bundles.skills_ui_panel import connect_cdp
@@ -173,7 +173,8 @@ async def read_live(page: Any) -> dict[str, Any]:
 
 
 async def attach_page(validated_cdp: str, target_id: str) -> tuple[Any, Any]:
-    pw, _browser, ctx, _page0 = await connect_cdp(validated_cdp)
+    dial = bridge_dial_url(validated_cdp)
+    pw, _browser, ctx, _page0 = await connect_cdp(dial)
     page = await select_page_by_target_id(ctx, target_id)
     return page, pw
 

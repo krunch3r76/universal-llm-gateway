@@ -118,6 +118,36 @@ def _patch_page(monkeypatch: pytest.MonkeyPatch, page: _FakePage) -> None:
     monkeypatch.setattr("cdp_ask.code_project_submit.attach_page", _attach)
 
 
+@pytest.mark.asyncio
+async def test_attach_page_dials_bridge_rewritten_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dialed: list[str] = []
+
+    async def _connect_cdp(url: str) -> tuple[Any, Any, Any, Any]:
+        dialed.append(url)
+        return None, None, None, None
+
+    async def _select(_ctx: Any, target_id: str) -> _FakePage:
+        assert target_id == TARGET_ID
+        return _FakePage()
+
+    monkeypatch.setattr("cdp_ask.code_project_page.connect_cdp", _connect_cdp)
+    monkeypatch.setattr(
+        "cdp_ask.code_project_page.bridge_dial_url",
+        lambda base: f"http://172.18.0.1:9343/from-{base}",
+    )
+    monkeypatch.setattr(
+        "cdp_ask.code_project_page.select_page_by_target_id", _select
+    )
+    from cdp_ask.code_project_page import attach_page
+
+    page, pw = await attach_page("http://127.0.0.1:9343", TARGET_ID)
+    assert isinstance(page, _FakePage)
+    assert pw is None
+    assert dialed == ["http://172.18.0.1:9343/from-http://127.0.0.1:9343"]
+
+
 def _patch_fingerprint(monkeypatch: pytest.MonkeyPatch, chip: str = "absent") -> None:
     async def _fp(_page: Any) -> dict[str, Any]:
         approval = None
