@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-_ADDRESS_EXAMPLE_GROK_BOT = (
-    '{"kind":"grok_bot","agent_id":"<uuid>","display":"8"}'
-)
+_ADDRESS_EXAMPLE_GROK_BOT = '{"kind":"grok_bot","agent_id":"<uuid>","display":"8"}'
 
 # Served on team_dispatch op=claim (MCP Field) and ADDRESS_UNREACHABLE_SHAPE refusals.
 ADDRESS_SHAPE_SUMMARY = (

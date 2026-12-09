@@ -6,17 +6,17 @@ import json
 import re
 from typing import Any
 
+from work_registry_claim_address_text import (
+    _ADDRESS_EXAMPLE_GROK_BOT,
+    ADDRESS_SHAPE_SUMMARY,
+    CLAIM_ADDRESS_FIELD_DESCRIPTION,
+)
+
 _MAX_ADDRESS_BYTES = 2048
 _SECRET_KEY_RE = re.compile(
     r"(?i)(password|secret|token|api_key|apikey|authorization|cookie|credential|private_key)"
 )
 _ASSERTION_WORK_KEY_RE = re.compile(r"^a:(\d+)$")
-
-from work_registry_claim_address_text import (
-    ADDRESS_SHAPE_SUMMARY,
-    CLAIM_ADDRESS_FIELD_DESCRIPTION,
-    _ADDRESS_EXAMPLE_GROK_BOT,
-)
 
 __all__ = [
     "ADDRESS_SHAPE_SUMMARY",
