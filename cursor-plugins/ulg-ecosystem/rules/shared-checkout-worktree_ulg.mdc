@@ -8,7 +8,7 @@ apply_tier: required_gate
 
 **Invariant:** `shared_attended_checkout ⇒ branch ∈ {master, current_unchanged}` · `needs(feature_branch ∨ review_branch ∨ land_isolate) ⇒ git worktree add (clean)` · `¬git checkout(other_branch) on the shared tree` · `origin = backup/mirror only` · `sole_maintainer_local ⇒ ¬push ∧ ¬pr` unless the operator names push / PR / publish · review close = local `@sha` + `git diff --stat <base>..HEAD` · `forward_only ⇒ ¬move(shared_branch, backward)`.
 
-Switching the shared tip for side work steals it from peer WIP; `¬stash` to free the tip. `"submit for review" ⇒` local `@sha` + diffstat (land when told), ¬ `git push` ∧ ¬ `gh pr create`.
+Switching the shared tip for side work steals it from peer WIP; `¬stash` to free the tip. An overlap with an incoming lane is the Land block below: fold both sides in, then merge. `"submit for review" ⇒` local `@sha` + diffstat (land when told), ¬ `git push` ∧ ¬ `gh pr create`.
 
 ## Detents
 
@@ -18,10 +18,25 @@ Switching the shared tip for side work steals it from peer WIP; `¬stash` to fre
 
 ## Land (attended)
 
+Clean tip:
+
 ```
 shared tip stays master → worktree -b land/<slug> → commit → merge into master → remove worktree
 ```
 
 No-PR removes the remote step, ¬ the worktree.
 
-detail: skill `git-posture` § Shared checkout.
+Dirty overlap with an incoming lane (`dirty_master`, "refusing merge-out"):
+
+```
+dirty ∩ incoming:
+  fold both sides into the lane file ≺ commit that path on the lane
+  ≺ make the hub copy byte-identical ≺ git merge cursor-sdk/lane-{thread}
+  conflict ⇒ keep both
+¬ stash · ¬ checkout HEAD -- · ¬ restore · ¬ reset --hard
+¬ ask the operator to revert, stash, or pick which dirt to drop
+peer ∩ ¬incoming: leave unstaged
+git_land accepts only arc/<name>; a cursor-sdk/lane-* branch merges as above
+```
+
+detail: `checkout-kernel_ulg` · skill `git-posture` § Shared checkout · § Pre-land dirty tree.

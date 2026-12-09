@@ -1,5 +1,5 @@
 ---
-description: On git checkout, land, or lane= decisions, shared master hygiene, or reverting unattributed paths.
+description: On git checkout, land, lane= decisions, shared master hygiene, reverting unattributed paths, dirty_master, or a land that says refusing merge-out.
 alwaysApply: false
 rule_category: engineering
 apply_tier: required_gate
