@@ -1,4 +1,4 @@
-"""Review-by-kind spawn/admit policy (Gap 5) — one default, named second-review triggers."""
+"""Review-by-kind spawn/admit policy — one default, named second-review triggers."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def auth_path_trigger_observed(
     files_expected: list[str] | None,
     spec: ImplementSpec | None = None,
 ) -> bool:
-    """Reuse critical-tier auth/credential signals without forking classify_risk_tier."""
+    """Reuse critical-tier auth/credential signals (same tokens as classify_risk_tier)."""
     if spec is not None and classify_risk_tier(spec) == "critical":
         haystack = " ".join(
             [
