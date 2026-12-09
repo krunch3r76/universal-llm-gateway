@@ -12,17 +12,9 @@ contract carries it). The list below is what the materialized packet must end up
 saying — audit the materialized file against it, and put anything missing on the
 todo (`scope`, `problem`, attrs), not in a hand-edited copy.
 
-**Optional frontmatter `sdk_mode:` (conductor admit vs nested legs):**
-
-| Field | Value | When |
-|---|---|---|
-| *(omit)* | resolves **`agent`** | Standing conductor admit — orchestrates, nests, may land |
-| `sdk_mode: agent` | explicit agent | Same; use when documenting intent in the packet file |
-| `sdk_mode: plan` | **forbidden** on `contract=conductor` | Plan mode is for **nested** G3 recon/bind legs only — worker 422 |
-
-Nested G3 packets (not the top-level conductor admit) MAY carry `sdk_mode: plan`
-when the row is sparse recon before `implement_ready`. SoT:
-`cursor_sdk_mode.py` · `docs/agent-guides/cursor-sdk-conversation-mode.md`.
+**`sdk_mode:` (conductor admit vs nested legs):** new admits default **agent**.
+`sdk_mode: plan` is refused at GIW (`CURSOR_SDK_MODE_PLAN_DISABLED`) on every
+route, including nested G3 recon. SoT: `cursor_sdk_mode.py` · `consult-routing`.
 
 Required in `<scope>` / `<invariants>`:
 - **`Use the conductor skill — …`** (continuity-lead required-skill gate — see Audience)
@@ -99,14 +91,15 @@ Ledger holds
 `nest_under`). Top-level `job=implement` on the same todo while conductor
 is open → 409.
 
-### Scoreboard `sdk_mode` column (plan vs implement legs)
+### Scoreboard `sdk_mode` column (historical + implement legs)
 
-Bind a **`Mode`** column (or inline `sdk_mode:` on each G-row) on the scoreboard
-tip and continuity sidecar. Values: **`plan`** · **`agent`** · **`—`** (CDP / non-sdk).
+Bind a **`Mode`** column on the scoreboard tip. Values: **`plan`** (historical
+terminal rows only) · **`agent`** · **`—`** (CDP / non-sdk). New nested legs
+use **agent**; plan admit is disabled.
 
 | G-row | Mode | Nested contract | Closeout witness |
 |---|---|---|---|
-| G3 recon / bind (pre-ready) | `plan` | `none` \| `recon` \| `seed` \| `consult` | `plan:closeout_verdict=PLAN_COMPLETE` or `PARTIAL` + artifact URIs — **no** land |
+| G3 recon / bind (pre-ready) | **`agent`** | `none` \| `recon` \| `seed` \| `consult` | artifact URIs; dense spec before `implement_ready` |
 | G5 implement | `agent` | `implement` \| `pure-mechanical` | **Attended:** `SCORE_RESURFACE` (slug in subject; body cites CDP exec + review sha when the tip recorded them) **∧** implement (`ledger:nested_implement` ∨ `git:lane_head`). ¬ tip `DONE` · ¬ steer-inject · ¬ harvest alone · ¬ nested_implement without resurface. **Away:** implement only. Path-explicit commit / `land_disposition` are G7 |
 | G1 · G2 · G4 · G6 | `—` | width-seat critic | harvest URI (G6 = one `team_dispatch(op=generate, model=cdp/opus-5.5, contract=delivery-review, dispatch_thread_id=<worker>, parent_thread=<this worker thread id>, prompt=<body>)`; `impresario.critic`; `cdp/` is allowed and preferred for conductor and supervisor legs over `anthropic/*` and over any `cursor/*` model except `cursor/composer-2.5` while it is cheaper. No CDP host ⇒ record `cdp_fail_route=anthropic` and dispatch `anthropic/claude-sonnet-5-5`. Prompt body includes a line `job=delivery-review` plus `retrieval_report:` lines. `stop: PARKED_TRANSPORT` applies only when the admitted model prefix is `cdp/`. Distinct from the attended G5 closer) |
 | Conductor (top-level) | `agent` | `conductor` | scoreboard drive |

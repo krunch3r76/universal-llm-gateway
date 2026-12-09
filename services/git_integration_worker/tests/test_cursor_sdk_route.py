@@ -3570,6 +3570,90 @@ async def test_promoted_implement_capture_failure_skips_wt_baseline(
 
 
 @pytest.mark.asyncio
+async def test_promoted_plan_row_keeps_stamped_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AC7/T8: queued row stamped plan promotes with ctx.sdk_mode=='plan'."""
+    from services.git_integration_worker.cursor_dispatch_ledger import PromotedDispatch
+    from services.git_integration_worker.cursor_sdk_dispatch_context import (
+        SdkDispatchContext,
+    )
+    from services.git_integration_worker.routes import cursor_sdk as route_mod
+
+    captured_modes: list[str] = []
+    real_ctx = SdkDispatchContext
+
+    def _ctx_spy(**kwargs: object) -> SdkDispatchContext:
+        mode = kwargs.get("sdk_mode")
+        if isinstance(mode, str):
+            captured_modes.append(mode)
+        return real_ctx(**kwargs)
+
+    monkeypatch.setattr(route_mod, "SdkDispatchContext", _ctx_spy)
+    monkeypatch.setattr(
+        WorkAdmissionController,
+        "create_tracked_task",
+        lambda *_a, **_k: MagicMock(),
+    )
+
+    async def _noop_gated(**_kwargs: object) -> SdkRunOutcome:
+        return _sdk_outcome()
+
+    monkeypatch.setattr(route_mod, "_run_sdk_dispatch_gated", _noop_gated)
+    monkeypatch.setattr(route_mod, "_close_ticket_after", lambda coro, **_: coro)
+
+    ledger = CursorDispatchLedger.instance()
+    req = CursorDispatchRequest(
+        thread_id="promo-plan",
+        model="cursor/composer-2.5",
+        dispatch_id="promo-plan-disp",
+        execution_id="exec-promo-plan",
+        handoff_contract="consult",
+        message="historical plan row",
+    )
+    from services.git_integration_worker.config import load_config
+
+    source_repo = str(load_config().source_repo.resolve())
+    ledger.admit(
+        req=req,
+        fingerprint=ledger.fingerprint(req),
+        execution_id=req.execution_id,
+        caller_agent=None,
+        resolved_model="composer-2.5",
+        admission=CursorDispatchResponse(
+            admitted=True,
+            dispatch_id=req.dispatch_id,
+            thread_id=req.thread_id,
+            model_id="composer-2.5",
+        ),
+        source_repo=source_repo,
+        contract="consult",
+    )
+    promoted = PromotedDispatch(
+        dispatch_id=req.dispatch_id,
+        thread_id=req.thread_id,
+        execution_id=req.execution_id,
+        caller_agent=None,
+        resolved_model="composer-2.5",
+        source_repo=source_repo,
+        contract="consult",
+        read_only=True,
+        record_json=json.dumps(
+            {"sdk_mode": "plan", "model": "cursor/composer-2.5", "message": "x"}
+        ),
+        lease_key=source_repo,
+    )
+
+    await route_mod._start_promoted_dispatch(
+        promoted=promoted,
+        controller=_make_controller(),
+        request=None,
+    )
+
+    assert captured_modes == ["plan"]
+
+
+@pytest.mark.asyncio
 async def test_finalize_implement_null_baseline_reports_unavailable(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

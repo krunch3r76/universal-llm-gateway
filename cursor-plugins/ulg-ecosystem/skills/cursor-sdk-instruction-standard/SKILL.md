@@ -109,12 +109,12 @@ slugs are left in place. Per-slug outcome: `frontier.sdk.worker.skills.mounted`.
 
 ## D-lane — explicit checkout lane (top-level generate)
 
-Lane B is the only checkout for top-level cursor-sdk generate. Pass `lane="B"`. Lane A is refused at admit (422 `CURSOR_LANE_A_REFUSED`; the error carries `fix_hint`). In-repo generates and empty `files_expected` use a lane-B worktree, including `sdk_mode=plan` and other read-only admits. Plan mode on lane B is read-only and does not take the write lease. `cortex://` paths and paths outside the repo are 422 `CURSOR_LANE_B_SCOPE_REFUSED`. `lane=` is a **wire parameter** on `team_dispatch(op=generate|to_thread, seat=cursor-sdk)`.
+Lane B is the only checkout for top-level cursor-sdk generate. Pass `lane="B"`. Lane A is refused at admit (422 `CURSOR_LANE_A_REFUSED`; the error carries `fix_hint`). In-repo generates and empty `files_expected` use a lane-B worktree. `sdk_mode=plan` is refused at admit (`CURSOR_SDK_MODE_PLAN_DISABLED`). `cortex://` paths and paths outside the repo are 422 `CURSOR_LANE_B_SCOPE_REFUSED`. `lane=` is a **wire parameter** on `team_dispatch(op=generate|to_thread, seat=cursor-sdk)`.
 Packet prose does not select a lane. SOT: `consult-routing` § cursor-sdk checkout lane.
 
 | Situation | Pass |
 |---|---|
-| top-level generate, including implement, bind-only, empty `files_expected`, read-only, and `sdk_mode=plan` | `lane="B"` |
+| top-level generate, including implement, bind-only, empty `files_expected`, and read-only | `lane="B"` |
 | `cortex://` or paths outside the repo | fix the scope onto the repo (422 `CURSOR_LANE_B_SCOPE_REFUSED`; lane A is not an escape) |
 | `nest_under` / `resume_of` | omit (inherit) |
 
@@ -138,7 +138,7 @@ pass, not only service-up.
 - [ ] Every fork is bound in the dispatch.
 - [ ] Propagation named for every touched surface that needs one (service restart, plugin install), or `propagation: none` stated.
 - [ ] cursor-sdk `op=generate`: before `team_dispatch`, verify `dispatch_thread_id` has `lifecycle_state=pending ∧ turn_count=0`; otherwise halt and fix. Response `consolidation_split_warning` is too late. **Conductor carve-out:** `` may pass a continuity root with turns (mint child) or a pending-empty *child* of the root — still never a lifecycle-null empty thread.
-- [ ] Top-level cursor-sdk generate: pass `lane="B"` (throwaway worktree), including read-only and `sdk_mode=plan`. Lane A is refused at admit (422 `CURSOR_LANE_A_REFUSED`). `cortex://` and paths outside the repo stay 422 `CURSOR_LANE_B_SCOPE_REFUSED`. Omit only `nest_under` / `resume_of`. After admit, quote the lane event / `active_by_lane`.
+- [ ] Top-level cursor-sdk generate: pass `lane="B"` (throwaway worktree), including read-only admits. Lane A is refused at admit (422 `CURSOR_LANE_A_REFUSED`). `sdk_mode=plan` is refused (`CURSOR_SDK_MODE_PLAN_DISABLED`). `cortex://` and paths outside the repo stay 422 `CURSOR_LANE_B_SCOPE_REFUSED`. Omit only `nest_under` / `resume_of`. After admit, quote the lane event / `active_by_lane`.
 
 ## Gate-2 implement-ready checklist
 

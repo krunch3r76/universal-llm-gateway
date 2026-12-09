@@ -111,23 +111,21 @@ Materialized cursor-sdk packets (conductor/sketch/wrap) must include a `---` blo
 `work_key:`, `packet_kind:`, and `contract:` — GIW Gate 1 refuses write-class admits
 without identity when these are absent on the wire and in frontmatter.
 
-**`sdk_mode:` on recon / bind packets (cursor-sdk plan mode):** optional frontmatter
-on `contract: freeform|confer` packets. Omitted + `read_only=true`
-defaults to **`plan`** at admit unless `sdk_mode: agent` overrides. Forbidden on
-`implement|mechanical|conductor` (422). SoT: `cursor_sdk_mode.py`.
+**`sdk_mode:` frontmatter:** `sdk_mode: plan` on new admits is refused
+(`CURSOR_SDK_MODE_PLAN_DISABLED`). Use agent or omit. Historical terminal plan
+rows may still be cited in implement pickup. SoT: `cursor_sdk_mode.py`.
 
-Example — sparse recon before implement:
+Example — sparse recon before implement (agent default):
 
 ```yaml
 ---
 contract: freeform
-sdk_mode: plan
 work_key: todo:{slug}
 read_only: true
 ---
 ```
 
-Example — explicit agent on a consult leg (override default plan):
+Example — explicit agent on a consult leg:
 
 ```yaml
 ---
