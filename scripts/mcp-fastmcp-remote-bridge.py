@@ -112,6 +112,7 @@ def _fastmcp_argv(*, bridge_cmd: str, mcp_url: str) -> list[str]:
 
 
 def main() -> None:
+    """Resolve MCP auth, arm contract/read-only filters, and proxy stdio to fastmcp-remote."""
     try:
         resolve_mcp_bridge(_REPO_ROOT)
     except CursorSdkParityError as exc:
