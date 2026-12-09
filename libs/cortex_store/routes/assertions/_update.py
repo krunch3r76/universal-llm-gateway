@@ -10,9 +10,19 @@ from fastapi import HTTPException, status
 from openapi_mcp.binding import x_mcp
 from pydantic import ValidationError
 
+from ...assertion_quality import (
+    DERIVATION_TYPE_TAXONOMY,
+    ValidationResult,
+    validate_assertion,
+)
 from ...db import WRITE_LOCK, cortex_conn, decode_row, json_encode, query
 from ...enrichment import reindex_assertion_fts
-from ...models import AssertionItem, AssertionUpdate, AssertionUpdateResponse
+from ...models import (
+    AssertionCreate,
+    AssertionItem,
+    AssertionUpdate,
+    AssertionUpdateResponse,
+)
 from ...status_trait_write import materialize_graduated_lifecycle
 from ...transcript_evidence_validate import (
     http_detail_from_transcript_error,
@@ -60,16 +70,66 @@ _PATCHABLE_COLS = (
 # on the way in so decode_row's _JSON_FIELDS round-trip stays symmetric.
 _PATCHABLE_JSON_COLS = frozenset({"evidence_uris"})
 
-
-@router.patch(
-    "/{assertion_id}",
-    response_model=AssertionUpdateResponse,
-    openapi_extra=x_mcp("assertion_update"),
+# Patch keys that trigger staged-row quality re-evaluation (validate_assertion inputs).
+_QUALITY_REEVAL_PATCH_FIELDS = frozenset(
+    {"reasoning_summary", "evidence_uris", "valid_from", "confidence_score"}
 )
-def update_assertion(
-    assertion_id: int, body: AssertionUpdate | dict[str, Any]
+
+_SYSTEM_GRADUATION_REVIEWER = "system:staging-graduation"
+_SYSTEM_GRADUATION_NOTES = (
+    "Auto-graduated to committed after assertion_update quality re-evaluation."
+)
+
+
+def _explicit_review_status_in_patch(body: AssertionUpdate | dict[str, Any]) -> bool:
+    if isinstance(body, dict):
+        return "review_status" in body
+    return "review_status" in body.model_fields_set
+
+
+def _synthetic_create_from_row(merged: dict[str, object]) -> AssertionCreate:
+    return AssertionCreate.model_validate(
+        {
+            "entity_id": merged["entity_id"],
+            "claim": merged["claim"],
+            "confidence": merged["confidence"],
+            "evidence": merged["evidence"],
+            "derivation_type": merged.get("derivation_type") or "inference",
+            "chunk_id": merged.get("chunk_id"),
+            "evidence_uris": merged.get("evidence_uris"),
+            "valid_from": merged.get("valid_from"),
+            "observed_at": merged.get("observed_at"),
+            "reasoning_summary": merged.get("reasoning_summary"),
+            "confidence_score": merged.get("confidence_score"),
+            "attributes": merged.get("attributes"),
+        }
+    )
+
+
+def _staging_graduation_next_hint(
+    assertion_id: int, validation: ValidationResult
+) -> str:
+    fields: list[str] = []
+    for d in validation.hard_reject:
+        if d.field not in fields:
+            fields.append(d.field)
+    for d in validation.warnings:
+        if d.field not in fields:
+            fields.append(d.field)
+    primary = fields[0] if fields else "reasoning_summary"
+    return (
+        f"assertion still staged — graduate via "
+        f"assertion_update(assertion_id={assertion_id}, {primary}=...)"
+    )
+
+
+def _apply_assertion_update(
+    assertion_id: int,
+    body: AssertionUpdate | dict[str, Any],
+    *,
+    graduation_hint_out: list[str] | None = None,
 ) -> AssertionUpdateResponse:
-    """Update assertion metadata — supersession, confidence, review status.
+    """Core PATCH handler; ``graduation_hint_out`` is dispatch-only (not on HTTP route).
 
     Idempotency guard on superseded_by: when superseded_by is being set and
     the target row's superseded_by is already non-null, the PATCH returns
@@ -210,17 +270,7 @@ def update_assertion(
                 stored_raw_predicate_form=existing[0].get("raw_predicate_form"),
             )
 
-        sets: list[str] = []
-        params: list[object] = []
-        for col, val in update_map.items():
-            # update_map already enforces inclusion semantics:
-            # - non-predicate-form cols are added only when val is not None
-            # - predicate_form is added iff predicate_form_explicitly_set
-            # so every entry in update_map should land in SET.
-            sets.append(f"{col} = ?")
-            params.append(json_encode(val) if col in _PATCHABLE_JSON_COLS else val)
-
-        if not sets:
+        if not update_map:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="No updatable fields provided",
@@ -238,6 +288,51 @@ def update_assertion(
                 ) from exc
 
         now = dt.datetime.now(tz=dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        staging_graduation_hint: str | None = None
+        if (
+            not _explicit_review_status_in_patch(body)
+            and _QUALITY_REEVAL_PATCH_FIELDS.intersection(update_map)
+        ):
+            full_rows = query(
+                conn,
+                f"SELECT {_ASSERTION_COLS} FROM assertions WHERE id = ?",
+                (assertion_id,),
+            )
+            merged_row = decode_row(full_rows[0], _JSON_FIELDS)
+            if merged_row.get("review_status") == "staged":
+                merged = {**merged_row, **update_map}
+                synthetic = _synthetic_create_from_row(merged)
+                validation = validate_assertion(synthetic)
+                if validation.rejected:
+                    diagnostics = [
+                        {"field": d.field, "message": d.message}
+                        for d in validation.hard_reject
+                    ]
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail={
+                            "error": "assertion_quality_rejected",
+                            "quality_score": validation.quality_score,
+                            "diagnostics": diagnostics,
+                            "valid_derivation_types": DERIVATION_TYPE_TAXONOMY,
+                        },
+                    )
+                update_map["quality_score"] = validation.quality_score
+                if not validation.route_to_staging:
+                    update_map["review_status"] = "committed"
+                    update_map["reviewer"] = _SYSTEM_GRADUATION_REVIEWER
+                    update_map["reviewed_at"] = now
+                    update_map["review_notes"] = _SYSTEM_GRADUATION_NOTES
+                else:
+                    staging_graduation_hint = _staging_graduation_next_hint(
+                        assertion_id, validation
+                    )
+
+        sets: list[str] = []
+        params: list[object] = []
+        for col, val in update_map.items():
+            sets.append(f"{col} = ?")
+            params.append(json_encode(val) if col in _PATCHABLE_JSON_COLS else val)
         sets.append("updated_at = ?")
         params.append(now)
         params.append(assertion_id)
@@ -287,7 +382,7 @@ def update_assertion(
             # Q5.2=(c): flag if normalize found review-worthy form.
             if normalize_result and normalize_result.get("requires_human_review"):
                 _flag_predicate_normalize_review(conn, assertion_id, normalize_result)
-            if review_status == "committed":
+            if update_map.get("review_status") == "committed":
                 entity_id = str(existing[0].get("entity_id") or "")
                 if entity_id:
                     materialize_graduated_lifecycle(conn, entity_id)
@@ -324,9 +419,32 @@ def update_assertion(
         predicate_form_normalize_out = _build_predicate_form_normalize(
             predicate_form_in_for_event, normalize_result
         )
+    if staging_graduation_hint and graduation_hint_out is not None:
+        graduation_hint_out.append(staging_graduation_hint)
     return AssertionUpdateResponse(
-        item=item, predicate_form_normalize=predicate_form_normalize_out
+        item=item,
+        predicate_form_normalize=predicate_form_normalize_out,
     )
+
+
+@router.patch(
+    "/{assertion_id}",
+    response_model=AssertionUpdateResponse,
+    openapi_extra=x_mcp("assertion_update"),
+)
+def update_assertion(
+    assertion_id: int, body: AssertionUpdate | dict[str, Any]
+) -> AssertionUpdateResponse:
+    """Update assertion metadata — supersession, confidence, review status.
+
+    Idempotency guard on superseded_by: when superseded_by is being set and
+    the target row's superseded_by is already non-null, the PATCH returns
+    409 Conflict; the lineage pointer is preserved. Pass force=true to
+    widen the SQL CAS and overwrite a known-existing supersedence chain.
+    See decision:cortex-api-write-serialization / assertion 9956 for the
+    WRITE_LOCK-vs-SQL-CAS doctrine and friction 9825 for the C1 trigger.
+    """
+    return _apply_assertion_update(assertion_id, body)
 
 
 def _update_assertion_impl(
@@ -336,7 +454,10 @@ def _update_assertion_impl(
         body = AssertionUpdate.model_validate(payload)
     except ValidationError as exc:
         raise _payload_validation_exception(exc) from exc
-    result = update_assertion(assertion_id, body)
+    graduation_hints: list[str] = []
+    result = _apply_assertion_update(
+        assertion_id, body, graduation_hint_out=graduation_hints
+    )
     # Flatten envelope at the impl boundary: dispatch_ops and existing
     # consumers read flat AssertionItem fields (id, claim, superseded_by,
     # …). The HTTP route exposes the envelope; the impl preserves the
@@ -347,6 +468,8 @@ def _update_assertion_impl(
         item_dump["predicate_form_normalize"] = (
             result.predicate_form_normalize.model_dump(mode="json", by_alias=True)
         )
+    if graduation_hints:
+        item_dump["_next"] = graduation_hints[0]
     return item_dump
 
 
