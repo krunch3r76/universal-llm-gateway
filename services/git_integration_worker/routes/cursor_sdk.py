@@ -3261,7 +3261,7 @@ async def _run_sdk_dispatch_gated(
     if ctx.handoff_contract in (
         "implement",
         "pure-mechanical",
-    ) or not _effective_read_only(req, ctx.handoff_contract):
+    ) or not ctx.read_only:
         baseline_map = await asyncio.to_thread(
             capture_wt_baseline_with_hashes,
             ctx.workspace_root,

@@ -351,8 +351,10 @@ def sanitize_read_only_dispatch_home(home: Path) -> list[str]:
             payload = json.loads(mcp_json.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             logger.warning(
-                "dispatch_home: read_only sanitize skip unreadable %s", mcp_json
+                "dispatch_home: read_only sanitize removing unreadable %s", mcp_json
             )
+            mcp_json.unlink(missing_ok=True)
+            actions.append(str(mcp_json.relative_to(home)))
             payload = None
         if isinstance(payload, dict):
             servers = payload.get("mcpServers")
@@ -376,6 +378,13 @@ def sanitize_read_only_dispatch_home(home: Path) -> list[str]:
                 try:
                     plug = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, json.JSONDecodeError):
+                    logger.warning(
+                        "dispatch_home: read_only sanitize removing unreadable %s",
+                        path,
+                    )
+                    rel = str(path.relative_to(home))
+                    path.unlink(missing_ok=True)
+                    actions.append(rel)
                     continue
                 if isinstance(plug, dict) and "mcpServers" in plug:
                     plug = dict(plug)

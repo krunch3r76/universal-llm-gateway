@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Literal
-from unittest.mock import MagicMock, patch
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from cursor_sdk.types import ModelSelection
+from cursor_sdk.types import AgentOptions, ModelSelection
+from fastapi.testclient import TestClient
 
 from services.git_integration_worker.cursor_home import (
     CURSOR_MCP_FILENAME,
@@ -23,7 +25,184 @@ from services.git_integration_worker.cursor_sdk_context import (
     cursor_sdk_disallowed_tools,
     read_only_from_env,
 )
-from services.git_integration_worker.routes.cursor_sdk import _effective_read_only
+from services.git_integration_worker.app import create_app
+from services.git_integration_worker.cursor_dispatch_ledger import (
+    CursorDispatchLedger,
+)
+from services.git_integration_worker.cursor_sdk_closeout import SdkRunOutcome
+from services.git_integration_worker.cursor_sdk_dispatch_context import (
+    SdkDispatchContext,
+)
+from services.git_integration_worker.models.cursor_api import (
+    CursorDispatchRequest,
+    CursorDispatchResponse,
+)
+from services.git_integration_worker.tests.conftest import _ctx
+from services.git_integration_worker.tests.test_cursor_sdk_route import (
+    _dispatch_body,
+    _make_controller,
+    _sdk_outcome,
+)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    CursorDispatchLedger._instance = None
+    yield
+    CursorDispatchLedger._instance = None
+
+
+@pytest.fixture(autouse=True)
+def _route_admit_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.git_integration_worker.cursor_sdk_context import (
+        CursorApiKeyResolution,
+    )
+    from services.git_integration_worker.cursor_sdk_closeout import (
+        worktree_baseline as wb_mod,
+    )
+    from services.git_integration_worker.routes import cursor_sdk as route_mod
+
+    monkeypatch.setattr(
+        route_mod,
+        "capture_wt_baseline_with_hashes",
+        lambda *_a, **_k: {"admit_head": "deadbeef", "files": {}},
+    )
+    monkeypatch.setattr(wb_mod, "capture_wt_baseline", lambda *_a, **_k: {})
+    monkeypatch.setattr(
+        route_mod,
+        "validate_dispatch_context",
+        lambda *_a, **_k: {
+            "setting_sources": ["projectSettings"],
+            "mcp_bridge": "scripts/mcp-fastmcp-remote-bridge.py",
+        },
+    )
+    monkeypatch.setattr(
+        route_mod,
+        "resolve_cursor_api_key",
+        lambda *_a, **_k: CursorApiKeyResolution(provenance="env:CURSOR_API_KEY"),
+    )
+
+
+@pytest.fixture
+def client() -> TestClient:
+    return TestClient(create_app())
+
+
+def _giw_source_repo() -> str:
+    from services.git_integration_worker.config import load_config
+
+    return str(load_config().source_repo)
+
+
+def _stamp_read_only_parent(
+    ledger: CursorDispatchLedger,
+    *,
+    dispatch_id: str,
+    thread_id: str = "1558",
+) -> None:
+    req = CursorDispatchRequest(
+        thread_id=thread_id,
+        model="cursor/composer-2.5",
+        dispatch_id=dispatch_id,
+        execution_id=f"exec-{dispatch_id}",
+        message="read-only parent",
+        handoff_contract="consult",
+        read_only=True,
+    )
+    ledger.admit(
+        req=req,
+        fingerprint=ledger.fingerprint(req),
+        execution_id=req.execution_id,
+        caller_agent="cursor",
+        resolved_model="composer-2.5",
+        admission=CursorDispatchResponse(
+            admitted=True,
+            dispatch_id=dispatch_id,
+            thread_id=thread_id,
+            model_id="m",
+        ),
+        contract="consult",
+        source_repo=_giw_source_repo(),
+        lease_key=_giw_source_repo(),
+        work_key=f"wk-{dispatch_id}",
+        identity_class="declared",
+        read_only=True,
+    )
+    ledger.mark_running(dispatch_id=dispatch_id)
+
+
+def _make_resume_eligible_parent(
+    tmp_path: Path,
+    ledger: CursorDispatchLedger,
+    *,
+    dispatch_id: str,
+    read_only: bool,
+    thread_id: str = "1558",
+) -> Path:
+    store = tmp_path / f"store-{dispatch_id}"
+    store.mkdir(parents=True)
+    (store / "agent.db").write_text("x")
+    req = CursorDispatchRequest(
+        thread_id=thread_id,
+        model="cursor/composer-2.5",
+        dispatch_id=dispatch_id,
+        execution_id=f"exec-{dispatch_id}",
+        message="resume parent",
+        handoff_contract="consult",
+        read_only=read_only,
+    )
+    fp = ledger.fingerprint(req)
+    ledger.admit(
+        req=req,
+        fingerprint=fp,
+        execution_id=req.execution_id,
+        caller_agent="cursor",
+        resolved_model="composer-2.5",
+        admission=CursorDispatchResponse(
+            admitted=True,
+            dispatch_id=dispatch_id,
+            thread_id=thread_id,
+            model_id="m",
+        ),
+        contract="consult",
+        source_repo=_giw_source_repo(),
+        lease_key=f"{_giw_source_repo()}-{dispatch_id}",
+        work_key=f"wk-{dispatch_id}",
+        identity_class="declared",
+        read_only=read_only,
+    )
+    with ledger._connect() as conn:
+        conn.execute(
+            "UPDATE cursor_sdk_dispatches SET status=?, terminal_status=?, "
+            "sdk_agent_id=?, state_root=?, record_json=? WHERE dispatch_id=?",
+            (
+                "failed",
+                "failed",
+                "agent-parent",
+                str(store),
+                json.dumps(
+                    {
+                        "resume_eligible": True,
+                        "bridge_death_degraded_reason": "bridge_read_timeout",
+                    }
+                ),
+                dispatch_id,
+            ),
+        )
+    return store
+
+
+def _ledger_record(dispatch_id: str) -> tuple[dict[str, object], bool]:
+    with CursorDispatchLedger.instance()._connect() as conn:
+        row = conn.execute(
+            "SELECT record_json, read_only FROM cursor_sdk_dispatches "
+            "WHERE dispatch_id=?",
+            (dispatch_id,),
+        ).fetchone()
+    assert row is not None
+    rec = json.loads(row["record_json"] or "{}")
+    return rec, bool(row["read_only"])
 
 
 PINNED_SDK_TOOL_NAMES = frozenset(
@@ -192,65 +371,171 @@ def test_read_only_dispatch_home_exposes_only_gateway_mcp(tmp_path: Path) -> Non
     assert sanitize_read_only_dispatch_home(home) == []
 
 
-def test_wire_resume_of_inherits_parent_read_only() -> None:
-    from services.git_integration_worker.models.cursor_api import CursorDispatchRequest
+def test_malformed_plugin_json_fail_closed(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    plugins = home / ".cursor" / "plugins" / "broken"
+    plugins.mkdir(parents=True)
+    bad = plugins / "plugin.json"
+    bad.write_text("{not json", encoding="utf-8")
+    actions = sanitize_read_only_dispatch_home(home)
+    assert not bad.exists()
+    assert any(str(a).endswith("plugin.json") for a in actions)
 
-    req = CursorDispatchRequest(
-        thread_id="27245",
-        model="composer-2.5",
-        dispatch_id="child",
-        execution_id="child",
-        resume_of="parent-ro",
-        read_only=False,
-        message="probe",
+
+def test_malformed_mcp_json_fail_closed(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    cursor = home / ".cursor"
+    cursor.mkdir(parents=True)
+    bad = cursor / "mcp.json"
+    bad.write_text("not-json", encoding="utf-8")
+    actions = sanitize_read_only_dispatch_home(home)
+    assert not bad.exists()
+    assert any("mcp.json" in str(a) for a in actions)
+
+
+@patch(
+    "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
+    return_value=MagicMock(done=lambda: False),
+)
+def test_wire_resume_of_read_only_parent_implement_422(
+    _mock_task: MagicMock, client: TestClient
+) -> None:
+    ledger = CursorDispatchLedger.instance()
+    parent = "parent-ro-wire"
+    _stamp_read_only_parent(ledger, dispatch_id=parent)
+    resp = client.post(
+        "/api/v1/cursor/dispatch",
+        json=_dispatch_body(
+            dispatch_id="child-ro-implement",
+            execution_id="exec-child-ro-implement",
+            resume_of=parent,
+            read_only=False,
+            handoff_contract="implement",
+            message="---\ncontract: implement\n---\nchild",
+        ),
     )
-    effective = _effective_read_only(req, "consult")
-    ledger = MagicMock()
-    ledger.read_read_only.side_effect = lambda *, dispatch_id: dispatch_id == "parent-ro"
-    if req.resume_of:
-        parent_id = str(req.resume_of).strip()
-        if parent_id and ledger.read_read_only(dispatch_id=parent_id):
-            effective = True
-    assert effective is True
+    assert resp.status_code == 422
+    assert resp.json()["code"] == "CURSOR_READONLY_IMPLEMENT_CONFLICT"
 
 
-def test_d4b_implement_422_when_parent_read_only_after_inherit() -> None:
-    """D4b sticky inherit + implement contract hits CURSOR_READONLY_IMPLEMENT_CONFLICT."""
-    effective_read_only = False
-    contract = "implement"
-    ledger = MagicMock()
-    ledger.read_read_only.return_value = True
-    parent_id = "parent-ro"
-    parent_row = object()
-    ledger.read_read_only.side_effect = None
-    if parent_id and ledger.read_read_only(dispatch_id=parent_id):
-        effective_read_only = True
-    assert effective_read_only and contract == "implement"
-    # Admission returns 422 when both hold (routes/cursor_sdk.py implement check).
-
-
-def test_record_json_stamps_read_only_enforcement_shape() -> None:
-    """D7 patch shape: sdk_tools + unrestricted shell/web; absent when not read_only."""
-    stamp = {
-        "read_only_enforcement": {
-            "sdk_tools": list(cursor_sdk_disallowed_tools(read_only=True)),
-            "mcp": "allow_list_v1",
-            "mcp_home": "gateway_only",
-            "shell": "unrestricted",
-            "web": "unrestricted",
-        }
+@patch(
+    "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
+    return_value=MagicMock(done=lambda: False),
+)
+def test_wire_admit_read_only_stamps_d7_enforcement(
+    _mock_task: MagicMock, client: TestClient
+) -> None:
+    resp = client.post(
+        "/api/v1/cursor/dispatch",
+        json=_dispatch_body(
+            dispatch_id="disp-ro-d7",
+            execution_id="exec-disp-ro-d7",
+            read_only=True,
+            handoff_contract="consult",
+            message="read only consult",
+        ),
+    )
+    assert resp.status_code == 200
+    rec, col = _ledger_record("disp-ro-d7")
+    assert col is True
+    assert "read_only_enforcement" in rec
+    enforcement = rec["read_only_enforcement"]
+    assert enforcement == {
+        "sdk_tools": [
+            "task",
+            "edit",
+            "delete",
+            "applyAgentDiff",
+            "generateImage",
+        ],
+        "mcp": "allow_list_v1",
+        "mcp_home": "gateway_only",
+        "shell": "unrestricted",
+        "web": "unrestricted",
     }
-    body = stamp["read_only_enforcement"]
-    assert body["sdk_tools"] == [
-        "task",
-        "edit",
-        "delete",
-        "applyAgentDiff",
-        "generateImage",
-    ]
-    assert body["shell"] == "unrestricted"
-    assert body["web"] == "unrestricted"
-    assert "read_only_enforcement" not in {}  # false admit omits patch
+
+
+@patch(
+    "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
+    return_value=MagicMock(done=lambda: False),
+)
+def test_wire_admit_read_only_false_omits_d7(
+    _mock_task: MagicMock, client: TestClient
+) -> None:
+    resp = client.post(
+        "/api/v1/cursor/dispatch",
+        json=_dispatch_body(
+            dispatch_id="disp-rw-d7",
+            execution_id="exec-disp-rw-d7",
+            read_only=False,
+            handoff_contract="none",
+            message="---\ncontract: none\n---\nwritable",
+        ),
+    )
+    assert resp.status_code == 200
+    rec, col = _ledger_record("disp-rw-d7")
+    assert col is False
+    assert "read_only_enforcement" not in rec
+
+
+@patch(
+    "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
+    return_value=MagicMock(done=lambda: False),
+)
+def test_wire_resume_of_inherits_parent_read_only_and_d7(
+    _mock_task: MagicMock,
+    client: TestClient,
+    tmp_path: Path,
+) -> None:
+    ledger = CursorDispatchLedger.instance()
+    parent = "parent-ro-resume"
+    _make_resume_eligible_parent(
+        tmp_path, ledger, dispatch_id=parent, read_only=True
+    )
+    resp = client.post(
+        "/api/v1/cursor/dispatch",
+        json=_dispatch_body(
+            dispatch_id="child-ro-resume",
+            execution_id="exec-child-ro-resume",
+            resume_of=parent,
+            handoff_contract="consult",
+            message="child inherits read_only",
+        ),
+    )
+    assert resp.status_code == 200
+    rec, col = _ledger_record("child-ro-resume")
+    assert col is True
+    assert "read_only_enforcement" in rec
+
+
+@patch(
+    "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
+    return_value=MagicMock(done=lambda: False),
+)
+def test_wire_resume_of_missing_parent_warns_ineligible_no_inherit(
+    _mock_task: MagicMock, client: TestClient
+) -> None:
+    resp = client.post(
+        "/api/v1/cursor/dispatch",
+        json=_dispatch_body(
+            dispatch_id="child-missing-parent",
+            execution_id="exec-child-missing-parent",
+            resume_of="no-such-parent-ro",
+            read_only=False,
+            handoff_contract="none",
+            message="---\ncontract: none\n---\nno inherit",
+        ),
+    )
+    assert resp.status_code == 422
+    body = resp.json()
+    assert body["code"] == "CURSOR_RESUME_INELIGIBLE"
+    assert body.get("data", {}).get("reason") == "parent_missing"
+    with CursorDispatchLedger.instance()._connect() as conn:
+        row = conn.execute(
+            "SELECT dispatch_id FROM cursor_sdk_dispatches "
+            "WHERE dispatch_id='child-missing-parent'"
+        ).fetchone()
+    assert row is None
 
 
 def _seed_ledger_column_true_record_false(
@@ -480,3 +765,384 @@ def test_read_only_false_dispatch_does_not_require_home_sanitize(tmp_path: Path)
     mcp_json = cursor / "mcp.json"
     mcp_json.write_text(json.dumps(payload), encoding="utf-8")
     assert json.loads(mcp_json.read_text()) == payload
+
+
+def _fake_repo_venv(tmp_path: Path) -> Path:
+    venv = tmp_path / "repo-venv"
+    bindir = venv / "bin"
+    bindir.mkdir(parents=True)
+    for exe in ("python", "pytest", "ruff"):
+        (bindir / exe).touch()
+    return venv
+
+
+def _minimal_run_sdk_sync_patches(
+    monkeypatch: pytest.MonkeyPatch,
+    route_mod: Any,
+    *,
+    dispatch_home: Path,
+    repo_venv: Path,
+) -> None:
+    from services.git_integration_worker.cursor_sdk_stream_capture import StreamCapture
+
+    monkeypatch.setattr(route_mod, "resolve_repo_venv", lambda **_: repo_venv)
+
+    class _Run:
+        def stream(self) -> object:
+            return iter([])
+
+        def wait(self) -> MagicMock:
+            return MagicMock(
+                result="ok", status="finished", duration_ms=1, model=None
+            )
+
+        def conversation(self) -> list[object]:
+            return []
+
+    class _Agent:
+        id = "agent-ro"
+
+        def send(self, _prompt: str) -> _Run:
+            return _Run()
+
+        def list_artifacts(self) -> list[str]:
+            return []
+
+    def _fake_launch(*_a: object, **_k: object) -> MagicMock:
+        client = MagicMock()
+        agent = _Agent()
+        client.create_agent.return_value = agent
+        client.resume_agent.return_value = agent
+        client.close = MagicMock()
+        return client
+
+    monkeypatch.setattr(route_mod, "operator_real_home", lambda: dispatch_home.parent)
+    monkeypatch.setattr(
+        route_mod, "setup_cursor_dispatch_home", lambda _did, **_: dispatch_home
+    )
+    monkeypatch.setattr(
+        route_mod, "resolve_cursor", lambda _m: MagicMock(model_id="composer-2.5")
+    )
+    monkeypatch.setattr(
+        route_mod, "build_model_selection", lambda *_a, **_k: MagicMock(params=[])
+    )
+    monkeypatch.setattr(
+        route_mod,
+        "build_agent_options",
+        lambda *_a, **_k: AgentOptions(
+            agent_id="agent-test",
+            model=ModelSelection(id="composer-2.5"),
+            local=True,
+        ),
+    )
+    monkeypatch.setattr(route_mod, "launch_sdk_bridge", _fake_launch)
+    monkeypatch.setattr(
+        route_mod, "_start_heartbeat", lambda **_kw: (MagicMock(), MagicMock())
+    )
+    monkeypatch.setattr(
+        route_mod,
+        "observe_run_stream",
+        lambda *_a, **_k: StreamCapture(tool_calls=()),
+    )
+    monkeypatch.setattr(route_mod, "capture_local_get_usage", lambda _a: None)
+    monkeypatch.setattr(
+        route_mod,
+        "finalize_dispatch_usage",
+        lambda *_a, **_k: MagicMock(
+            usage=None, usage_capture_status="missing", usage_total_derived=False
+        ),
+    )
+    monkeypatch.setattr(route_mod, "persist_dispatch_usage", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        route_mod,
+        "read_post_wait_snapshot",
+        lambda **_kw: MagicMock(conversation=[], artifact_paths=(), sdk_git=None),
+    )
+    monkeypatch.setattr(
+        route_mod, "release_or_restore_for_child_sync", lambda *_a, **_k: None
+    )
+
+
+def _seed_dispatch_row(dispatch_id: str) -> None:
+    ledger = CursorDispatchLedger.instance()
+    req = CursorDispatchRequest(
+        thread_id="ro-sync",
+        model="cursor/composer-2.5",
+        dispatch_id=dispatch_id,
+        execution_id=f"exec-{dispatch_id}",
+        message="sync probe",
+    )
+    ledger.admit(
+        req=req,
+        fingerprint=ledger.fingerprint(req),
+        execution_id=req.execution_id,
+        caller_agent="cursor",
+        resolved_model="composer-2.5",
+        admission=CursorDispatchResponse(
+            admitted=True,
+            dispatch_id=dispatch_id,
+            thread_id="ro-sync",
+            model_id="m",
+        ),
+        contract="consult",
+        source_repo=_giw_source_repo(),
+        lease_key=_giw_source_repo(),
+        work_key=f"wk-{dispatch_id}",
+    )
+
+
+def test_run_sdk_sync_fresh_read_only_sanitizes_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from services.git_integration_worker.routes import cursor_sdk as route_mod
+
+    dispatch_id = "disp-fresh-ro-home"
+    _seed_dispatch_row(dispatch_id)
+    dispatch_home = tmp_path / "fresh-home"
+    cursor = dispatch_home / ".cursor"
+    cursor.mkdir(parents=True)
+    mcp_json = cursor / "mcp.json"
+    mcp_json.write_text(
+        json.dumps({"mcpServers": {"extra": {"url": "http://x"}}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(route_mod, "load_resume_run_context", lambda **_k: None)
+    _minimal_run_sdk_sync_patches(
+        monkeypatch,
+        route_mod,
+        dispatch_home=dispatch_home,
+        repo_venv=_fake_repo_venv(tmp_path),
+    )
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    ctx = replace(
+        _ctx(hub, dispatch_id=dispatch_id, thread_id="ro-sync"),
+        read_only=True,
+    )
+    route_mod._run_sdk_sync(
+        ctx=ctx,
+        prompt="hello",
+        config_model_id="cursor/composer-2.5",
+        selection_overrides=None,
+        resolved_model="composer-2.5",
+        gate_loop=MagicMock(),
+    )
+    assert json.loads(mcp_json.read_text())["mcpServers"] == {}
+
+
+def test_run_sdk_sync_resume_reuses_parent_home_sanitized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from services.git_integration_worker.cursor_sdk_resume import ResumeRunContext
+    from services.git_integration_worker.routes import cursor_sdk as route_mod
+
+    parent_id = "parent-home-ro"
+    child_id = "child-resume-ro-home"
+    _seed_dispatch_row(child_id)
+    parent_home = tmp_path / "parent-home"
+    cursor = parent_home / ".cursor"
+    cursor.mkdir(parents=True)
+    mcp_json = cursor / "mcp.json"
+    mcp_json.write_text(
+        json.dumps({"mcpServers": {"plugin": {}}}), encoding="utf-8"
+    )
+    store = tmp_path / "store"
+    store.mkdir()
+    monkeypatch.setattr(
+        route_mod,
+        "load_resume_run_context",
+        lambda dispatch_id: ResumeRunContext(
+            resume_of=parent_id,
+            state_root=str(store),
+            sdk_agent_id="agent-parent",
+        )
+        if dispatch_id == child_id
+        else None,
+    )
+    monkeypatch.setattr(
+        route_mod,
+        "dispatch_home_path",
+        lambda did, **_: parent_home if did == parent_id else parent_home / did,
+    )
+    from services.git_integration_worker.cursor_dispatch_ledger import LedgerRow
+
+    monkeypatch.setattr(
+        route_mod,
+        "load_parent_row",
+        lambda _ledger, parent_id=parent_id: LedgerRow(
+            dispatch_id=parent_id,
+            thread_id="ro-sync",
+            execution_id="exec-parent",
+            caller_agent=None,
+            resolved_model="composer-2.5",
+            state_root=str(store),
+            sdk_agent_id="agent-parent",
+            sdk_run_id=None,
+            status="failed",
+            started_at=None,
+            last_heartbeat_at=None,
+            terminal_status="failed",
+        ),
+    )
+    monkeypatch.setattr(
+        route_mod,
+        "record_resolved_store_roots",
+        lambda **_k: str(store),
+    )
+
+    class _ResumeRun:
+        id = "run-resume-ro"
+
+        def wait(self) -> object:
+            return MagicMock(
+                result="ok",
+                status="finished",
+                duration_ms=1,
+                model=None,
+            )
+
+        def stream(self) -> object:
+            return iter([])
+
+        def conversation(self) -> list[object]:
+            return []
+
+    class _ResumeAgent:
+        id = "agent-parent"
+
+        def list_artifacts(self) -> list[str]:
+            return []
+
+    def _resume_only(**_kw: object) -> tuple[_ResumeAgent, _ResumeRun]:
+        return _ResumeAgent(), _ResumeRun()
+
+    monkeypatch.setattr(route_mod, "start_or_resume_agent", _resume_only)
+    _minimal_run_sdk_sync_patches(
+        monkeypatch,
+        route_mod,
+        dispatch_home=parent_home,
+        repo_venv=_fake_repo_venv(tmp_path),
+    )
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    ctx = replace(
+        _ctx(hub, dispatch_id=child_id, thread_id="ro-sync"),
+        read_only=True,
+    )
+    route_mod._run_sdk_sync(
+        ctx=ctx,
+        prompt="resume",
+        config_model_id="cursor/composer-2.5",
+        selection_overrides=None,
+        resolved_model="composer-2.5",
+        gate_loop=MagicMock(),
+    )
+    assert json.loads(mcp_json.read_text())["mcpServers"] == {}
+
+
+def test_run_sdk_sync_read_only_false_leaves_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    from services.git_integration_worker.routes import cursor_sdk as route_mod
+
+    dispatch_id = "disp-rw-home"
+    _seed_dispatch_row(dispatch_id)
+    dispatch_home = tmp_path / "rw-home"
+    cursor = dispatch_home / ".cursor"
+    cursor.mkdir(parents=True)
+    payload = {"mcpServers": {"keep": {"url": "http://y"}}}
+    mcp_json = cursor / "mcp.json"
+    mcp_json.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setattr(route_mod, "load_resume_run_context", lambda **_k: None)
+    _minimal_run_sdk_sync_patches(
+        monkeypatch,
+        route_mod,
+        dispatch_home=dispatch_home,
+        repo_venv=_fake_repo_venv(tmp_path),
+    )
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    ctx = replace(
+        _ctx(hub, dispatch_id=dispatch_id, thread_id="ro-sync"),
+        read_only=False,
+    )
+    route_mod._run_sdk_sync(
+        ctx=ctx,
+        prompt="hello",
+        config_model_id="cursor/composer-2.5",
+        selection_overrides=None,
+        resolved_model="composer-2.5",
+        gate_loop=MagicMock(),
+    )
+    assert json.loads(mcp_json.read_text()) == payload
+
+
+@pytest.mark.asyncio
+async def test_gated_durable_read_only_skips_wt_baseline_despite_false_wire(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from dataclasses import replace
+
+    from services.git_integration_worker.routes import cursor_sdk as route_mod
+
+    ledger = CursorDispatchLedger.instance()
+    req = CursorDispatchRequest(
+        thread_id="gate-durable-ro",
+        model="cursor/composer-2.5",
+        dispatch_id="gate-durable-ro-disp",
+        execution_id="exec-gate-durable-ro",
+        handoff_contract="consult",
+        read_only=False,
+        message="durable read_only on ctx only",
+    )
+    capture_calls: list[tuple] = []
+    set_calls: list[str] = []
+
+    def _track_capture(*_a, **_k):
+        capture_calls.append((_a, _k))
+        return {"admit_head": "abc1234"}
+
+    def _track_set(*, dispatch_id: str, wt_baseline: str) -> None:
+        set_calls.append(wt_baseline)
+
+    monkeypatch.setattr(
+        route_mod,
+        "acquire_sdk_dispatch_slot",
+        AsyncMock(return_value=None),
+    )
+    monkeypatch.setattr(route_mod, "capture_wt_baseline_with_hashes", _track_capture)
+    monkeypatch.setattr(ledger, "set_wt_baseline", _track_set)
+    monkeypatch.setattr(
+        route_mod, "_run_sdk_sync", lambda **_kw: _sdk_outcome(tool_call_count=0)
+    )
+    monkeypatch.setattr(route_mod, "_deliver_sdk_closeout", AsyncMock())
+    monkeypatch.setattr(route_mod, "_terminate_link", AsyncMock())
+    monkeypatch.setattr(route_mod, "_mark_terminal_and_promote", AsyncMock())
+
+    hub = tmp_path / "hub"
+    hub.mkdir()
+    ctx = replace(
+        _ctx(
+            hub,
+            dispatch_id=req.dispatch_id,
+            thread_id=req.thread_id,
+            dispatch_workspace=hub,
+            contract="consult",
+        ),
+        read_only=True,
+    )
+    await route_mod._run_sdk_dispatch_gated(
+        req=req,
+        ctx=ctx,
+        bus=AsyncMock(),
+        controller=_make_controller(),
+    )
+    assert capture_calls == []
+    assert set_calls == []
