@@ -30,20 +30,38 @@ cortex(tool="entity_get", arguments='{"entity_id": "decision:my-slug", "intent":
 # Hybrid search (FTS5 + vector, CombMAX scoring)
 cortex(tool="search", arguments='{"query": "UDS transport invariant", "limit": 10}')
 
-# Seed an assertion
+# Seed an assertion (required core fields: claim, confidence, evidence)
 cortex(tool="assert", arguments='{
   "entity_id": "decision:my-slug",
   "claim": "what was decided and why, including the alternative rejected",
   "confidence": "confirmed",
   "evidence": "source context",
-  "evidence_uris": ["agent-bus:032"],
-  "derivation_type": "compression",
+  "derivation_type": "user_statement",
   "session_id": "cursor-YYYY-MM-DD-HHmm",
   "agent": "cursor"
 }')
 
+# Session-claim derivations: inference | agent_observation | user_statement (no chunk_id).
+# compression and quotation require chunk_id (+ evidence_uris); server refuses without them (HTTP 422).
+
 # Read recent journals
 cortex(tool="journal_read", arguments='{"limit": 3}')
+```
+
+## Link writes (type field names)
+
+Structural **relationships** and session **edges** use different type vocabularies — do not interchange type names (e.g. `relates_to` is an **edge** type; the relationship analogue is `related_to`).
+
+| Op | Type field | Live type list |
+|---|---|---|
+| `relationship_create` | **`type_id`** (not `relation_type` / `type`) | Rows in the live `relationship_types` registry (validated at create — HTTP 404 if unknown). There is no list dispatch op; inventory mirrored in `agent_skill:cortex` § relationship_types. |
+| `edge_create` | **`edge_type`** (not `type_id`) | `cortex(tool="edge_types", arguments='{}')` (GET `/edges/types`). |
+
+One-line shapes (also pass `session_id` + `agent` from `cortex_brief`):
+
+```
+cortex(tool="relationship_create", arguments='{"source_id": "todo:child", "target_id": "todo:parent", "type_id": "child_of", "session_id": "cursor-YYYY-MM-DD-HHmm", "agent": "cursor"}')
+cortex(tool="edge_create", arguments='{"from_node": "todo:a", "to_node": "todo:b", "edge_type": "relates_to", "session_id": "cursor-YYYY-MM-DD-HHmm", "agent": "cursor"}')
 ```
 
 ## Confidence
