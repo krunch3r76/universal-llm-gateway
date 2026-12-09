@@ -2715,11 +2715,20 @@ def _assert_plan_disabled(body: dict[str, object], *, source: str) -> None:
 
 
 @patch(
+    "services.git_integration_worker.routes.cursor_sdk.launch_sdk_bridge",
+)
+@patch(
+    "services.git_integration_worker.routes.cursor_sdk.emit_write_lease_acquired",
+)
+@patch(
     "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
     return_value=MagicMock(done=lambda: False),
 )
 def test_wire_sdk_mode_plan_rejected_typed(
-    _mock_task: MagicMock, client: TestClient
+    _mock_task: MagicMock,
+    _mock_lease: MagicMock,
+    mock_launch: MagicMock,
+    client: TestClient,
 ) -> None:
     """R1 wire sdk_mode=plan returns typed PLAN_DISABLED."""
     resp = client.post(
@@ -2728,6 +2737,8 @@ def test_wire_sdk_mode_plan_rejected_typed(
     )
     assert resp.status_code == 422
     _assert_plan_disabled(resp.json(), source="wire")
+    mock_launch.assert_not_called()
+    _mock_lease.assert_not_called()
     with CursorDispatchLedger.instance()._connect() as conn:
         assert (
             conn.execute(
@@ -2753,6 +2764,13 @@ def test_wire_sdk_mode_case_variant_pydantic_422(
     assert resp.status_code == 422
     body = resp.json()
     assert body.get("code") != "CURSOR_SDK_MODE_PLAN_DISABLED"
+    with CursorDispatchLedger.instance()._connect() as conn:
+        assert (
+            conn.execute(
+                "SELECT 1 FROM cursor_sdk_dispatches WHERE dispatch_id='disp-1'"
+            ).fetchone()
+            is None
+        )
 
 
 @patch(
@@ -3043,6 +3061,11 @@ def test_wire_resume_of_frontmatter_plan_parent_rejected(
         dispatch_id=parent,
         message="---\nsdk_mode: plan\n---\nparent packet",
     )
+    with ledger._connect() as conn:
+        parent_before = conn.execute(
+            "SELECT record_json, status FROM cursor_sdk_dispatches WHERE dispatch_id=?",
+            (parent,),
+        ).fetchone()
     resp = client.post(
         "/api/v1/cursor/dispatch",
         json=_dispatch_body(
@@ -3054,7 +3077,9 @@ def test_wire_resume_of_frontmatter_plan_parent_rejected(
         ),
     )
     assert resp.status_code == 422
-    _assert_plan_disabled(resp.json(), source="resume_parent")
+    body = resp.json()
+    _assert_plan_disabled(body, source="resume_parent")
+    assert body.get("data", {}).get("resume_of") == parent
     with ledger._connect() as conn:
         assert (
             conn.execute(
@@ -3062,6 +3087,12 @@ def test_wire_resume_of_frontmatter_plan_parent_rejected(
             ).fetchone()
             is None
         )
+        parent_after = conn.execute(
+            "SELECT record_json, status FROM cursor_sdk_dispatches WHERE dispatch_id=?",
+            (parent,),
+        ).fetchone()
+    assert parent_after["record_json"] == parent_before["record_json"]
+    assert parent_after["status"] == parent_before["status"]
 
 
 @patch(
@@ -3075,6 +3106,11 @@ def test_wire_resume_child_agent_override_of_plan_parent_rejected(
     ledger = CursorDispatchLedger.instance()
     parent = "parent-plan-override"
     _stamp_plan_parent(ledger, dispatch_id=parent)
+    with ledger._connect() as conn:
+        parent_before = conn.execute(
+            "SELECT record_json, status FROM cursor_sdk_dispatches WHERE dispatch_id=?",
+            (parent,),
+        ).fetchone()
     resp = client.post(
         "/api/v1/cursor/dispatch",
         json=_dispatch_body(
@@ -3087,7 +3123,9 @@ def test_wire_resume_child_agent_override_of_plan_parent_rejected(
         ),
     )
     assert resp.status_code == 422
-    _assert_plan_disabled(resp.json(), source="resume_parent")
+    body = resp.json()
+    _assert_plan_disabled(body, source="resume_parent")
+    assert body.get("data", {}).get("resume_of") == parent
     with ledger._connect() as conn:
         assert (
             conn.execute(
@@ -3095,6 +3133,12 @@ def test_wire_resume_child_agent_override_of_plan_parent_rejected(
             ).fetchone()
             is None
         )
+        parent_after = conn.execute(
+            "SELECT record_json, status FROM cursor_sdk_dispatches WHERE dispatch_id=?",
+            (parent,),
+        ).fetchone()
+    assert parent_after["record_json"] == parent_before["record_json"]
+    assert parent_after["status"] == parent_before["status"]
 
 
 @patch(
@@ -3117,10 +3161,13 @@ def test_terminal_plan_record_read_allowed(
         ).fetchone()
     from services.git_integration_worker.cursor_sdk_mode import sdk_mode_from_record_json
 
-    assert sdk_mode_from_record_json(before["record_json"]) == "plan"
+    stamped_mode = sdk_mode_from_record_json(before["record_json"])
+    assert stamped_mode == "plan"
     resp = client.get(f"/api/v1/cursor/dispatch/{dispatch_id}")
     assert resp.status_code == 200
-    assert resp.json()["dispatch_id"] == dispatch_id
+    payload = resp.json()
+    assert payload["dispatch_id"] == dispatch_id
+    assert payload.get("sdk_mode") is None
     with ledger._connect() as conn:
         after = conn.execute(
             "SELECT record_json, status, terminal_status FROM cursor_sdk_dispatches "
@@ -3130,7 +3177,7 @@ def test_terminal_plan_record_read_allowed(
     assert after["record_json"] == before["record_json"]
     assert after["status"] == before["status"]
     assert after["terminal_status"] == before["terminal_status"]
-    assert sdk_mode_from_record_json(after["record_json"]) == "plan"
+    assert sdk_mode_from_record_json(after["record_json"]) == stamped_mode
 
 
 @patch(

@@ -128,7 +128,7 @@ class NestResumeAdmit(NamedTuple):
 
     ``admitted`` means the resume row landed and owns the lease. ``lost``
     means another resumer already owns the claim, so the caller must not
-    release or promote.     ``refused`` means this call declined. Plan-disabled parents return
+    release or promote. ``refused`` means this call declined. Plan-disabled parents return
     ``refused`` without sealing. Other permanent refusals leave the row
     sealed so the caller may promote. A retryable refusal restores the
     park first; promote then sees that row and waits.

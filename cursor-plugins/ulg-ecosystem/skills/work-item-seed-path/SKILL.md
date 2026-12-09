@@ -304,14 +304,14 @@ CDP rows (G1/G2/G4/G6) are out of scope — they use `team_dispatch(model=cdp/�
 | **G6** | After-ship review | — (CDP `contract=delivery-review`) | — | — |
 | **G7** | Land / merge | `conductor` (orchestrator) | **`agent`** | Conductor admit is always agent-class |
 
-**W3 plan → implement:** when a G3 plan leg closes
-`plan:closeout_verdict=PLAN_COMPLETE`, the conductor's `NEXT_ADMIT` is a nested
-`contract=implement` dispatch with `nest_under=<plan_dispatch_id>` (inherit lane
-+ worktree). Read plan closeout fields (`open_forks`, `spec_sha256`,
-`artifact_paths`, verdict) before authoring the implement packet. Sparse nested
-New nested legs use **agent**; historical terminal **plan** rows may still appear
-on the scoreboard until disposition. The conductor owns the explicit implement
-nest after harvest.
+**W3 implement after plan harvest (historical only):** new admits with
+`sdk_mode=plan` or plan frontmatter return **422**
+`CURSOR_SDK_MODE_PLAN_DISABLED` — there is no live plan leg. When harvesting a
+**terminal** ledger row already stamped `plan`, read its closeout fields
+(`open_forks`, `spec_sha256`, `artifact_paths`, `plan:closeout_verdict`) and bind
+that spec into a nested **`contract=implement`** dispatch (`nest_under=<plan_id>`,
+**agent** mode). Recon/densify before implement uses **`agent`** or
+`contract=investigate` / `recon` on **G3**, not plan admit.
 
 **S4b — rich-seed after G1 harvest (conductor):** after architecture consult
 harvest, densify Problem/Scope/Acceptance on the **same slug**, hang

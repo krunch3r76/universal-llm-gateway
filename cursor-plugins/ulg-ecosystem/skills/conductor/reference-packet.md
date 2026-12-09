@@ -111,19 +111,20 @@ use **agent**; plan admit is disabled.
 |---|---|---|---|---|
 | G1 | Architecture / recon | — | OPEN | |
 | G2 | Frame | — | OPEN | |
-| G3 | Densify | plan | OPEN | |
+| G3 | Densify | agent | OPEN | |
 | G4 | Skeptic / gate-6 | — | OPEN | |
 | G5 | Implement | agent | OPEN | |
 | G6 | Pre-land review | — | OPEN | |
 | G7 | Ship / land | — | OPEN | |
 ```
 
-Rewrite `Mode` when densifying: G3 `plan` → `agent` after `implement_ready` and a
-separate implement nest (or skip plan hop when packet is already dense).
+Rewrite `Mode` when densifying: G3 is **`agent`** at admit; `sdk_mode=plan` is
+refused for new dispatches. Skip any plan hop when the packet is already dense.
 
-**`NEXT_ADMIT` after `PLAN_COMPLETE`:** when a nested plan leg closes with
-`plan:closeout_verdict=PLAN_COMPLETE`, rewrite scoreboard `NEXT_ADMIT` to nest
-implement:
+**`NEXT_ADMIT` after historical `PLAN_COMPLETE` (terminal rows only):** when a
+**pre-existing** nested plan leg closed with `plan:closeout_verdict=PLAN_COMPLETE`
+before plan admits were disabled, rewrite scoreboard `NEXT_ADMIT` to nest
+implement under that row — not for new plan admits:
 
 ```text
 team_dispatch(
@@ -324,13 +325,13 @@ DONE). Exceeding roughly `9831-conductor.md` size ⇒ it is carrying journal.
 legs so cold successors need not infer from ledger:
 
 ```text
-Rows: G3 open — Mode=plan — dispatch_id=<id> — artifact=<uri>
+Rows: G3 open — Mode=agent — dispatch_id=<id> — artifact=<uri>
 ```
 
-After plan harvest:
+After harvesting a **historical** terminal plan row (no new plan admits):
 
 ```text
-Rows: G3 done (PLAN_COMPLETE) — NEXT_ADMIT: nest implement under <plan_dispatch_id>
+Rows: G3 done (PLAN_COMPLETE, historical) — NEXT_ADMIT: nest implement under <plan_dispatch_id>
 Rows: G5 open — Mode=agent — nest_under=<plan_dispatch_id>
 ```
 
