@@ -86,7 +86,7 @@ _WORKFLOW_HINTS: dict[str, str] = {
         "entity_get on transcript_entity_id to confirm the full record. "
         "Review staged_assertions from review_queue (F2) — graduate each via "
         "assertion_update(assertion_id=<id>, reasoning_summary=... or the missing "
-        "field named in the staging warning, e.g. chunk_id). "
+        "field named in the staging warning, e.g. evidence_uris). "
         "assertion_update accepts reasoning_summary, evidence_uris, and review_notes "
         "on existing rows."
     ),

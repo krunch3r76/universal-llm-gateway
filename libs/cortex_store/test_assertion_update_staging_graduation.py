@@ -66,7 +66,9 @@ def graduation_env(
         prefix = f"cortex_store.routes.assertions.{mod}"
         monkeypatch.setattr(f"{prefix}.cortex_conn", _patched_cortex_conn)
         monkeypatch.setattr(f"{prefix}.reindex_assertion_fts", lambda *a, **kw: None)
-        monkeypatch.setattr(f"{prefix}._embed_assertion_background", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            f"{prefix}._embed_assertion_background", lambda *a, **kw: None
+        )
         if mod == "_create":
             monkeypatch.setattr(f"{prefix}.threading.Thread", _NoOpThread)
             monkeypatch.setattr(
@@ -99,7 +101,9 @@ def graduation_env(
         prefix = f"cortex_store.routes.assertions.{mod}"
         monkeypatch.setattr(f"{prefix}.cortex_conn", _patched_cortex_conn)
         monkeypatch.setattr(f"{prefix}.reindex_assertion_fts", lambda *a, **kw: None)
-        monkeypatch.setattr(f"{prefix}._embed_assertion_background", lambda *a, **kw: None)
+        monkeypatch.setattr(
+            f"{prefix}._embed_assertion_background", lambda *a, **kw: None
+        )
         monkeypatch.setattr(f"{prefix}.threading.Thread", _NoOpThread)
         monkeypatch.setattr(
             f"{prefix}.enrich_old_assertion_events", lambda *a, **kw: None
@@ -138,6 +142,8 @@ def test_staged_patch_reasoning_summary_commits_and_refreshes_score(
     updated = _update_assertion_impl(aid, {"reasoning_summary": _REASONING})
     assert updated["review_status"] == "committed"
     assert updated["reviewer"] == "system:staging-graduation"
+    assert updated["reviewed_at"] is not None
+    assert "Auto-graduated" in (updated.get("review_notes") or "")
     assert updated["quality_score"] is not None
     assert updated["quality_score"] >= 0.7
 
@@ -253,3 +259,99 @@ def test_d1_supersede_new_row_not_staged_when_reasoning_missing(
     ).fetchone()
     assert row["review_status"] != "staged"
     assert row["quality_score"] is not None
+
+
+def test_explicit_review_status_in_patch_skips_reeval(
+    graduation_env: sqlite3.Connection,
+) -> None:
+    created = _staged_create()
+    aid = int(created["item"]["id"])
+    updated = _update_assertion_impl(
+        aid,
+        {"review_status": "rejected", "reasoning_summary": _REASONING},
+    )
+    assert updated["review_status"] == "rejected"
+    assert updated.get("reviewer") != "system:staging-graduation"
+
+
+def test_non_staged_row_unchanged_by_quality_reeval(
+    graduation_env: sqlite3.Connection,
+) -> None:
+    created = _staged_create()
+    aid = int(created["item"]["id"])
+    _update_assertion_impl(aid, {"review_status": "committed"})
+    updated = _update_assertion_impl(aid, {"reasoning_summary": _REASONING})
+    assert updated["review_status"] == "committed"
+
+
+def test_still_staged_update_returns_next_hint(
+    graduation_env: sqlite3.Connection,
+) -> None:
+    aid = 462843
+    claim = "Low-score staged row for hint probe."
+    graduation_env.execute(
+        "INSERT INTO assertions ("
+        "id, entity_id, claim, confidence, evidence, claim_hash, "
+        "derivation_type, observed_at, quality_score, review_status"
+        ") VALUES (?, ?, ?, 'believed', 'short', ?, 'inference', "
+        "'2026-06-23T12:00:00Z', 0.55, 'staged')",
+        (aid, _ENTITY, claim, compute_claim_hash(_ENTITY, claim)),
+    )
+    graduation_env.commit()
+
+    updated = _update_assertion_impl(aid, {"reasoning_summary": "minimal"})
+    assert updated["review_status"] == "staged"
+    nxt = updated.get("_next") or ""
+    assert "assertion_update" in nxt
+    assert f"assertion_id={aid}" in nxt
+    assert "evidence_uris" in nxt
+
+
+def test_staged_hard_reject_patch_applied_stays_staged_with_hint(
+    graduation_env: sqlite3.Connection,
+) -> None:
+    aid = 462841
+    claim = "Legacy staged row missing observed_at."
+    graduation_env.execute(
+        "INSERT INTO assertions ("
+        "id, entity_id, claim, confidence, evidence, claim_hash, "
+        "derivation_type, reasoning_summary, quality_score, review_status"
+        ") VALUES (?, ?, ?, 'believed', 'fixture evidence long enough for quality', ?, "
+        "'inference', NULL, 0.5, 'staged')",
+        (aid, _ENTITY, claim, compute_claim_hash(_ENTITY, claim)),
+    )
+    graduation_env.commit()
+
+    updated = _update_assertion_impl(aid, {"reasoning_summary": _REASONING})
+    assert updated["review_status"] == "staged"
+    assert updated["reasoning_summary"] == _REASONING
+    assert updated.get("quality_score") is not None
+    nxt = updated.get("_next") or ""
+    assert "observed_at" in nxt
+
+
+def test_staged_legacy_row_validation_error_no_500(
+    graduation_env: sqlite3.Connection,
+) -> None:
+    aid = 462842
+    claim = "Legacy row with invalid stored evidence_uris."
+    graduation_env.execute(
+        "INSERT INTO assertions ("
+        "id, entity_id, claim, confidence, evidence, claim_hash, "
+        "derivation_type, observed_at, evidence_uris, quality_score, review_status"
+        ") VALUES (?, ?, ?, 'believed', 'fixture evidence long enough for quality', ?, "
+        "'inference', '2026-06-23T12:00:00Z', ?, 0.5, 'staged')",
+        (
+            aid,
+            _ENTITY,
+            claim,
+            compute_claim_hash(_ENTITY, claim),
+            '["cortex://dropbox/forbidden"]',
+        ),
+    )
+    graduation_env.commit()
+
+    updated = _update_assertion_impl(aid, {"reasoning_summary": _REASONING})
+    assert updated["review_status"] == "staged"
+    assert updated["reasoning_summary"] == _REASONING
+    assert "_next" in updated

@@ -10,11 +10,7 @@ from fastapi import HTTPException, status
 from openapi_mcp.binding import x_mcp
 from pydantic import ValidationError
 
-from ...assertion_quality import (
-    DERIVATION_TYPE_TAXONOMY,
-    ValidationResult,
-    validate_assertion,
-)
+from ...assertion_quality import ValidationResult, validate_assertion
 from ...db import WRITE_LOCK, cortex_conn, decode_row, json_encode, query
 from ...enrichment import reindex_assertion_fts
 from ...models import (
@@ -107,7 +103,10 @@ def _synthetic_create_from_row(merged: dict[str, object]) -> AssertionCreate:
 
 
 def _staging_graduation_next_hint(
-    assertion_id: int, validation: ValidationResult
+    assertion_id: int,
+    validation: ValidationResult,
+    *,
+    merged: dict[str, object] | None = None,
 ) -> str:
     fields: list[str] = []
     for d in validation.hard_reject:
@@ -116,10 +115,25 @@ def _staging_graduation_next_hint(
     for d in validation.warnings:
         if d.field not in fields:
             fields.append(d.field)
-    primary = fields[0] if fields else "reasoning_summary"
+    if fields:
+        primary = fields[0]
+    elif merged and merged.get("reasoning_summary"):
+        # R7-only (score < 0.7) with reasoning already present — name a patchable field.
+        primary = "evidence_uris"
+    else:
+        primary = "reasoning_summary"
     return (
         f"assertion still staged — graduate via "
         f"assertion_update(assertion_id={assertion_id}, {primary}=...)"
+    )
+
+
+def _validation_error_graduation_hint(assertion_id: int, exc: ValidationError) -> str:
+    loc = exc.errors()[0].get("loc", ()) if exc.errors() else ()
+    field = str(loc[0]) if loc else "reasoning_summary"
+    return (
+        f"assertion still staged — graduate via "
+        f"assertion_update(assertion_id={assertion_id}, {field}=...)"
     )
 
 
@@ -289,10 +303,9 @@ def _apply_assertion_update(
 
         now = dt.datetime.now(tz=dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         staging_graduation_hint: str | None = None
-        if (
-            not _explicit_review_status_in_patch(body)
-            and _QUALITY_REEVAL_PATCH_FIELDS.intersection(update_map)
-        ):
+        if not _explicit_review_status_in_patch(
+            body
+        ) and _QUALITY_REEVAL_PATCH_FIELDS.intersection(update_map):
             full_rows = query(
                 conn,
                 f"SELECT {_ASSERTION_COLS} FROM assertions WHERE id = ?",
@@ -301,32 +314,24 @@ def _apply_assertion_update(
             merged_row = decode_row(full_rows[0], _JSON_FIELDS)
             if merged_row.get("review_status") == "staged":
                 merged = {**merged_row, **update_map}
-                synthetic = _synthetic_create_from_row(merged)
-                validation = validate_assertion(synthetic)
-                if validation.rejected:
-                    diagnostics = [
-                        {"field": d.field, "message": d.message}
-                        for d in validation.hard_reject
-                    ]
-                    raise HTTPException(
-                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                        detail={
-                            "error": "assertion_quality_rejected",
-                            "quality_score": validation.quality_score,
-                            "diagnostics": diagnostics,
-                            "valid_derivation_types": DERIVATION_TYPE_TAXONOMY,
-                        },
+                try:
+                    synthetic = _synthetic_create_from_row(merged)
+                except ValidationError as exc:
+                    staging_graduation_hint = _validation_error_graduation_hint(
+                        assertion_id, exc
                     )
-                update_map["quality_score"] = validation.quality_score
-                if not validation.route_to_staging:
-                    update_map["review_status"] = "committed"
-                    update_map["reviewer"] = _SYSTEM_GRADUATION_REVIEWER
-                    update_map["reviewed_at"] = now
-                    update_map["review_notes"] = _SYSTEM_GRADUATION_NOTES
                 else:
-                    staging_graduation_hint = _staging_graduation_next_hint(
-                        assertion_id, validation
-                    )
+                    validation = validate_assertion(synthetic)
+                    update_map["quality_score"] = validation.quality_score
+                    if not validation.route_to_staging:
+                        update_map["review_status"] = "committed"
+                        update_map["reviewer"] = _SYSTEM_GRADUATION_REVIEWER
+                        update_map["reviewed_at"] = now
+                        update_map["review_notes"] = _SYSTEM_GRADUATION_NOTES
+                    else:
+                        staging_graduation_hint = _staging_graduation_next_hint(
+                            assertion_id, validation, merged=merged
+                        )
 
         sets: list[str] = []
         params: list[object] = []
