@@ -570,6 +570,14 @@ def test_review_attestation_unknown_author_pass_not_certifying() -> None:
     assert "author_family=unknown" in no_pass[0].message
 
 
+def test_review_attestation_known_nonclaude_family_skips_claude_floor() -> None:
+    for fam in ("cursor", "gpt"):
+        spec = _material_claude_spec(
+            required=True, author_family=fam, disposition="missing"
+        )
+        assert review_attestation_findings(spec) == []
+
+
 def test_review_attestation_findings_per_code() -> None:
     spec = _material_claude_spec(required=True, disposition="missing")
     codes = {f.code for f in review_attestation_findings(spec)}

@@ -70,6 +70,12 @@ def test_review_appendix_injected_for_code_review() -> None:
     assert "REVIEW VERDICT CONTRACT" in appendix
     assert "REVIEW COVERAGE CONTRACT" in appendix
     assert REVIEW_BUG_HUNT_DUTY in appendix
+    assert (
+        "REVIEW BUG-HUNT DUTY: Read every changed file whole at the pin. "
+        "Run the changed behavior live or through the tests. Try edge and near-miss "
+        "inputs. Compare with the parent. Turn each suspected defect into a failing "
+        "test or exact repro, and report it in the verdict."
+    ) in appendix
     assert "CODE REVIEW INSPECTION" in appendix
     verdict_pos = appendix.index("REVIEW VERDICT CONTRACT")
     coverage_pos = appendix.index("REVIEW COVERAGE CONTRACT")
