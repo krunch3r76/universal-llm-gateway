@@ -8,6 +8,7 @@ import pytest
 
 from agent_seat.dispatch_review_contract import (
     FREEFORM_LADDER_REVIEW_ROUTE,
+    REVIEW_BUG_HUNT_DUTY,
     REVIEW_COVERAGE_GATE_EVENT,
     REVIEW_COVERAGE_GATE_EVENT_ACTION,
     UNSUPPORTED_ROUTE_PREFIX,
@@ -68,7 +69,13 @@ def test_review_appendix_injected_for_code_review() -> None:
     assert appendix is not None
     assert "REVIEW VERDICT CONTRACT" in appendix
     assert "REVIEW COVERAGE CONTRACT" in appendix
+    assert REVIEW_BUG_HUNT_DUTY in appendix
     assert "CODE REVIEW INSPECTION" in appendix
+    verdict_pos = appendix.index("REVIEW VERDICT CONTRACT")
+    coverage_pos = appendix.index("REVIEW COVERAGE CONTRACT")
+    bug_hunt_pos = appendix.index(REVIEW_BUG_HUNT_DUTY)
+    git_pos = appendix.index("CODE REVIEW INSPECTION")
+    assert verdict_pos < coverage_pos < bug_hunt_pos < git_pos
 
 
 @pytest.mark.parametrize("contract", ["code-review", "check-review", "delivery-review"])
@@ -76,6 +83,7 @@ def test_review_appendix_coverage_for_review_contracts(contract: str) -> None:
     appendix = review_dispatch_system_appendix(contract)
     assert appendix is not None
     assert "REVIEW COVERAGE CONTRACT" in appendix
+    assert REVIEW_BUG_HUNT_DUTY in appendix
     resolution = resolve_review_route(contract)
     assert resolution is not None
     assert resolution.supported is True

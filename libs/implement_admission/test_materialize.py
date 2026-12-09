@@ -325,7 +325,7 @@ def test_review_attestation_block_emitted_sorted(tmp_path: Path) -> None:
     )
     fm = result.text.split("---")[1]
     assert "review_attestation:" in fm
-    assert "  author_family: claude" in fm
+    assert "  author_family: unknown" in fm
     assert "  disposition: missing" in fm
     assert "  required: true" in fm
     assert "  risk_tier: material" in fm

@@ -85,15 +85,13 @@ _CRITICAL_TOKENS = (
 
 
 def normalize_author_family(seat_or_family: str | None) -> str:
-    """Map seat slug to canonical family; unknown → claude (conservative)."""
+    """Map seat slug to canonical family; unprojectable slugs → unknown."""
     if not seat_or_family:
-        return "claude"
-    mapped = seat_to_family(seat_or_family)
-    if mapped in {"claude", "gpt", "grok", "gemini"}:
-        return mapped
-    if seat_or_family in {"claude", "gpt", "grok", "gemini"}:
-        return seat_or_family
-    return "claude"
+        return "unknown"
+    fam = seat_to_family(seat_or_family)
+    if fam is None or fam == "subagent":
+        return "unknown"
+    return fam
 
 
 def _spec_haystack(spec: ImplementSpec) -> str:

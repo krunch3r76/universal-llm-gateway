@@ -138,6 +138,8 @@ def test_required_covers_critical_and_material_for_claude() -> None:
         ("gpt-cursor", False),
         ("grok-cursor", False),
         (None, True),
+        ("composer", True),
+        ("cursor-sdk", False),
     ],
 )
 def test_author_family_threading_material(
@@ -166,9 +168,20 @@ def test_author_family_threading_material(
 
 
 def test_normalize_author_family_conservative_unknown() -> None:
-    assert normalize_author_family(None) == "claude"
-    assert normalize_author_family("unknown-seat") == "claude"
+    assert normalize_author_family(None) == "unknown"
+    assert normalize_author_family("") == "unknown"
+    assert normalize_author_family("unknown-seat") == "unknown"
+    assert normalize_author_family("composer") == "unknown"
+    assert normalize_author_family("subagent") == "unknown"
+    assert normalize_author_family("subagent-subagent") == "unknown"
+    assert normalize_author_family("cursor") == "unknown"
+    assert normalize_author_family("Claude") == "unknown"
+    assert normalize_author_family("CLAUDE-cursor") == "unknown"
+    assert normalize_author_family("cursor-sdk") == "cursor"
     assert normalize_author_family("gpt-cursor") == "gpt"
+    assert normalize_author_family("claude-cursor") == "claude"
+    assert normalize_author_family("grok-bot") == "grok"
+    assert normalize_author_family("web-anthropic") == "claude"
 
 
 def test_handoff_implement_requires_manual_pickup() -> None:

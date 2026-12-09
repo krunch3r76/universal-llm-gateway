@@ -146,7 +146,7 @@ class ReviewAttestation(BaseModel):
     required: bool = False
     risk_tier: Literal["mechanical", "material", "critical"] = "mechanical"
     spec_hash: str | None = None
-    author_family: str = "claude"
+    author_family: str = "unknown"
     reviewer_family: str | None = None
     reviewer_model: str | None = None
     review_execution_id: str | None = None

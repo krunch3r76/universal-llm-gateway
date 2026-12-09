@@ -134,7 +134,7 @@ def test_review_attestation_defaults() -> None:
     assert att.required is False
     assert att.risk_tier == "mechanical"
     assert att.disposition == "missing"
-    assert att.author_family == "claude"
+    assert att.author_family == "unknown"
     assert att.unresolved_blocker_ids == []
     assert att.resolved_blocker_map == {}
 

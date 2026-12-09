@@ -63,6 +63,13 @@ REVIEW_COVERAGE_CONTRACT = (
     "name `measurement_owner` when proof is pending."
 )
 
+REVIEW_BUG_HUNT_DUTY = (
+    "REVIEW BUG-HUNT DUTY: Read every changed file whole at the pin. "
+    "Run the changed behavior live or through the tests. Try edge and near-miss "
+    "inputs. Compare with the parent. Turn each suspected defect into a failing "
+    "test or exact repro, and report it in the verdict."
+)
+
 REVIEW_GIT_INSPECTION_GUIDANCE = (
     "CODE REVIEW INSPECTION: Use git when available (`git log`, `git diff`, "
     "`git show`), or inspect the diff/files via `fs` or the inline diff/range "
@@ -162,6 +169,7 @@ class ReviewRouteResolution:
         return (
             f"{REVIEW_VERDICT_CONTRACT}\n\n"
             f"{REVIEW_COVERAGE_CONTRACT}\n\n"
+            f"{REVIEW_BUG_HUNT_DUTY}\n\n"
             f"{REVIEW_GIT_INSPECTION_GUIDANCE}"
         )
 

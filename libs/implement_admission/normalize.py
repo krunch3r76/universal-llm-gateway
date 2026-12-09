@@ -102,7 +102,9 @@ def _stamp_review_attestation(
     risk_tier = classify_risk_tier(spec)
     fam = normalize_author_family(author_family)
     att = ReviewAttestation(
-        required=(risk_tier in {"material", "critical"} and fam == "claude"),
+        required=(
+            risk_tier in {"material", "critical"} and fam in {"claude", "unknown"}
+        ),
         risk_tier=risk_tier,
         author_family=fam,
         spec_hash=None,

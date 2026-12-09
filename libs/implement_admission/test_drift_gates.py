@@ -540,6 +540,36 @@ def test_drift_gate_b_still_rejects_genuine_mismatch() -> None:
 # --- Gate ra (review attestation) ---
 
 
+def test_review_attestation_unknown_author_pass_not_certifying() -> None:
+    base = _material_claude_spec(required=True, author_family="unknown")
+    bound_hash = implement_spec_hash(base)
+    spec = base.model_copy(
+        update={
+            "provenance": base.provenance.model_copy(
+                update={
+                    "review_attestation": ReviewAttestation(
+                        required=True,
+                        risk_tier="material",
+                        author_family="unknown",
+                        disposition="pass",
+                        spec_hash=bound_hash,
+                        reviewer_family="gpt",
+                    )
+                }
+            )
+        }
+    )
+    findings = review_attestation_findings(spec)
+    no_pass = [
+        f
+        for f in findings
+        if f.code == ReviewAttestationCode.NO_PASSING_REVIEW
+        and f.rejectable_under_enforce
+    ]
+    assert len(no_pass) == 1
+    assert "author_family=unknown" in no_pass[0].message
+
+
 def test_review_attestation_findings_per_code() -> None:
     spec = _material_claude_spec(required=True, disposition="missing")
     codes = {f.code for f in review_attestation_findings(spec)}

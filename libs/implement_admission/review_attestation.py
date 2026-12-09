@@ -41,8 +41,8 @@ def review_attestation_findings(spec: ImplementSpec) -> list[ReviewAttestationFi
 
     att = spec.provenance.review_attestation
     req_tier = classify_risk_tier(spec)
-    fam = att.author_family if att else "claude"
-    floor_required = req_tier in {"material", "critical"} and fam == "claude"
+    fam = att.author_family if att else "unknown"
+    floor_required = req_tier in {"material", "critical"} and fam in {"claude", "unknown"}
     if not floor_required:
         return []
 
@@ -77,6 +77,18 @@ def review_attestation_findings(spec: ImplementSpec) -> list[ReviewAttestationFi
                 code=ReviewAttestationCode.NO_PASSING_REVIEW,
                 message=(
                     f"no passing cross-family review (disposition={att.disposition})."
+                ),
+                rejectable_under_enforce=True,
+            )
+        )
+
+    if fam == "unknown" and att.disposition in {"pass", "pass_with_conditions"}:
+        findings.append(
+            ReviewAttestationFinding(
+                code=ReviewAttestationCode.NO_PASSING_REVIEW,
+                message=(
+                    "no certifying review: author_family=unknown, "
+                    "family independence cannot be shown."
                 ),
                 rejectable_under_enforce=True,
             )
