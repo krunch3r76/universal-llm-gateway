@@ -388,9 +388,10 @@ def register_rag_tools(mcp: FastMCP) -> None:
             search_id: Poll handle from an earlier ``in_flight`` envelope. When
                 given, every other argument is ignored except ``projection``; the
                 call attaches to that search (result, still ``in_flight``, or an
-                ``error`` envelope with ``status`` ``unknown`` (issued before a
-                server restart), ``evicted`` (finished here then dropped from the
-                in-process cache), or ``invalid`` (never issued or not a handle)).
+                ``error`` envelope with ``status`` ``unknown`` (earlier server
+                process, legacy-format handle, or current-process handle no
+                longer in cache), ``evicted`` (finished here; tombstone or TTL
+                drop), or ``invalid`` (not a handle shape at all)).
             projection: ``full`` (default) returns assembled chunk ``context``;
                 ``compact`` omits full ``context`` and returns a ≤4500-byte JSON
                 envelope with ``context_preview``, ``weak_match``, and
@@ -411,9 +412,10 @@ def register_rag_tools(mcp: FastMCP) -> None:
                             "wait_budget_s", "poll"} — not an error.
             Re-issuing the identical query attaches to the running search
             (``search_key`` / ``_by_key``); a finished result is kept 600 s.
-            On error:   {"error": "<message>", "search_id", "status"} where ``status`` is
-                        ``unknown``, ``evicted``, or ``invalid`` on a poll miss; other
-                        errors may omit ``status``. (+ ``scope_note`` when unscoped)
+            On error:   {"error": "<message>", "search_id", "status"} on a poll miss:
+                        ``unknown`` (prior process, legacy id, or expired tombstone),
+                        ``evicted`` (still in the tombstone map), ``invalid`` (garbage);
+                        other errors may omit ``status``. (+ ``scope_note`` when unscoped)
         """
         if search_id:
             return _attach_rag_search(search_id, projection=projection)

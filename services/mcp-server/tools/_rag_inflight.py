@@ -116,6 +116,7 @@ class _Entry:
 class _EvictedRecord:
     failed: bool
     evicted_at: float
+    early: bool = False
 
 
 _lock = threading.Lock()
@@ -301,7 +302,7 @@ def admit_search(key: str, start: Callable[[], Any]) -> SearchTicket:
         _prune_locked(now)
         entry = _by_key.get(key)
         if entry is not None and entry.failed():
-            _evict_locked(entry)
+            _evict_locked(entry, early=True)
             entry = None
         if entry is not None:
             entry.waiters += 1
@@ -402,18 +403,18 @@ def _prune_locked(now: float) -> None:
         _evict_locked(entry)
 
 
-def _evict_locked(entry: _Entry) -> None:
-    _record_evicted_locked(entry)
+def _evict_locked(entry: _Entry, *, early: bool = False) -> None:
+    _record_evicted_locked(entry, early=early)
     _by_id.pop(entry.search_id, None)
     if _by_key.get(entry.key) is entry:
         _by_key.pop(entry.key, None)
 
 
-def _record_evicted_locked(entry: _Entry) -> None:
+def _record_evicted_locked(entry: _Entry, *, early: bool = False) -> None:
     if entry.finished_at is None:
         return
     _evicted[entry.search_id] = _EvictedRecord(
-        failed=entry.failed(), evicted_at=time.monotonic()
+        failed=entry.failed(), evicted_at=time.monotonic(), early=early
     )
     if len(_evicted) > _EVICTED_MAX:
         oldest = min(_evicted, key=lambda k: _evicted[k].evicted_at)
@@ -430,23 +431,48 @@ def _prune_evicted_locked(now: float) -> None:
         _evicted.pop(sid, None)
 
 
-def _miss_envelope_locked(search_id: str) -> dict[str, str]:
-    rec = _evicted.get(search_id)
-    if rec is not None:
-        if rec.failed:
-            ttl = int(FAILED_RESULT_TTL_S)
-            detail = "finished with a retryable failure"
-        else:
-            ttl = int(RESULT_TTL_S)
-            detail = "finished successfully"
+def _evicted_envelope(search_id: str, rec: _EvictedRecord) -> dict[str, str]:
+    detail = (
+        "finished with a retryable failure"
+        if rec.failed
+        else "finished successfully"
+    )
+    if rec.early:
         return {
             "status": "evicted",
             "error": (
-                f"search_id {search_id!r} {detail} and was evicted after its "
-                f"{ttl} s in-process cache; re-issue the identical query to "
-                "start a new search."
+                f"search_id {search_id!r} {detail} and was evicted from the "
+                "in-process cache; re-issue the identical query to start a "
+                "new search."
             ),
         }
+    ttl = int(FAILED_RESULT_TTL_S if rec.failed else RESULT_TTL_S)
+    return {
+        "status": "evicted",
+        "error": (
+            f"search_id {search_id!r} {detail} and was evicted after its "
+            f"{ttl} s in-process cache; re-issue the identical query to "
+            "start a new search."
+        ),
+    }
+
+
+def _unknown_no_record_envelope(search_id: str) -> dict[str, str]:
+    return {
+        "status": "unknown",
+        "error": (
+            f"search_id {search_id!r}: this server process has no record of "
+            "that handle (it may have been issued here and dropped from the "
+            "in-process cache, or it was never issued). Re-issuing the "
+            "identical query starts a new search."
+        ),
+    }
+
+
+def _miss_envelope_locked(search_id: str) -> dict[str, str]:
+    rec = _evicted.get(search_id)
+    if rec is not None:
+        return _evicted_envelope(search_id, rec)
     gen_match = _SEARCH_ID_RE.match(search_id)
     if gen_match is not None and gen_match.group(1) != _PROCESS_GENERATION:
         return {
@@ -457,23 +483,17 @@ def _miss_envelope_locked(search_id: str) -> dict[str, str]:
                 "Re-issuing the identical query starts a new search."
             ),
         }
-    if gen_match is not None and gen_match.group(1) == _PROCESS_GENERATION:
-        return {
-            "status": "invalid",
-            "error": (
-                f"search_id {search_id!r} was never issued by this server "
-                "process (not in the in-flight registry or eviction record)."
-            ),
-        }
     if _LEGACY_SEARCH_ID_RE.match(search_id) is not None:
         return {
-            "status": "invalid",
+            "status": "unknown",
             "error": (
-                f"search_id {search_id!r} is not a current-process handle "
-                "(legacy format without a process generation marker); treat "
-                "as never issued here."
+                f"search_id {search_id!r}: outcome is unknown; this handle "
+                "uses the legacy format and was issued by an earlier server "
+                "process. Re-issuing the identical query starts a new search."
             ),
         }
+    if gen_match is not None and gen_match.group(1) == _PROCESS_GENERATION:
+        return _unknown_no_record_envelope(search_id)
     return {
         "status": "invalid",
         "error": (
