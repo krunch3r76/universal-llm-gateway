@@ -735,7 +735,8 @@ class TurnSendCreate(BaseModel):
         description=(
             "On new_slug: initial thread tag set at mint. On continue: additive "
             "tags via the same add_tags / gate_thread_tags rules as update_thread; "
-            "omit or [] leaves existing tags unchanged."
+            "omit or [] leaves existing tags unchanged. Applied continue tags persist "
+            "even if a later turn-insert step refuses the send (additive, idempotent)."
         ),
     )
     # Dual-key for reserved enrollment tag on new_slug path (also honored on continue when tags include enrollment).

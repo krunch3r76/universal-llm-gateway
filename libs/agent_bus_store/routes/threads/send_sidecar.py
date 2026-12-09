@@ -198,6 +198,16 @@ def _send_with_sidecar(body: TurnSendCreate) -> tuple[TurnSendCreated, dict | No
             tags=continue_tags,
             prior_turn=prior_turn,
         )
+        if body.tags:
+            try:
+                honor_continue_send_tags(
+                    thread_id=thread_id,
+                    tags=body.tags,
+                    enroll_charter_runner=body.enroll_charter_runner,
+                )
+            except (EnrollmentTagError, ThreadClassificationError) as exc:
+                _raise_enrollment_denied(exc)
+                raise
 
     assert thread_id is not None
     try:
@@ -270,17 +280,6 @@ def _send_with_sidecar(body: TurnSendCreate) -> tuple[TurnSendCreated, dict | No
     from ...turns_models import prepare_from_agent_id
 
     stored_from_agent_id, from_agent_warning = prepare_from_agent_id(body.from_agent_id)
-    if send_path == "continue" and body.tags:
-        try:
-            honor_continue_send_tags(
-                thread_id=thread_id,
-                tags=body.tags,
-                enroll_charter_runner=body.enroll_charter_runner,
-            )
-        except (EnrollmentTagError, ThreadClassificationError) as exc:
-            _raise_enrollment_denied(exc)
-            raise
-        thread_tags = load_thread_tags(thread_id)
     try:
         turn_id, ts, turn_number, claimed_existing = insert_turn(
             thread=thread_id,
