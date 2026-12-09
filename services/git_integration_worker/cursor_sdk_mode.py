@@ -16,11 +16,6 @@ from services.git_integration_worker.models.cursor_api import CursorDispatchRequ
 SdkMode = Literal["agent", "plan"]
 PlanSignalSource = Literal["wire", "packet_frontmatter", "resume_parent"]
 
-# ``mechanical`` is the admitted rename of ``pure-mechanical``. The retired
-# token stays in the set so a stray pre-rename body still refuses plan mode.
-_IMPLEMENT_CLASS_JOBS = frozenset(
-    {"implement", "mechanical", "pure-mechanical", "conductor"}
-)
 _PLAN_CLOSEOUT_VERDICT = "plan:closeout_verdict"
 _PLAN_DISABLED_DETAIL = "sdk_mode=plan is disabled for new admits (a:46294)"
 PLAN_DISABLED_FIX_HINT = (
@@ -47,13 +42,10 @@ def explicit_sdk_mode(req: CursorDispatchRequest) -> SdkMode | None:
 def resolve_sdk_mode(
     req: CursorDispatchRequest,
     *,
-    contract: str,
     packet_text: str,
-    effective_read_only: bool,
     resume_parent_mode: SdkMode | None = None,
 ) -> ResolvedSdkMode:
     """Admission-time mode resolution (v1 rules)."""
-    del effective_read_only  # retained for call-site stability; plan no longer forces RO
     plan_signal_source: PlanSignalSource | None = None
     if resume_parent_mode == "plan":
         plan_signal_source = "resume_parent"
@@ -71,7 +63,6 @@ def resolve_sdk_mode(
     elif packet_mode is not None:
         mode = packet_mode
     else:
-        del contract
         mode = "agent"
     return ResolvedSdkMode(mode=mode, plan_signal_source=plan_signal_source)
 

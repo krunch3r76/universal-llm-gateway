@@ -28,17 +28,13 @@ def _req(**overrides: object) -> CursorDispatchRequest:
 
 def test_resolve_reports_plan_signal_source_wire() -> None:
     req = _req(sdk_mode="plan")
-    resolved = resolve_sdk_mode(
-        req, contract="consult", packet_text="", effective_read_only=False
-    )
+    resolved = resolve_sdk_mode(req, packet_text="")
     assert resolved == ResolvedSdkMode(mode="plan", plan_signal_source="wire")
 
 
 def test_resolve_reports_plan_signal_source_packet_frontmatter() -> None:
     req = _req(message="---\nsdk_mode: plan\n---\nbody")
-    resolved = resolve_sdk_mode(
-        req, contract="none", packet_text=req.message, effective_read_only=False
-    )
+    resolved = resolve_sdk_mode(req, packet_text=req.message)
     assert resolved.plan_signal_source == "packet_frontmatter"
     assert resolved.mode == "plan"
 
@@ -47,9 +43,7 @@ def test_resolve_reports_resume_parent_source() -> None:
     req = _req(message="---\nsdk_mode: plan\n---\nbody")
     resolved = resolve_sdk_mode(
         req,
-        contract="none",
         packet_text=req.message,
-        effective_read_only=False,
         resume_parent_mode="plan",
     )
     assert resolved.plan_signal_source == "resume_parent"
@@ -57,9 +51,7 @@ def test_resolve_reports_resume_parent_source() -> None:
 
 def test_resolve_wire_agent_with_frontmatter_plan_reports_packet_source() -> None:
     req = _req(sdk_mode="agent", message="---\nsdk_mode: plan\n---\nbody")
-    resolved = resolve_sdk_mode(
-        req, contract="none", packet_text=req.message, effective_read_only=False
-    )
+    resolved = resolve_sdk_mode(req, packet_text=req.message)
     assert resolved.plan_signal_source == "packet_frontmatter"
     assert resolved.mode == "agent"
 
@@ -74,18 +66,14 @@ def test_plan_admit_refusal_when_plan_signal() -> None:
 
 def test_resolve_sdk_mode_recon_without_plan_defaults_agent() -> None:
     req = _req()
-    resolved = resolve_sdk_mode(
-        req, contract="recon", packet_text="", effective_read_only=False
-    )
+    resolved = resolve_sdk_mode(req, packet_text="")
     assert resolved.mode == "agent"
     assert resolved.plan_signal_source is None
 
 
 def test_resolve_sdk_mode_implement_class_defaults_agent() -> None:
     req = _req()
-    resolved = resolve_sdk_mode(
-        req, contract="implement", packet_text="", effective_read_only=False
-    )
+    resolved = resolve_sdk_mode(req, packet_text="")
     assert resolved.mode == "agent"
     assert resolved.plan_signal_source is None
 

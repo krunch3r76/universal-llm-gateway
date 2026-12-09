@@ -52,7 +52,7 @@ When the work thread or scoreboard shows a terminal plan dispatch on this
 |---|---|
 | `PLAN_COMPLETE` + artifact URIs | Proceed — bind plan spec into implement packet `<corpus>` |
 | `PARTIAL` | Proceed only if packet names which open forks block implement; else halt |
-| Missing / plan claimed land | **Halt** — plan forbids land; re-run plan or fix closeout |
+| Missing / plan claimed land | **Halt** — plan forbids land; fix closeout or use agent/investigate recon (plan admits are disabled) |
 | No plan leg, direct implement | Skip § Plan-leg pickup |
 
 SoT: `cursor_sdk_mode.py` · `consult-routing` § cursor-sdk agent mode.

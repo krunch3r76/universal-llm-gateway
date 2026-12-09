@@ -4524,9 +4524,7 @@ async def admit_cursor_dispatch(
         resume_parent_mode = sdk_mode_for_dispatch(str(req.resume_of).strip())
     resolved_sdk = resolve_sdk_mode(
         req,
-        contract=contract,
         packet_text=packet_text,
-        effective_read_only=effective_read_only,
         resume_parent_mode=resume_parent_mode,
     )
     plan_refusal = plan_admit_refusal(resolved_sdk)

@@ -459,6 +459,15 @@ _LANE_A_FIX_HINT = (
 
 
 @patch(
+    "services.git_integration_worker.cursor_sdk_work_registry_admit.record_dispatch_registry_best_effort",
+)
+@patch(
+    "services.git_integration_worker.cursor_sdk_worktree.pin_lane_worktree_on_admit",
+)
+@patch(
+    "services.git_integration_worker.routes.cursor_sdk.launch_sdk_bridge",
+)
+@patch(
     "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
     return_value=MagicMock(done=lambda: False),
 )
@@ -472,6 +481,9 @@ def test_plan_reject_no_side_effects(
     mock_rejected: MagicMock,
     mock_emit: MagicMock,
     _mock_task: MagicMock,
+    mock_launch: MagicMock,
+    mock_pin: MagicMock,
+    mock_registry: MagicMock,
     client: TestClient,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -518,6 +530,10 @@ def test_plan_reject_no_side_effects(
             is None
         )
     mock_emit.assert_not_called()
+    mock_launch.assert_not_called()
+    mock_pin.assert_not_called()
+    mock_registry.assert_not_called()
+    assert lookup_dispatch_worktree(dispatch_id="disp-plan-b") is None
     mock_rejected.assert_called_once()
     envelope = mock_rejected.call_args.args[0]
     code = (

@@ -128,9 +128,10 @@ class NestResumeAdmit(NamedTuple):
 
     ``admitted`` means the resume row landed and owns the lease. ``lost``
     means another resumer already owns the claim, so the caller must not
-    release or promote. ``refused`` means this call declined. A permanent
-    refusal leaves the row sealed so the caller may promote. A retryable
-    refusal restores the park first; promote then sees that row and waits.
+    release or promote.     ``refused`` means this call declined. Plan-disabled parents return
+    ``refused`` without sealing. Other permanent refusals leave the row
+    sealed so the caller may promote. A retryable refusal restores the
+    park first; promote then sees that row and waits.
     """
 
     outcome: str
@@ -530,8 +531,9 @@ async def admit_nest_parent_resume(
     The seal is ``claim_parked_parent_resume``. Only the call whose update
     changed the row admits. ``lost`` covers a second resumer, including
     ``already_claimed_by_us``, so the caller must not promote. ``refused``
-    is an ineligible or failed admit after this call sealed the row; the
-    handed slot is released before return. A retryable failure (HTTP 503,
+    covers plan-disabled parents (no seal), an ineligible admit, or a failed
+    admit after this call sealed the row; the handed slot is released before
+    return when applicable. A retryable failure (HTTP 503,
     HTTP 409 ``CURSOR_WRITE_LEASE_HELD``, or a raised admit) restores the
     parent through ``undo_unadmitted_hand_claim`` instead of leaving it
     cancelled. The child must already be terminal so the work-key peer

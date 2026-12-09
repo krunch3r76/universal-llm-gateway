@@ -2778,22 +2778,32 @@ def test_wire_conversation_mode_alias_plan_rejected_typed(
     return_value=MagicMock(done=lambda: False),
 )
 @pytest.mark.parametrize(
-    ("message", "source"),
+    ("message", "source", "packet_file_text"),
     [
-        ("---\nsdk_mode: plan\n---\nbody", "packet_frontmatter"),
-        ("---\nSDK_MODE: Plan\n---\nbody", "packet_frontmatter"),
+        ("---\nsdk_mode: plan\n---\nbody", "packet_frontmatter", None),
+        ("---\nSDK_MODE: Plan\n---\nbody", "packet_frontmatter", None),
+        (None, "packet_frontmatter", "---\nsdk_mode: plan\n---\nfrom file\n"),
     ],
 )
 def test_packet_frontmatter_plan_rejected_typed(
     _mock_task: MagicMock,
-    message: str,
+    message: str | None,
     source: str,
+    packet_file_text: str | None,
     client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    resp = client.post(
-        "/api/v1/cursor/dispatch",
-        json=_dispatch_body(message=message, handoff_contract="none"),
-    )
+    body = _dispatch_body(handoff_contract="none")
+    if packet_file_text is not None:
+        _pin_temp_lane_b_repo(tmp_path, monkeypatch, client)
+        packet = tmp_path / "lane_b_repo" / "plan-packet.md"
+        packet.write_text(packet_file_text, encoding="utf-8")
+        body["packet_path"] = "plan-packet.md"
+        body.pop("message", None)
+    else:
+        body["message"] = message
+    resp = client.post("/api/v1/cursor/dispatch", json=body)
     assert resp.status_code == 422
     _assert_plan_disabled(resp.json(), source=source)
 
@@ -2963,15 +2973,29 @@ def _stamp_plan_parent(
 
 
 @patch(
+    "services.git_integration_worker.routes.cursor_sdk.start_or_resume_agent",
+)
+@patch(
+    "services.git_integration_worker.routes.cursor_sdk.launch_sdk_bridge",
+)
+@patch(
     "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
     return_value=MagicMock(done=lambda: False),
 )
 def test_wire_resume_of_wire_plan_parent_without_frontmatter_rejected(
-    _mock_task: MagicMock, client: TestClient
+    _mock_task: MagicMock,
+    mock_launch: MagicMock,
+    mock_resume_agent: MagicMock,
+    client: TestClient,
 ) -> None:
     ledger = CursorDispatchLedger.instance()
     parent = "parent-plan-wire"
     _stamp_plan_parent(ledger, dispatch_id=parent, message="no frontmatter")
+    with ledger._connect() as conn:
+        parent_before = conn.execute(
+            "SELECT record_json, status FROM cursor_sdk_dispatches WHERE dispatch_id=?",
+            (parent,),
+        ).fetchone()
     resp = client.post(
         "/api/v1/cursor/dispatch",
         json=_dispatch_body(
@@ -2986,18 +3010,127 @@ def test_wire_resume_of_wire_plan_parent_without_frontmatter_rejected(
     body = resp.json()
     _assert_plan_disabled(body, source="resume_parent")
     assert body.get("data", {}).get("resume_of") == parent
+    mock_launch.assert_not_called()
+    mock_resume_agent.assert_not_called()
     with ledger._connect() as conn:
         child = conn.execute(
             "SELECT dispatch_id FROM cursor_sdk_dispatches WHERE dispatch_id='child-resume'"
         ).fetchone()
         parent_row = conn.execute(
-            "SELECT record_json FROM cursor_sdk_dispatches WHERE dispatch_id=?",
+            "SELECT record_json, status FROM cursor_sdk_dispatches WHERE dispatch_id=?",
             (parent,),
         ).fetchone()
     assert child is None
     from services.git_integration_worker.cursor_sdk_mode import sdk_mode_from_record_json
 
+    assert parent_row["record_json"] == parent_before["record_json"]
+    assert parent_row["status"] == parent_before["status"]
     assert sdk_mode_from_record_json(parent_row["record_json"]) == "plan"
+
+
+@patch(
+    "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
+    return_value=MagicMock(done=lambda: False),
+)
+def test_wire_resume_of_frontmatter_plan_parent_rejected(
+    _mock_task: MagicMock, client: TestClient
+) -> None:
+    """T7b: child copied frontmatter would resolve plan; resume_parent wins."""
+    ledger = CursorDispatchLedger.instance()
+    parent = "parent-plan-fm"
+    _stamp_plan_parent(
+        ledger,
+        dispatch_id=parent,
+        message="---\nsdk_mode: plan\n---\nparent packet",
+    )
+    resp = client.post(
+        "/api/v1/cursor/dispatch",
+        json=_dispatch_body(
+            dispatch_id="child-fm",
+            execution_id="exec-child-fm",
+            resume_of=parent,
+            message="---\nsdk_mode: plan\n---\nchild",
+            handoff_contract="freeform",
+        ),
+    )
+    assert resp.status_code == 422
+    _assert_plan_disabled(resp.json(), source="resume_parent")
+    with ledger._connect() as conn:
+        assert (
+            conn.execute(
+                "SELECT 1 FROM cursor_sdk_dispatches WHERE dispatch_id='child-fm'"
+            ).fetchone()
+            is None
+        )
+
+
+@patch(
+    "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
+    return_value=MagicMock(done=lambda: False),
+)
+def test_wire_resume_child_agent_override_of_plan_parent_rejected(
+    _mock_task: MagicMock, client: TestClient
+) -> None:
+    """T7c: wire agent does not override plan-stamped parent (AC4)."""
+    ledger = CursorDispatchLedger.instance()
+    parent = "parent-plan-override"
+    _stamp_plan_parent(ledger, dispatch_id=parent)
+    resp = client.post(
+        "/api/v1/cursor/dispatch",
+        json=_dispatch_body(
+            dispatch_id="child-agent-override",
+            execution_id="exec-child-agent-override",
+            resume_of=parent,
+            sdk_mode="agent",
+            message="agent child",
+            handoff_contract="freeform",
+        ),
+    )
+    assert resp.status_code == 422
+    _assert_plan_disabled(resp.json(), source="resume_parent")
+    with ledger._connect() as conn:
+        assert (
+            conn.execute(
+                "SELECT 1 FROM cursor_sdk_dispatches WHERE dispatch_id='child-agent-override'"
+            ).fetchone()
+            is None
+        )
+
+
+@patch(
+    "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
+    return_value=MagicMock(done=lambda: False),
+)
+def test_terminal_plan_record_read_allowed(
+    _mock_task: MagicMock, client: TestClient
+) -> None:
+    """T7g: terminal plan rows stay readable via GET without mutating the ledger."""
+    ledger = CursorDispatchLedger.instance()
+    dispatch_id = "term-plan-read"
+    _stamp_plan_parent(ledger, dispatch_id=dispatch_id)
+    ledger.mark_terminal(dispatch_id=dispatch_id, terminal_status="completed")
+    with ledger._connect() as conn:
+        before = conn.execute(
+            "SELECT record_json, status, terminal_status FROM cursor_sdk_dispatches "
+            "WHERE dispatch_id=?",
+            (dispatch_id,),
+        ).fetchone()
+    from services.git_integration_worker.cursor_sdk_mode import sdk_mode_from_record_json
+
+    assert sdk_mode_from_record_json(before["record_json"]) == "plan"
+    resp = client.get(f"/api/v1/cursor/dispatch/{dispatch_id}")
+    assert resp.status_code == 200
+    assert resp.json()["dispatch_id"] == dispatch_id
+    with ledger._connect() as conn:
+        after = conn.execute(
+            "SELECT record_json, status, terminal_status FROM cursor_sdk_dispatches "
+            "WHERE dispatch_id=?",
+            (dispatch_id,),
+        ).fetchone()
+    assert after["record_json"] == before["record_json"]
+    assert after["status"] == before["status"]
+    assert after["terminal_status"] == before["terminal_status"]
+    assert sdk_mode_from_record_json(after["record_json"]) == "plan"
 
 
 @patch(
