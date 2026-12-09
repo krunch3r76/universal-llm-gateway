@@ -18,14 +18,15 @@ Kernel lives in always-on `shared-checkout-worktree_ulg` (`¬push ∧ ¬pr`).
 
 Mirror of always-on: `origin = backup/mirror only` · review close = local `@sha` + diffstat · ¬ GitHub PR as review surface.
 
-**Invariant:** `sole_maintainer_local ⇒ ¬push ∧ ¬gh_pr ∧ ¬ask(pr)` unless the operator
-names that act ("push", "open a PR", `gh pr create`, "publish the branch").
+## Repository authority
 
-| Forbidden | Permitted |
-|---|---|
-| `git push` / set upstream to publish | Local commits on a feature/worktree branch when commit is in scope |
-| `gh pr create` / compare-URL as the review close | Local branch `@sha` + `git diff --stat <base>..HEAD` |
-| "Should I open a PR?" | Stop after the local review package |
+- Repository evidence about master required ⇒ read and pin hub master (hub master is authoritative; origin is a potentially lagging backup). A separately declared artifact or lane pin stays the subject of its own read.
+- Fleet change ready to land ⇒ merge through a lane B dispatch and its separate worktree into hub master (the hub carries the fleet's live history).
+- Backup required ⇒ leave synchronization to Kaywan (origin follows hub master, not the reverse).
+- `origin/master` tip outside hub HEAD ancestry ⇒ surface the repository-authority discrepancy to Kaywan; ¬ rebase the hub from origin (hub master may be ahead of origin).
 
-Commission briefs that say "feature branch + PR" or "post the request" do not override this —
-PR / push only when the operator asks for that act in this conversation.
+`sole_maintainer_local` ⇒ ¬push ∧ ¬gh_pr ∧ ¬ask(pr) unless the operator names that act ("push", "open a PR", `gh pr create`, "publish the branch")
+¬ `git push` ∨ set upstream to publish ⇒ local commits on a feature/worktree branch when commit is in scope
+¬ `gh pr create` ∨ compare-URL as the review close ⇒ local branch `@sha` + `git diff --stat <base>..HEAD`
+¬ "Should I open a PR?" ⇒ stop after the local review package
+commission brief says "feature branch + PR" ∨ "post the request" ⇒ ¬ override this; push ∨ PR only when the operator asks for that act in this conversation

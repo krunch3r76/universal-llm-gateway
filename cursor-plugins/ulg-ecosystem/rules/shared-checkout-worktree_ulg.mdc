@@ -1,32 +1,40 @@
 ---
-description: Attended IDE stays on master; side or review work uses a clean worktree; never push or open a PR unnamed.
+description: Attended IDE on master; side/review via clean worktree; ¬push ∨ open PR unless operator names push/PR/publish.
 alwaysApply: true
 rule_category: workflow
 apply_tier: required_gate
 ---
 # Shared checkout · clean worktree
 
-**Invariant:** `shared_attended_checkout ⇒ branch ∈ {master, current_unchanged}` · `needs(feature_branch ∨ review_branch ∨ land_isolate) ⇒ git worktree add (clean)` · `¬git checkout(other_branch) on the shared tree` · `origin = backup/mirror only` · `sole_maintainer_local ⇒ ¬push ∧ ¬pr` unless the operator names push / PR / publish · review close = local `@sha` + `git diff --stat <base>..HEAD` · `forward_only ⇒ ¬move(shared_branch, backward)`.
+`shared_attended_checkout ⇒ branch ∈ {master, current_unchanged}` · `needs(feature_branch ∨ review_branch ∨ land_isolate) ⇒ git worktree add (clean)` · `¬git checkout(other_branch) on the shared tree` · `origin = backup/mirror only` · `sole_maintainer_local ⇒ ¬push ∧ ¬pr` unless the operator names push / PR / publish · review close = local `@sha` + `git diff --stat <base>..HEAD` · `forward_only ⇒ ¬move(shared_branch, backward)`
 
-Switching the shared tip for side work steals it from peer WIP; `¬stash` to free the tip. An overlap with an incoming lane is the Land block below: fold both sides in, then merge. `"submit for review" ⇒` local `@sha` + diffstat (land when told), ¬ `git push` ∧ ¬ `gh pr create`.
+switching the shared tip for side work ⇒ steals it from peer WIP; ¬ stash to free the tip ⇒ worktree; overlap with incoming lane ⇒ fold per § Land below ≺ merge
+`"submit for review"` ⇒ local `@sha` + diffstat (land when told); ¬ `git push` ∧ ¬ `gh pr create`
+
+## Repository authority
+
+- Repository evidence about master required ⇒ read and pin hub master (hub master is authoritative; origin is a potentially lagging backup). A separately declared artifact or lane pin stays the subject of its own read.
+- Fleet change ready to land ⇒ merge through a lane B dispatch and its separate worktree into hub master (the hub carries the fleet's live history).
+- Backup required ⇒ leave synchronization to Kaywan (origin follows hub master, not the reverse).
+- `origin/master` tip outside hub HEAD ancestry ⇒ surface the repository-authority discrepancy to Kaywan; ¬ rebase the hub from origin (hub master may be ahead of origin).
 
 ## Detents
 
-- Tip already ≠ `master`: ¬ force-switch mid-turn unless named; ¬ switch further for new side work — worktree from the start-point.
-- Trivial same-tip edit on the current shared branch: stay; worktree optional.
-- `lane=B`: substrate worktrees suffice; ¬ move the shared IDE checkout.
+tip already ≠ `master` ⇒ ¬ force-switch mid-turn unless named; ¬ switch further for new side work — worktree from the start-point
+trivial same-tip edit on current shared branch ⇒ stay; worktree optional
+`lane=B` ⇒ substrate worktrees suffice; ¬ move the shared IDE checkout
 
 ## Land (attended)
 
-Clean tip:
+shared tip clean ⇒
 
 ```
 shared tip stays master → worktree -b land/<slug> → commit → merge into master → remove worktree
 ```
 
-No-PR removes the remote step, ¬ the worktree.
+No-PR land ⇒ removes the remote step, ¬ the worktree
 
-Dirty overlap with an incoming lane (`dirty_master`, "refusing merge-out"):
+dirty shared tip ∩ incoming lane (`dirty_master`, "refusing merge-out") ⇒
 
 ```
 dirty ∩ incoming:
