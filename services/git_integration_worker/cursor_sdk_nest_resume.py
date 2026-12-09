@@ -464,7 +464,7 @@ def _resume_request(parent_id: str, *, child_id: str) -> CursorDispatchRequest |
         skills=record.get("skills"),
         model_knobs=record.get("model_knobs"),
         read_only=CursorDispatchLedger.instance().read_read_only(
-            dispatch_id=row.dispatch_id
+            dispatch_id=parent_id
         ),
         lane=lane if lane in ("A", "B") else None,
         worktree_isolated=bool(record.get("worktree_isolated", False)),

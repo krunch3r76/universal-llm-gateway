@@ -170,6 +170,158 @@ def test_bridge_read_only_refuses_fs_write_before_forwarding() -> None:
         os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)
 
 
+def test_bridge_read_only_allows_fs_read_and_ledger() -> None:
+    import os
+
+    os.environ[ULG_MCP_READ_ONLY_ENV] = "1"
+    try:
+        for params in (
+            {"name": "fs_read", "arguments": {"op": "read", "path": "cortex://x"}},
+            {"name": "team_dispatch", "arguments": {"op": "ledger"}},
+            {
+                "name": "cortex_read",
+                "arguments": {"tool": "search", "arguments": "{}"},
+            },
+        ):
+            refusal = refuse_read_only_tools_call(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 12,
+                    "method": "tools/call",
+                    "params": params,
+                }
+            )
+            assert refusal is None
+        refusal, child_bytes = _drive_inner(
+            {
+                "jsonrpc": "2.0",
+                "id": 13,
+                "method": "tools/call",
+                "params": {
+                    "name": "fs_read",
+                    "arguments": {"op": "read", "path": "cortex://x"},
+                },
+            }
+        )
+        assert refusal is None
+        assert child_bytes != b""
+    finally:
+        os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"name": "grok_routing_read", "arguments": {}},
+        {"name": "tool_search", "arguments": {"query": "x"}},
+        {"name": "retrieve", "arguments": {}},
+        {
+            "name": "web_tab_read",
+            "arguments": {"op": "status"},
+        },
+        {"name": "rag", "arguments": {"op": "search", "arguments": "{}"}},
+        {"name": "team_dispatch", "arguments": {"op": "registry"}},
+        {"name": "team_dispatch", "arguments": {"op": "occupancy"}},
+    ],
+)
+def test_bridge_read_only_op_locator_per_allowed_tool(params: dict) -> None:
+    import os
+
+    os.environ[ULG_MCP_READ_ONLY_ENV] = "1"
+    try:
+        assert (
+            refuse_read_only_tools_call(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 14,
+                    "method": "tools/call",
+                    "params": params,
+                }
+            )
+            is None
+        )
+    finally:
+        os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)
+
+
+def test_bridge_read_only_refuses_unknown_tool() -> None:
+    import os
+
+    os.environ[ULG_MCP_READ_ONLY_ENV] = "1"
+    try:
+        refusal = refuse_read_only_tools_call(
+            {
+                "jsonrpc": "2.0",
+                "id": 15,
+                "method": "tools/call",
+                "params": {"name": "agent_bus", "arguments": {"tool": "send"}},
+            }
+        )
+        assert refusal is not None
+    finally:
+        os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)
+
+
+def test_bridge_read_only_refuses_unparseable_arguments() -> None:
+    import os
+
+    os.environ[ULG_MCP_READ_ONLY_ENV] = "1"
+    try:
+        refusal = refuse_read_only_tools_call(
+            {
+                "jsonrpc": "2.0",
+                "id": 16,
+                "method": "tools/call",
+                "params": {
+                    "name": "cortex_read",
+                    "arguments": "not-json",
+                },
+            }
+        )
+        assert refusal is not None
+    finally:
+        os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)
+
+
+def test_bridge_read_only_tape_harvest_false_allowed() -> None:
+    import os
+
+    os.environ[ULG_MCP_READ_ONLY_ENV] = "1"
+    try:
+        refusal = refuse_read_only_tools_call(
+            {
+                "jsonrpc": "2.0",
+                "id": 17,
+                "method": "tools/call",
+                "params": {
+                    "name": "agent_bus_read",
+                    "arguments": {
+                        "tool": "tape",
+                        "arguments": json.dumps({"harvest": False}),
+                    },
+                },
+            }
+        )
+        assert refusal is None
+        refusal_h = refuse_read_only_tools_call(
+            {
+                "jsonrpc": "2.0",
+                "id": 18,
+                "method": "tools/call",
+                "params": {
+                    "name": "agent_bus_read",
+                    "arguments": {
+                        "tool": "tape",
+                        "arguments": json.dumps({"harvest": True}),
+                    },
+                },
+            }
+        )
+        assert refusal_h is not None
+    finally:
+        os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)
+
+
 def test_bridge_read_only_refuses_agent_bus_read_mark_read() -> None:
     import os
 
