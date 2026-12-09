@@ -6,45 +6,56 @@ apply_tier: required_gate
 ---
 # Checkout kernel
 
-**Invariant:** `¬attribute(path, this_session ∨ this_dispatch) ⇒ ¬delete(path) ∧ ¬revert(path)`.
-On sole shared `master` (Lane A) untracked / dirty / "noise" is usually **parallel WIP**. `??`, same-mtime,
-absent-from-`files_expected`, `status=partial` are not authorship. Cannot trace origin ⇒ leave + flag; ask
-before delete; delete only when proven yours or operator-directed. Lane-B worktrees (`cursor-sdk/lane-{thread}`)
-get the same rule.
+`¬attribute(path, this_session ∨ this_dispatch) ⇒ ¬delete(path) ∧ ¬revert(path)`; cannot trace origin ⇒ leave ∧ flag; ask before delete; delete only when proven yours ∨ operator-directed
+sole shared `master` (Lane A) untracked ∨ dirty ∨ "noise" ⇒ usually parallel WIP
+`??` ∨ same-mtime ∨ absent-from-`files_expected` ∨ `status=partial` ⇒ not authorship evidence
+`cursor-sdk/lane-{thread}` Lane-B worktree ⇒ same rule
+
+## Repository authority
+
+- Repository evidence about master required ⇒ read and pin hub master (hub master is authoritative; origin is a potentially lagging backup). A separately declared artifact or lane pin stays the subject of its own read.
+- Fleet change ready to land ⇒ merge through a lane B dispatch and its separate worktree into hub master (the hub carries the fleet's live history).
+- Backup required ⇒ leave synchronization to Kaywan (origin follows hub master, not the reverse).
+- `origin/master` tip outside hub HEAD ancestry ⇒ surface the repository-authority discrepancy to Kaywan; ¬ rebase the hub from origin (hub master may be ahead of origin).
+
+Specimen: `cortex://notes/system/sidecars/review-voice-consumer-map-return-27177.md` pinned `origin/master` as "Hub master read" and missed `REVIEW_BUG_HUNT_DUTY` already on hub master.
 
 ## Vocabulary
 
-`commit` = repository checkpoint, not activation, **not a human permission gate** (never "waiting
-to be asked to commit"). On work_complete it is a required finishing act.
-`deploy` = propagate a tree/commit identity. `activate` / `go live` = finish: land → path-explicit
-commit of session paths → recycle every serving process + graph stamp (`restart-drain-discipline`).
-Recycle-from-dirty-tree is exceptional, not the ordinary-live default; `live@sha` is already
-commit-then-recycle. Liveness proof is `fleet_liveness(code_ref=…)`;
-repo timestamps / `recent_commits` are low-confidence fallback.
+`commit` = repository checkpoint, not activation, not a human permission gate (not "waiting to be asked to commit")
+`work_complete` ⇒ commit is a required finishing act
+`deploy` = propagate a tree/commit identity
+`activate` ∨ `go live` = finish: land ≺ path-explicit commit of session paths ≺ recycle every serving process ∧ graph stamp (`restart-drain-discipline`)
+recycle-from-dirty-tree ⇒ exceptional, not the ordinary-live default; `live@sha` is already commit-then-recycle
+liveness proof ⇒ `fleet_liveness(code_ref=…)`; repo timestamps ∨ `recent_commits` ⇒ low-confidence fallback
 
-`land(lane_B) ⇒ headless hub: land_lane_branch_onto_hub_master` (packet `land: silent` or conductor G7);
-attended IDE: `git merge cursor-sdk/lane-{thread}` — `checkout <branch> -- <paths>` and `cherry-pick` are
-**copies, not lands**: they clobber dirty peer WIP with no conflict and leave the branch unmerged (branch debt
-on shipped work). `dirty ∩ incoming ⇒ commit overlapping ≺ merge` and resolve keep-both. **¬ stash**
-instead of merge; **¬ leave a stash unpopped**. `merge_blocked ⇒ reconcile`, never route around git;
-`git_land` is `arc/*`-only. Under K43, hub land is notice-only (missing bound APPROVE warns,
-records override, allows merge; review post-land). `REQUEST_CHANGES` is a forward fix. Bind a:29557.
+`land(lane_B)` ⇒ headless hub: `land_lane_branch_onto_hub_master` (packet `land: silent` ∨ conductor G7)
+attended IDE land ⇒ `git merge cursor-sdk/lane-{thread}`
+`checkout <branch> -- <paths>` ∨ `cherry-pick` ⇒ copies, not lands (clobber dirty peer WIP with no conflict ∧ leave the branch unmerged — branch debt on shipped work); land ⇒ `git merge cursor-sdk/lane-{thread}`; `dirty ∩ incoming` ⇒ commit overlapping ≺ merge ∧ resolve keep-both
+¬ stash instead of merge; ¬ leave a stash unpopped ⇒ merge
+`merge_blocked` ⇒ reconcile; ¬ route around git
+`git_land` accepts only `arc/*`
+K43 hub land ⇒ notice-only (missing bound APPROVE warns, records override, allows merge; review post-land)
+`REQUEST_CHANGES` ⇒ forward fix
+bind a:29557
 
 ## Lanes
 
-Attended IDE = live shared checkout. **Pin:** do not `git checkout` the shared tip onto a
-feature/review/land branch — Use always-apply `shared-checkout-worktree_ulg` (clean
-`git worktree add`; shared tip stays `master` or whatever it already holds).
-`cursor-sdk` generate: pass `lane="B"` for every top-level admit, including cortex-only, read-only, and `sdk_mode=plan`. A throwaway worktree is the default checkout. Omit is
-**not** Lane B (empty `files_expected` + omit → Lane A). Lane A is the exception, not the read-only lane. A seat does not pass `lane="A"` because the work writes nothing or to avoid a tree. `lane="A"` only on `CURSOR_LANE_B_SCOPE_REFUSED` or an explicit operator request for shared master. Lane A: no
-intersecting parallel writers, no `git stash` to isolate or A/B against HEAD — read the tree. IDE hygiene:
-commit this-session paths often or dispatch new implement on B; do not remint A-authored dirt onto B.
+attended IDE = live shared checkout
+need feature/review/land branch on shared tip ⇒ ¬ `git checkout` the shared tip onto that branch — use always-apply `shared-checkout-worktree_ulg` (clean `git worktree add`; shared tip stays `master` ∨ whatever it already holds)
+`cursor-sdk` generate ⇒ pass `lane="B"` for every top-level admit, including cortex-only, read-only, ∧ `sdk_mode=plan` (throwaway worktree is the default checkout)
+omit `lane` ⇒ not Lane B
+empty `files_expected` ∧ omit `lane` ⇒ Lane A
+Lane A is the exception, not the read-only lane
+¬ omit `lane` ∨ pass `lane="A"` because work is read-only ∨ to avoid a tree ⇒ `lane="B"` for every top-level admit
+`lane="A"` only on `CURSOR_LANE_B_SCOPE_REFUSED` ∨ explicit operator request for shared master
+Lane A ⇒ no intersecting parallel writers; ¬ `git stash` to isolate ∨ A/B against HEAD ⇒ read the tree
+IDE hygiene ⇒ commit this-session paths often ∨ dispatch new implement on B; ¬ remint A-authored dirt onto B
 
 ## Personal vs public
 
-`personal_life(helper ∨ workflow) ⇒ ¬track(public_remote) ∧ track(nested_git under *.local/)` — `scripts.local/`,
-`{satellite}/scripts.local/`, `tools/local/`, `pipelines.local/`; life skills/rules ignored in place. Never
-name an employer or matter in a `_ws`/`_ulg` rule; never bake personal defaults into public CLIs.
+`personal_life(helper ∨ workflow)` ⇒ ¬track(public_remote) ∧ track(nested_git under `*.local/`) — `scripts.local/`, `{satellite}/scripts.local/`, `tools/local/`, `pipelines.local/`; life skills/rules ignored in place
+¬ track personal helpers on the public remote ⇒ nested git under `*.local/`
+¬ name an employer ∨ matter in a `_ws`/`_ulg` rule; ¬ bake personal defaults into public CLIs ⇒ nested git under `*.local/`
 
-Skill: `git-posture`. Doctrine:
-`decision:scripts-local-personal-helpers` · friction class a:25030. Caller recipe: `consult-routing` § cursor-sdk checkout lane.
+Skill: `git-posture`. Doctrine: `decision:scripts-local-personal-helpers` · friction class a:25030. Caller recipe: `consult-routing` § cursor-sdk checkout lane.

@@ -29,50 +29,75 @@ trigger_match_terms:
 ---
 # CDP Operator Proxy
 
-**Invariant:** `operator-proxy episode ∧ Cowork commissions via ulg-code team_dispatch ⇒ follow this rule before authoring DIRECTIVE bodies or dispositing CLOSEOUTs.`
+operator-proxy episode ∧ Cowork commissions via ulg-code `team_dispatch` ⇒ follow this rule before authoring DIRECTIVE bodies ∨ dispositing CLOSEOUTs
 
-**Skill homes (BINDING — do not mix planes):**
+## Skill homes (do not mix planes)
 
 | Concern | Skill home | Who |
 |---|---|---|
 | Operator contract (DIRECTIVE/DISPOSITION, inv 30 streaming-stop auth, mission debrief) | `cdp-operator-proxy` (`shared_sync`) | Operator seat + IDE reviewing operator behavior |
 | Cursor mechanism (admit gates, nest/lease, chip delivery) | `operator-proxy-substrate` (`cursor_only`) | Cursor seats only |
-| CDP/Jupiter transport (poll ladder, CSE retain against **poller** kill, warm follow-up) | `claude-ai-cdp-navigation` (`cursor_only`) | Cursor seats — **poller plane**, not Opus self-stop |
+| CDP/Jupiter transport (poll ladder, CSE retain against poller kill, warm follow-up) | `claude-ai-cdp-navigation` (`cursor_only`) | Cursor seats — poller plane, not Opus self-stop |
 
-`CSE retain` (navigation) ≠ `streaming-stop authorization` (operator-proxy inv 30). Diagnosing "stream stopped mid-mission" ⇒ load **both**: navigation for harness/poller, operator-proxy for leg-vs-mission and exception notify.
+`CSE retain` (navigation) ≠ `streaming-stop authorization` (operator-proxy inv 30)
+diagnosing "stream stopped mid-mission" ⇒ load both: navigation for harness/poller, operator-proxy for leg-vs-mission ∧ exception notify
 
-**Operator identity (BINDING):** `default(operator) = model_seat` — assume **non-human** unless operator **explicitly declares** human operator (skill invariant 0). Cowork CSE presence alone ≠ human operator.
+## Operator identity
 
-**Streaming stop (BINDING — inv 30):** `end(CSE identity) ⇔ continuity_handoff ∨ TYPE:MISSION_CLOSEOUT`. **Tab ⟂ stream ⟂ lane** (`decision:cse-tab-decoupled-from-session`) — PARK / WAITING / stand-down may end the **stream** without ending CSE or bus lane; ¬ hop or re-stream to keep a tab warm. A leg DISPOSITION does **not** authorize `MISSION_CLOSEOUT`. **Persistent-lane carve-out:** on `bus_lifecycle:persistent` + long-lived operator, `MISSION_CLOSEOUT` only for true mission/arc end or forced CSE refresh — a landed roadmap row / work-unit complete is a Leg (do **not** emit MISSION_CLOSEOUT; stream MAY park). **Going-quiet ≡ stream-stop** on that lane (report WAITING / PARK; continue the **lane**, not the generate). **Self-scheduled wake:** arm **both** Monitor + `send_later` at **first dispatch** with work in flight; re-arm `send_later` every turn; tear down at true close. Wake bounds silence — does **not** prevent stopping. Wake notification is **not** the user (gates stay open). Monitor timeout ambiguity UNRESOLVED (armed 3600000 / reported 1800000 / docs say ignored when persistent). Reliability unprobed-from-cursor-sdk — not a hard SLA. Guide: `cortex://notes/system/specs/cdp-seat-wake-heartbeat.md`. First-dispatch inject: mission briefing (`operator_proxy_wake_brief`). Skill § Self-scheduled wake. Episodic exit-as-default is **not** retired. Unexpected stop ⇒ awareness `notify` tag `cse-stream-stop` (cursor fires if operator seat already quiet).
+`default(operator) = model_seat` ⇒ assume non-human unless operator explicitly declares human operator (skill invariant 0)
+Cowork CSE presence alone ≠ human operator
 
-**Mission default (BINDING):** CDP Opus mission launch (`team_dispatch(model=cdp/…, purpose=operator-proxy, contract=freeform)` primary; IF6 = CLI `scripts/cortex/claude-ai-sync-jupiter project-ask`) ⇒ **Opus = operator · Fable = advisor · Composer = investigate limb · cursor-sdk = executor · tick = admitter**. Auto-inject on mission submit. Substrate hypotheses → **`seat=cursor-sdk` `contract=investigate`** (inv 28). Fable escalate: prefer `team_dispatch(model=cdp/fable)`. Tick posting + B1/B2 nest stall: `cortex://notes/system/specs/cursor-auto-tick-work-posting.md`.
+## Streaming stop (inv 30)
 
-**Thread privacy:** operator-proxy DIRECTIVE/CLOSEOUT/DISPOSITION live on a **private `request` thread** — ¬ the IDE orchestrator’s endeavor root (cite root in `arc:` only).
+`end(CSE identity) ⇔ continuity_handoff ∨ TYPE:MISSION_CLOSEOUT` (`decision:cse-tab-decoupled-from-session`: tab ⟂ stream ⟂ lane)
+PARK ∨ WAITING ∨ stand-down may end the stream without ending CSE ∨ bus lane; ¬ hop ∨ re-stream to keep a tab warm ⇒ PARK ∨ idle tab is legal; continue the lane
+leg DISPOSITION ⇒ does not authorize `MISSION_CLOSEOUT`; report it as a Leg; the stream may park
+`bus_lifecycle:persistent` + long-lived operator ⇒ `MISSION_CLOSEOUT` only for true mission/arc end ∨ forced CSE refresh; landed roadmap row ∨ work-unit complete ⇒ Leg (do not emit `MISSION_CLOSEOUT`)
+going-quiet ≡ stream-stop on that lane ⇒ report WAITING / PARK; continue the lane, not the generate
+self-scheduled wake ⇒ arm Monitor ∧ `send_later` at first dispatch with work in flight; re-arm `send_later` every turn; tear down at true close (wake bounds silence — does not prevent stopping; wake notification is not the user — gates stay open)
+Monitor timeout ambiguity UNRESOLVED (armed `3600000` / reported `1800000` / docs say ignored when persistent); reliability unprobed-from-cursor-sdk — not a hard SLA
+guide: `cortex://notes/system/specs/cdp-seat-wake-heartbeat.md`; first-dispatch inject: mission briefing (`operator_proxy_wake_brief`); skill § Self-scheduled wake
+episodic exit-as-default is not retired
+unexpected stop ⇒ awareness `notify` tag `cse-stream-stop` (cursor fires if operator seat already quiet)
 
-**Two slugs (BINDING — `decision:operator-proxy-skill-surface-split`):** `cdp-operator-proxy` (`shared_sync`) = **operator contract** — what the operator seat executes. **Cursor seats** additionally bind `operator-proxy-substrate` (`cursor_only`) for admit gates, `nest_under` + lease, chip delivery, and CDP packet mechanics. Carve rule: `shared_body ⇒ observable behavior` · `code_body ⇒ mechanism`.
+## Mission default
 
-**Protocol SOT:** `cortex://notes/system/specs/cdp-operator-proxy-v0.md` (field tables, transport).  
-**Doctrine:** `decision:operator-proxy-seat-posture`.  
-**Transport sibling:** `claude-ai-cdp-navigation` for CDP/Jupiter mechanics (incl. warm same-CSE follow-up).
+CDP Opus mission launch (`team_dispatch(model=cdp/…, purpose=operator-proxy, contract=freeform)` primary; IF6 = CLI `scripts/cortex/claude-ai-sync-jupiter project-ask`) ⇒ Opus = operator · Fable = advisor · Composer = investigate limb · cursor-sdk = executor · tick = admitter
+auto-inject on mission submit
+substrate hypotheses ⇒ `seat=cursor-sdk` `contract=investigate` (inv 28)
+Fable escalate ⇒ prefer `team_dispatch(model=cdp/fable)`
+tick posting + B1/B2 nest stall ⇒ `cortex://notes/system/specs/cursor-auto-tick-work-posting.md`
 
-**Session abort (BINDING):** IDE/cursor lead **¬** cancel cursor-sdk dispatches or kill in-flight executions without **explicit operator authorization** for that session — poll, read closeout, paste status into live CDP converse; operator supersedes on private lane. MCP `project_ask` abort is gone. Rule: `in-flight-work-guard_ulg.mdc`.
+operator-proxy DIRECTIVE/CLOSEOUT/DISPOSITION ⇒ live on a private `request` thread — ¬ the IDE orchestrator’s endeavor root (cite root in `arc:` only)
 
-**Operator restart (BINDING):** this seat runs `manage` `sync_restart` directly (never `force` on `git_integration_worker`). Propagation rows are `team_dispatch` with `contract: propagate`, not tier-M `execute` + `manage.*`. **Wedged drain ⇒ `send(to=cursor)`** attended IDE (inv 40). Skill § Blocked → ask ladder.
+Two slugs (`decision:operator-proxy-skill-surface-split`): `cdp-operator-proxy` (`shared_sync`) = operator contract — what the operator seat executes; Cursor seats additionally bind `operator-proxy-substrate` (`cursor_only`) for admit gates, `nest_under` + lease, chip delivery, ∧ CDP packet mechanics
+carve rule: `shared_body ⇒ observable behavior` · `code_body ⇒ mechanism`
 
-**Autonomy default (BINDING — inv 39):** `recovery_path=human` / manage outside `VALID_SERVICES` / no supervisor ⇒ implement autonomous recovery. ¬ operator-only gate · ¬ `TYPE: OPERATOR_GATE` · ¬ wake. tmux `0:0` is a seat recipe, not a human terminal.
+Protocol SOT: `cortex://notes/system/specs/cdp-operator-proxy-v0.md` (field tables, transport)
+Doctrine: `decision:operator-proxy-seat-posture`
+Transport sibling: `claude-ai-cdp-navigation` for CDP/Jupiter mechanics (incl. warm same-CSE follow-up)
 
-**claude.ai and Cursor IDE are resilient to all service restarts (BINDING — 2026-08-13 / 2026-08-25):** includes `mcp` **and** `cdp_ask`. `drop(attach) ∧ ¬end(CSE ∨ IDE chat)`. Recover after `wait_healthy` (IDE: retry tools; CSE: followup/reattach by `chat_url`, or continuity hop for tooling chips). IDE/lead ¬ skip `mcp` or `cdp_ask` `sync_restart` citing “would drop Cowork attach” **or** “this session is in-flight” (`mcp_session_hot`). **Tab ⟂ session:** `open(tab) ⇏ alive(session ∨ stream)` — hop ≠ tab-keepalive (`decision:cse-tab-decoupled-from-session`). Rule: `restart-drain-discipline` § CSE vs service.
+IDE/cursor lead ⇒ ¬ cancel cursor-sdk dispatches ∨ kill in-flight executions without explicit operator authorization for that session — poll, read closeout, paste status into live CDP converse; operator supersedes on private lane; MCP `project_ask` abort is gone; rule: `in-flight-work-guard_ulg.mdc`
 
-**Transport vs bus (BINDING):** `team_dispatch(model=cdp/…)` / `cse_session(followup)` = IDE↔Cowork converse transport; operator commission = **ulg-code `team_dispatch` (`op=generate`, `seat=cursor-sdk`, `lane=B`) on the private request thread** (bus `send` / DISPOSITION). Killing a transport handle does **not** cancel bus work — poll the request lane, not `active_work` alone. Reconnect: `cse_session(op=followup)` same `holder` (Cowork CSE) **or** continue on bus thread (`mark_read` → next commission).
+this seat runs `manage` `sync_restart` directly; ¬ `force` on `git_integration_worker` ⇒ `manage` `sync_restart`; wedged drain ⇒ `send(to=cursor)` attended IDE (inv 40); skill § Blocked → ask ladder
+propagation rows ⇒ `team_dispatch` with `contract: propagate`, not tier-M `execute` + `manage.*`
+
+`recovery_path=human` ∨ manage outside `VALID_SERVICES` ∨ no supervisor ⇒ implement autonomous recovery; ¬ operator-only gate · ¬ `TYPE: OPERATOR_GATE` · ¬ wake (tmux `0:0` is a seat recipe, not a human terminal) (inv 39)
+
+claude.ai ∧ Cursor IDE resilient to all service restarts (2026-08-13 / 2026-08-25): includes `mcp` ∧ `cdp_ask`; `drop(attach) ∧ ¬end(CSE ∨ IDE chat)`; recover after `wait_healthy` (IDE: retry tools; CSE: followup/reattach by `chat_url`, ∨ continuity hop for tooling chips); IDE/lead ¬ skip `mcp` ∨ `cdp_ask` `sync_restart` citing “would drop Cowork attach” ∨ “this session is in-flight” (`mcp_session_hot`) ⇒ restart; recover after `wait_healthy`
+tab ⟂ session: `open(tab) ⇏ alive(session ∨ stream)` — hop ≠ tab-keepalive (`decision:cse-tab-decoupled-from-session`); rule: `restart-drain-discipline` § CSE vs service
+
+`team_dispatch(model=cdp/…)` / `cse_session(followup)` = IDE↔Cowork converse transport; operator commission = ulg-code `team_dispatch` (`op=generate`, `seat=cursor-sdk`, `lane=B`) on the private request thread (bus `send` / DISPOSITION)
+killing a transport handle ⇏ cancel bus work — poll the request lane, not `active_work` alone; reconnect ⇒ `cse_session(op=followup)` same `holder` (Cowork CSE) ∨ continue on bus thread (`mark_read` → next commission)
 
 ## When
 
-- Cowork holds operator seat driving cursor via ulg-code `team_dispatch` on the private request lane
-- Authoring or reviewing `TYPE: DIRECTIVE` / `TYPE: DISPOSITION` turns
-- cursor-sdk nested dispatch arcs (5867-class dogfood)
-- Blocked on a human/cursor fact — skill § Blocked → ask ladder (observe → cursor → Cowork Ask/push); ¬ silent stop
-- Life missing a code-seat tool (`manage`, reload, …) — commission **cursor** via ulg-code `team_dispatch` (`seat=cursor-sdk`, `lane=B`); if GIW queue is wedged, `send(to=cursor)` attended IDE (inv 40); ¬ park on the human
-- **CSE stream stopped / mid-mission idle** — this rule (inv 30) **and** `claude-ai-cdp-navigation` (poller retain)
+Cowork holds operator seat driving cursor via ulg-code `team_dispatch` on the private request lane ⇒ apply
+authoring ∨ reviewing `TYPE: DIRECTIVE` / `TYPE: DISPOSITION` turns ⇒ apply
+cursor-sdk nested dispatch arcs (5867-class dogfood) ⇒ apply
+blocked on a human/cursor fact ⇒ skill § Blocked → ask ladder (observe → cursor → Cowork Ask/push); ¬ silent stop
+life missing a code-seat tool (`manage`, reload, …) ⇒ commission cursor via ulg-code `team_dispatch` (`seat=cursor-sdk`, `lane=B`); GIW queue wedged ⇒ `send(to=cursor)` attended IDE (inv 40); ¬ park on the human
+CSE stream stopped ∨ mid-mission idle ⇒ this rule (inv 30) ∧ `claude-ai-cdp-navigation` (poller retain)
 
-¬ load for IDE cursor lead orchestration (`lean-context-dispatch-first` + `operator-posture` instead).
-IDE warm follow-up into live CSE: `claude-ai-cdp-navigation` § Warm follow-up (CDP into chat; ¬ bus-only + push).
+¬ load for IDE cursor lead orchestration ⇒ `lean-context-dispatch-first` + `operator-posture`
+IDE warm follow-up into live CSE ⇒ `claude-ai-cdp-navigation` § Warm follow-up (CDP into chat; ¬ bus-only + push)
