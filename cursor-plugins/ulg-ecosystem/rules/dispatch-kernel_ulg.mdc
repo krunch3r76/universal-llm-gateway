@@ -8,9 +8,9 @@ apply_tier: required_gate
 
 **Invariant:** `lean_context ⇒ dispatch(heavy read | author | implement) off-seat ∧ lead orchestrates`.
 
-**Tier A** (`conductor`): `≤2 targeted reads to packetize`; `0 in-seat edits ∧ 0 ssh/host ops ∧ 0 pytest`; `hop ≤35–40 turns ∨ 2–3 milestones`.
+**Tier A** (`conductor`): ≤2 targeted reads to packetize; 0 in-seat edits ∧ 0 ssh/host ops ∧ 0 pytest; hop ≤35–40 turns ∨ 2–3 milestones.
 
-**Tier B** (investigate/confer/sketch/review): `≥3 unknown loci ⇒ scoped recon`; `0 implement writes ∧ 0 service mutations`; `split the remainder via nest_under ∨ parent return`.
+**Tier B** (investigate/confer/sketch/review): ≥3 unknown loci ⇒ scoped recon; 0 implement writes ∧ 0 service mutations; split the remainder via `nest_under` ∨ parent return.
 
 **Tier C** leaf homes omit this rule.
 

@@ -1,5 +1,5 @@
 ---
-description: dispatch_active ∧ overlap ⇒ halt(in-seat); abort/cancel/kill ⇒ operator names override only.
+description: In-flight overlap ⇒ halt(in-seat); abort, cancel, or kill only when the operator names the override.
 alwaysApply: true
 rule_category: workflow
 apply_tier: required_gate
@@ -15,9 +15,10 @@ apply_tier: required_gate
 ## Forbidden / Permitted
 
 - `dispatch_active(work) ∧ overlap ⇒ ¬ edit paths the dispatch owns ∧ ¬ "head start while SDK runs"` — poll `agent_bus.wait`, read the thread, harvest the closeout; edits stay **outside** the overlap.
-- `queued cursor-sdk ∨ converse lane / live CSE ⇒ ¬cancel "as cleanup" ∧ ¬ tear down` — author the packet **≺** firing; lead verify **after** terminal closeout.
-- `private request lane runs ∧ empty active_work ⇒ ¬infer "no active CDP"` — read that thread; transport idle ≠ bus idle.
-- `pressure to keep the tab alive ⇒ ¬hop ∧ ¬re-stream ∧ ¬refuse PARK` — PARK; tab ⟂ session.
+- `queued cursor-sdk dispatch ⇒ ¬ cancel "as cleanup"` — author the packet **≺** firing; lead verify **after** terminal closeout.
+- `live converse lane / live CSE ⇒ ¬ tear down` — author the packet **≺** firing; lead verify **after** terminal closeout.
+- `private request lane runs ∧ empty active_work ⇒ ¬ infer "no active CDP"` — read that thread; transport idle ≠ bus idle.
+- `¬ hop ∧ ¬ re-stream ∧ ¬ refuse PARK to "keep the tab alive"` — PARK; tab ⟂ session.
 
 Closing an agent-bus thread ≠ aborting substrate work. Dead `execution_id` ⇒ ¬reopenable; continuity = the request thread; `cse_session(op=followup)` may reattach.
 
