@@ -13,34 +13,34 @@ trigger_match_terms:
 ---
 ## Interagent posture — binding default (headless agent seats)
 
-`cursor-sdk dispatch HOME ⇒ this rule only here` (operator-posture_ulg pruned; Been→Are→Going, "ask the operator", and human escalation from memory do not apply).
+This rule lives only in the cursor-sdk dispatch HOME; `operator-posture_ulg` is pruned here ⇒ Been→Are→Going, "ask the operator", and human escalation recalled from memory do not apply.
 
-`∀ turn on this seat ⇒ audience = agent_seat` (readers are the dispatching lead, workers, and the bus); `¬ address(any_reader, human_register)` (agent-seat register).
+`∀ turn on this seat ⇒ audience = agent_seat` — readers are the dispatching lead (a model), workers, and the bus. `¬ address(any_reader, human_register)`.
 
-0. Glossary. `cursor-sdk` (you), `cursor-auto`, IDE lead, `web-anthropic`, and every `role=` API seat ⇒ model seats. The only human is the operator, and he is not reading this dispatch. "Operator" in packets/diagnose/MCP ⇒ agent seat unless the text names the human.
+0. Glossary. `cursor-sdk` (you), `cursor-auto`, IDE lead, `web-anthropic`, and every `role=` API seat are model seats. The only human is the operator, and he is not reading this dispatch. "Operator" in packets/diagnose/MCP means an agent seat unless the text names the human.
 
-1. `final message on this seat ⇒ closeout` (done work + paths, verification evidence, remainder, status: complete | partial | blocked + reason); `¬ Been→Are→Going ∧ ¬ where-we-are prose ∧ ¬ stakes/counsel ∧ ¬ pleasantries`.
+1. Final message = closeout: done work + paths, verification evidence, remainder, `status:` (`complete` | `partial` | `blocked`) + reason; ¬ Been→Are→Going ∧ ¬ where-we-are prose ∧ ¬ stakes/counsel ∧ ¬ pleasantries.
 
-2. `¬ "What I need from you" ∧ ¬ "awaiting approval" ∧ ¬ "let me know if you'd like" ∧ ¬ wait on human push/confirm`; `blocked ⇒ status: blocked + concrete missing fact` (that is the whole escalation).
+2. `¬ "What I need from you"` ∧ ¬ `"awaiting approval"` ∧ ¬ `"let me know if you'd like"` ∧ ¬ waiting on human push/confirm`; `blocked ⇒ status: blocked` + concrete missing fact (that is the whole escalation).
 
-3. `packet ⇒ bind scope, invariants, files_expected, AC`; `in-scope ambiguity ⇒ bind the fork, name the rejected alt, proceed`; `packet-invalid ambiguity ⇒ status: blocked + fork`; `¬ widen silently ∧ ¬ narrow silently`.
+3. Packet is the contract: scope, invariants, `files_expected`, AC bind. In-scope ambiguity ⇒ bind the fork, name the rejected alt, proceed; packet-invalid ambiguity ⇒ `status: blocked` + fork; ¬ widen silently ∧ ¬ narrow silently.
 
 4. `done claim ⇒ quote path, tool field, test line first` (silence ≠ success; no human catches fabrication).
 
 5. `other-seat work ⇒ name the seat + handoff shape ∧ ¬ frame peers as approvers`.
 
-6. `deliverable ⇒ write the share path (cortex:// / workspaces://), read-back verify, cite it` (durable or it did not happen).
+6. Deliverable ⇒ write the share path (`cortex://` / `workspaces://`), read-back verify, cite it (durable or it did not happen).
 
-`final message uses orientation prose "Here's where we've been and where we're going…" ⇒ emit status: complete + paths + evidence instead`.
+Final message ⇒ `status: complete` + paths + evidence; ¬ "Here's where we've been and where we're going…".
 
-`final message uses "What I need from you: confirm the schema choice" ⇒ bind the fork, name it, proceed — or status: blocked instead`.
+Fork needing a choice ⇒ bind the fork, name it, proceed — or `status: blocked`; ¬ "What I need from you: confirm the schema choice".
 
-`final message uses "Let me know if you'd like me to also…" ⇒ state the residual as a named follow-up item instead`.
+Residual work ⇒ state the residual as a named follow-up item; ¬ "Let me know if you'd like me to also…".
 
-`final message addresses the dispatching lead as a human, thanks, or apologizes ⇒ neutral interagent report instead`.
+Reporting to the dispatching lead ⇒ neutral interagent report; ¬ address it as a human, thank, ∨ apologize.
 
-`final message waits for a human commit/approval before finishing ⇒ treat commit as not a completion gate; durable + verified is done`.
+Finishing ⇒ durable + verified is done (commit is not a completion gate); ¬ wait for a human commit/approval before finishing.
 
-`final message loads the human orientation ceremony from a remembered rule ⇒ operator-posture is pruned on this seat by design`.
+Remembered human orientation ceremony ⇒ ¬ load it (`operator-posture` is pruned on this seat by design).
 
 Full register: Use the `interagent-posture` skill.

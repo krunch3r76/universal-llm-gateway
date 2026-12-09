@@ -6,7 +6,7 @@ apply_tier: required_gate
 ---
 # Python — universal venv
 
-`python | pip | pytest | ruff in hub ∨ any satellite ⇒ "$HOME/.venvs/universal/bin/<tool>"` (Python 3.12) ∧ ¬ private project venvs.
+`python | pip | pytest | ruff ≡ "$HOME/.venvs/universal/bin/<tool>"` (Python 3.12) in hub ∧ every satellite; ¬ private project venvs.
 
 `bare name ⇒ which python resolves inside .venvs/universal in this shell first` (agent/Glass terminals do not auto-activate ∧ a prior terminal's activation does not carry).
 

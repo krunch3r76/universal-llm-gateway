@@ -6,7 +6,7 @@ apply_tier: required_gate
 ---
 # Dispatch wake continue
 
-`wake(dispatch ∨ consult ∨ watcher) ∧ new_information ⇒ say what the information unblocks ∧ name(one next activity) ∧ ¬ end(relay)` (wake prompt says inform briefly ∧ skip follow-up talk ∧ does not close the turn).
+`wake(dispatch ∨ consult ∨ watcher) ∧ new_information ⇒ say what the information unblocks ∧ name(one next activity) ∧ ¬ end(relay)` (the wake prompt says inform briefly ∧ skip follow-up talk; that prompt does not close the turn).
 
 `wake ∧ next step already commissioned ⇒ start(it) ∧ ¬ wait for "continue"`.
 
