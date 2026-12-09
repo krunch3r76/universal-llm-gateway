@@ -132,6 +132,7 @@ def _node_stale_ok(line: str) -> bool:
 
 
 def test_wake_subject_class_range_and_gate_miss() -> None:
+    """Pin range R and GATE MISS first-word cases for wake_subject_class."""
     assert _R == {h for h in WAKE_DIGEST_SUBJECT_HEADS if " " not in h} | {"UNKNOWN"}
     for value in _R:
         sample = f"{value} x" if value != "UNKNOWN" else "UNKNOWN x"
@@ -144,6 +145,7 @@ def test_wake_subject_class_range_and_gate_miss() -> None:
 
 
 def test_wake_line_head_grammar_and_stale_patterns() -> None:
+    """Produced head= lines match Python and Node stale patterns; AC1 negatives refuse."""
     node = shutil.which("node")
     for value in _R:
         line = wake_line(
@@ -216,6 +218,7 @@ def test_wake_line_head_grammar_and_stale_patterns() -> None:
 
 
 def test_format_wake_digest_golden_literals_unchanged() -> None:
+    """Keep format_wake_digest_line golden literals stable across the AC2 subject table."""
     base = {
         "thread_id": "26940",
         "turn_number": 1,
