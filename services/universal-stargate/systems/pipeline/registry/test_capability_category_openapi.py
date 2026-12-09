@@ -10,6 +10,7 @@ from typing import Any, Generic, TypeVar
 
 import capability_tree.capability_urls as capability_urls
 import pytest
+from admission_common.result_evidence import FLEET_COMPONENT_KEYS, ResultEvidenceResult
 from capability_tree.capability_urls import capability_url
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -43,8 +44,10 @@ _ENCODE_COLLISION_STEP_B = "d1_encode_collision_b_fixture_v1"
 _SEPARATOR_COLLISION_STEP_A = "d1_separator_collision_a_fixture_v1"
 _SEPARATOR_COLLISION_STEP_B = "d1_separator_collision_b_fixture_v1"
 _ROOT_OVER_BASE_STEP = "d1_root_over_base_openapi_fixture_v1"
+_RESULT_EVIDENCE_OPENAPI_STEP = "i5_result_evidence_openapi_fixture_v1"
 
 _OAS_COMPONENT_KEY_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
+_FLEET_COMPONENT_KEY_RE = re.compile(r"^[A-Za-z0-9.-]+$")
 _DEFS_POINTER_TRAP_TEXT = "prose only: #/$defs/TrapModel is not a ref"
 
 
@@ -56,6 +59,17 @@ class _OpenApiFixtureHandler:
     step_type = _FIXTURE_STEP
     args_model = _FixtureArgs
     mutates = "read"
+
+
+class _ResultEvidenceOpenApiMemberResult(ResultEvidenceResult):
+    """Minimal declaring member result model for I5 category OpenAPI tests."""
+
+
+class _ResultEvidenceOpenApiHandler:
+    step_type = _RESULT_EVIDENCE_OPENAPI_STEP
+    args_model = _FixtureArgs
+    mutates = "read"
+    result_model = _ResultEvidenceOpenApiMemberResult
 
 
 class _NestedInner(BaseModel):
@@ -915,3 +929,116 @@ def test_verbatim_empty_category_document_json(tmp_path: Path) -> None:
         },
         sort_keys=True,
     )
+
+
+def test_non_declaring_category_openapi_omits_fleet_keys(tmp_path: Path) -> None:
+    """I5.2 / AC7: fleet keys appear only when a member declares ``result_model``."""
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(domain / "declared.yaml", _declared_yaml("declared-pipe", _FIXTURE_STEP))
+    try:
+        _register(_OpenApiFixtureHandler)
+        registry = _registry(root)
+        doc = build_category_openapi_document(registry.pipelines, "demo", "d")
+        schemas = doc.get("components", {}).get("schemas", {})
+        assert not FLEET_COMPONENT_KEYS.intersection(schemas)
+    finally:
+        _unregister(_FIXTURE_STEP)
+
+
+def test_result_evidence_category_openapi_ac7(tmp_path: Path) -> None:
+    """AC7 / I5: member ``Result``, fleet refs, carve-out, and resolvable document."""
+    member_id = "result-evidence-declared-pipe"
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "declared.yaml",
+        _declared_yaml(member_id, _RESULT_EVIDENCE_OPENAPI_STEP),
+    )
+    _write(domain / "plain.yaml", _declared_yaml("declared-pipe", _FIXTURE_STEP))
+    try:
+        _register(_ResultEvidenceOpenApiHandler)
+        _register(_OpenApiFixtureHandler)
+        registry = _registry(root)
+
+        doc_no_result = build_category_openapi_document(
+            {k: v for k, v in registry.pipelines.items() if k == "declared-pipe"},
+            "demo",
+            "d",
+        )
+        doc_full = build_category_openapi_document(registry.pipelines, "demo", "d")
+
+        assert_document_refs_resolve(doc_full)
+        schemas = doc_full["components"]["schemas"]
+
+        assert FLEET_COMPONENT_KEYS.issubset(schemas)
+        for fleet_key in FLEET_COMPONENT_KEYS:
+            assert _FLEET_COMPONENT_KEY_RE.fullmatch(fleet_key)
+            with pytest.raises(ValueError):
+                openapi_component_key_parts(fleet_key)
+
+        result_key = openapi_component_key(member_id, "Result")
+        assert result_key in schemas
+        evidence_ref = schemas[result_key]["properties"]["evidence"]["$ref"]
+        assert evidence_ref == "#/components/schemas/ResultEvidence"
+
+        prefixed_fleet = openapi_component_key(member_id, "ResultEvidence")
+        assert prefixed_fleet not in schemas
+
+        for key in schemas:
+            if key in FLEET_COMPONENT_KEYS:
+                continue
+            openapi_component_key_parts(key)
+
+        assert json.dumps(doc_no_result, sort_keys=True) == json.dumps(
+            build_category_openapi_document(
+                {k: v for k, v in registry.pipelines.items() if k == "declared-pipe"},
+                "demo",
+                "d",
+            ),
+            sort_keys=True,
+        )
+        assert "ResultEvidence" not in doc_no_result.get("components", {}).get(
+            "schemas", {}
+        )
+    finally:
+        _unregister(_RESULT_EVIDENCE_OPENAPI_STEP)
+        _unregister(_FIXTURE_STEP)
+
+
+def test_reserved_set_first_rejects_non_fleet_non_member_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """I5.4: keys outside fleet reserved set and member encoding fail the build."""
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(
+        domain / "declared.yaml",
+        _declared_yaml("result-evidence-declared-pipe", _RESULT_EVIDENCE_OPENAPI_STEP),
+    )
+    try:
+        _register(_ResultEvidenceOpenApiHandler)
+        registry = _registry(root)
+        import systems.pipeline.registry.handler_declarations as decl_mod
+
+        original = decl_mod._member_result_openapi_components
+
+        def _inject_bad_key(*args: object, **kwargs: object) -> dict[str, Any]:
+            components = original(*args, **kwargs)
+            components["not-a-member-key"] = {"type": "object"}
+            return components
+
+        monkeypatch.setattr(
+            decl_mod, "_member_result_openapi_components", _inject_bad_key
+        )
+        with pytest.raises(CategoryOpenApiBuildError) as exc_info:
+            build_category_openapi_document(registry.pipelines, "demo", "d")
+        assert exc_info.value.code == "category_openapi_build_failed"
+    finally:
+        _unregister(_RESULT_EVIDENCE_OPENAPI_STEP)

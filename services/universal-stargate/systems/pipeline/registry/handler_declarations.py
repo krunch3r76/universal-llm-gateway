@@ -74,6 +74,53 @@ def _fleet_schema_fragment(schema: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in schema.items() if key != "$defs"}
 
 
+def _normalize_schema_ref_token(ref: str) -> str:
+    if ref.startswith(_COMPONENT_REF_PREFIX):
+        return f"#/$defs/{ref.removeprefix(_COMPONENT_REF_PREFIX)}"
+    return ref
+
+
+def _normalize_def_ref_targets_for_compare(node: Any) -> Any:
+    """Rewrite component refs to ``#/$defs/`` so shared vs member defs compare equal."""
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str):
+            return {"$ref": _normalize_schema_ref_token(ref)}
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            if key == "mapping" and isinstance(value, dict):
+                out[key] = {
+                    map_key: (
+                        {"$ref": _normalize_schema_ref_token(item)}
+                        if isinstance(item, str)
+                        and (
+                            item.startswith(_COMPONENT_REF_PREFIX)
+                            or item.startswith("#/$defs/")
+                        )
+                        else _normalize_def_ref_targets_for_compare(item)
+                    )
+                    for map_key, item in value.items()
+                }
+            else:
+                out[key] = _normalize_def_ref_targets_for_compare(value)
+        return out
+    if isinstance(node, list):
+        return [_normalize_def_ref_targets_for_compare(item) for item in node]
+    if isinstance(node, str) and (
+        node.startswith(_COMPONENT_REF_PREFIX) or node.startswith("#/$defs/")
+    ):
+        return _normalize_schema_ref_token(node)
+    return node
+
+
+def _fleet_schema_fragment_for_compare(schema: dict[str, Any]) -> dict[str, Any]:
+    fragment = _fleet_schema_fragment(schema)
+    normalized = _normalize_def_ref_targets_for_compare(fragment)
+    if isinstance(normalized, dict):
+        return normalized
+    return fragment
+
+
 def _fleet_schema_conflict_reason(schema: dict[str, Any]) -> str | None:
     defs = schema.get("$defs")
     if not isinstance(defs, dict):
@@ -85,9 +132,9 @@ def _fleet_schema_conflict_reason(schema: dict[str, Any]) -> str | None:
         if fleet_key not in defs:
             continue
         member_def = defs[fleet_key]
-        if _fleet_schema_fragment(member_def) != _fleet_schema_fragment(
-            shared[fleet_key]
-        ):
+        if _fleet_schema_fragment_for_compare(
+            member_def
+        ) != _fleet_schema_fragment_for_compare(shared[fleet_key]):
             return "result_model_fleet_name_conflict"
     return None
 
@@ -308,6 +355,210 @@ def _rewrite_schema_refs(node: Any, member_id: str) -> Any:
     return node
 
 
+def _rewrite_one_fleet_or_member_ref(
+    ref: str,
+    member_id: str,
+    fleet_carved: frozenset[str],
+) -> str:
+    if ref.startswith(_COMPONENT_REF_PREFIX):
+        model_name = ref[len(_COMPONENT_REF_PREFIX) :]
+    elif ref.startswith("#/$defs/"):
+        model_name = ref.removeprefix("#/$defs/")
+    else:
+        return ref
+    if model_name in fleet_carved:
+        return _COMPONENT_REF_PREFIX + model_name
+    return _COMPONENT_REF_PREFIX + openapi_component_key(member_id, model_name)
+
+
+def _rewrite_result_schema_refs(
+    node: Any,
+    member_id: str,
+    fleet_carved: frozenset[str],
+) -> Any:
+    if isinstance(node, dict):
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            if key == "$ref" and isinstance(value, str):
+                out[key] = _rewrite_one_fleet_or_member_ref(
+                    value, member_id, fleet_carved
+                )
+            elif key == "mapping" and isinstance(value, dict):
+                out[key] = {
+                    map_key: (
+                        _rewrite_one_fleet_or_member_ref(item, member_id, fleet_carved)
+                        if isinstance(item, str)
+                        else item
+                    )
+                    for map_key, item in value.items()
+                }
+            else:
+                out[key] = _rewrite_result_schema_refs(value, member_id, fleet_carved)
+        return out
+    if isinstance(node, list):
+        return [
+            _rewrite_result_schema_refs(item, member_id, fleet_carved) for item in node
+        ]
+    return node
+
+
+def _fleet_carved_def_names(defs: dict[str, Any]) -> frozenset[str]:
+    """``$defs`` fleet keys that match shared schemas and are not member-emitted."""
+    shared = shared_component_schemas()
+    carved: set[str] = set()
+    for name in FLEET_COMPONENT_KEYS:
+        if name not in defs:
+            continue
+        if _fleet_schema_fragment_for_compare(
+            defs[name]
+        ) == _fleet_schema_fragment_for_compare(shared[name]):
+            carved.add(name)
+    return frozenset(carved)
+
+
+def _fleet_def_ref_to_component(ref: str) -> str:
+    if ref.startswith("#/$defs/"):
+        name = ref.removeprefix("#/$defs/")
+        if name in FLEET_COMPONENT_KEYS:
+            return _COMPONENT_REF_PREFIX + name
+    return ref
+
+
+def _schema_ref_target_name(ref: str) -> str | None:
+    if ref.startswith("#/$defs/"):
+        return ref.removeprefix("#/$defs/")
+    if ref.startswith(_COMPONENT_REF_PREFIX):
+        return ref[len(_COMPONENT_REF_PREFIX) :]
+    return None
+
+
+def _inline_json_schema_def(
+    node: Any, defs: dict[str, Any], *, _seen: set[str] | None = None
+) -> Any:
+    """Expand non-fleet ``$ref`` targets for fleet OpenAPI emission."""
+    if _seen is None:
+        _seen = set()
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str):
+            name = _schema_ref_target_name(ref)
+            if name is not None:
+                if name in FLEET_COMPONENT_KEYS:
+                    return {"$ref": _COMPONENT_REF_PREFIX + name}
+                if name in _seen:
+                    raise CategoryOpenApiBuildError(
+                        "category_openapi_build_failed",
+                        f"Cyclic $defs reference while inlining {name!r}",
+                    )
+                target = defs.get(name)
+                if not isinstance(target, dict):
+                    raise CategoryOpenApiBuildError(
+                        "category_openapi_build_failed",
+                        f"Missing $defs target {name!r} for fleet schema emission",
+                    )
+                _seen.add(name)
+                try:
+                    return _inline_json_schema_def(target, defs, _seen=_seen)
+                finally:
+                    _seen.discard(name)
+        out: dict[str, Any] = {}
+        for key, value in node.items():
+            if key == "mapping" and isinstance(value, dict):
+                out[key] = {
+                    map_key: (
+                        _fleet_def_ref_to_component(item)
+                        if isinstance(item, str) and item.startswith("#/$defs/")
+                        else (
+                            _inline_json_schema_def({"$ref": item}, defs, _seen=_seen)
+                            if isinstance(item, str)
+                            and _schema_ref_target_name(item) is not None
+                            else _inline_json_schema_def(item, defs, _seen=_seen)
+                        )
+                    )
+                    for map_key, item in value.items()
+                }
+            else:
+                out[key] = _inline_json_schema_def(value, defs, _seen=_seen)
+        return out
+    if isinstance(node, list):
+        return [_inline_json_schema_def(item, defs, _seen=_seen) for item in node]
+    return node
+
+
+def _fleet_openapi_component_schemas() -> dict[str, Any]:
+    from admission_common.result_evidence import (
+        ObservedFact,
+        ResultEvidence,
+        UnknownFact,
+    )
+
+    fleet_models: dict[str, type[BaseModel]] = {
+        "ObservedFact": ObservedFact,
+        "UnknownFact": UnknownFact,
+        "ResultEvidence": ResultEvidence,
+    }
+    merged_defs: dict[str, Any] = {}
+    fleet_roots: dict[str, dict[str, Any]] = {}
+    for key, model in fleet_models.items():
+        raw = model.model_json_schema(ref_template=_OPENAPI_SCHEMA_REF_TEMPLATE)
+        defs = raw.pop("$defs", None)
+        if isinstance(defs, dict):
+            merged_defs.update(defs)
+        fleet_roots[key] = raw
+
+    return {
+        name: _inline_json_schema_def(fleet_roots[name], merged_defs)
+        for name in sorted(FLEET_COMPONENT_KEYS)
+    }
+
+
+def _validate_component_schema_key(key: str) -> None:
+    """Reserved fleet keys first; decodable keys are member-owned; else fail closed."""
+    if key in FLEET_COMPONENT_KEYS:
+        return
+    try:
+        openapi_component_key_parts(key)
+    except ValueError as exc:
+        raise CategoryOpenApiBuildError(
+            "category_openapi_build_failed",
+            f"Invalid component schema key {key!r}",
+        ) from exc
+
+
+def _merge_component_schema(
+    schemas: dict[str, Any], key: str, value: dict[str, Any]
+) -> None:
+    _validate_component_schema_key(key)
+    if key in schemas and schemas[key] != value:
+        raise CategoryOpenApiBuildError(
+            "category_openapi_build_failed",
+            f"Conflicting component schema for {key!r}",
+        )
+    schemas[key] = value
+
+
+def _member_result_openapi_components(
+    member_id: str, model_cls: type[BaseModel]
+) -> dict[str, Any]:
+    """``components.schemas`` entries for one member ``result_model`` (I5)."""
+    raw = model_cls.model_json_schema(ref_template=_OPENAPI_SCHEMA_REF_TEMPLATE)
+    defs = raw.pop("$defs", None)
+    if not isinstance(defs, dict):
+        defs = {}
+    fleet_carved = _fleet_carved_def_names(defs)
+    components: dict[str, Any] = {}
+    result_key = openapi_component_key(member_id, "Result")
+    components[result_key] = _rewrite_result_schema_refs(raw, member_id, fleet_carved)
+    for model_name, def_schema in defs.items():
+        if model_name in fleet_carved:
+            continue
+        key = openapi_component_key(member_id, model_name)
+        components[key] = _rewrite_result_schema_refs(
+            def_schema, member_id, fleet_carved
+        )
+    return components
+
+
 def _member_prefixed_openapi_schemas(
     member_id: str, model_cls: type[BaseModel]
 ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -371,6 +622,7 @@ def build_category_openapi_document(
     """Build an OpenAPI 3.1 document for one local capability category."""
     paths: dict[str, Any] = {}
     schemas: dict[str, Any] = {}
+    category_declares_result_model = False
     for pipeline_id in sorted(pipelines):
         spec = pipelines[pipeline_id]
         if spec.category != category:
@@ -387,17 +639,30 @@ def build_category_openapi_document(
                 "category_openapi_build_failed",
                 f"Failed to build OpenAPI for member {pipeline_id!r}",
             ) from exc
-        if built is None:
-            continue
-        href, path_item, member_schemas = built
-        paths[href] = path_item
-        for key, value in member_schemas.items():
-            if key in schemas and schemas[key] != value:
-                raise CategoryOpenApiBuildError(
-                    "category_openapi_build_failed",
-                    f"Conflicting component schema for {key!r}",
-                )
-            schemas[key] = value
+        if built is not None:
+            href, path_item, member_schemas = built
+            paths[href] = path_item
+            for key, value in member_schemas.items():
+                _merge_component_schema(schemas, key, value)
+
+        if "result_model" in handler_class.__dict__:
+            result_cls = handler_class.__dict__["result_model"]
+            if isinstance(result_cls, type) and issubclass(result_cls, BaseModel):
+                category_declares_result_model = True
+                try:
+                    result_components = _member_result_openapi_components(
+                        pipeline_id, result_cls
+                    )
+                except Exception as exc:
+                    raise CategoryOpenApiBuildError(
+                        "category_openapi_build_failed",
+                        f"Failed to build result OpenAPI for member {pipeline_id!r}",
+                    ) from exc
+                for key, value in result_components.items():
+                    _merge_component_schema(schemas, key, value)
+    if category_declares_result_model:
+        for key, value in _fleet_openapi_component_schemas().items():
+            _merge_component_schema(schemas, key, value)
     document: dict[str, Any] = {
         "openapi": "3.1.0",
         "info": {
