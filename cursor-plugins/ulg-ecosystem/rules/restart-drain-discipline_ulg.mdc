@@ -1,12 +1,13 @@
 ---
-description: Restart drain — needed restart fires, busy never skips, GIW never forced, landed is not live.
+description: Restart drain — fires when needed; busy never skips ∨ park; GIW never forced; landed ≠ live.
 alwaysApply: true
 rule_category: engineering
 apply_tier: required_gate
 ---
 # Restart drain
 
-**Invariant:** `needed(restart) ⇒ fire(restart)` — busy, in-flight work, a peer's stream, a dirty tree, an open Cowork tab, ∨ "this IDE session" is never a reason to skip ∨ park.
+**Invariant:** `needed(restart) ⇒ fire(restart)` — busy, in-flight work, a peer's stream, a dirty tree, an open Cowork tab, ∨ "this IDE session" is not a reason to skip ∨ park.
+
 `edit(served_path ∨ env_loaded_by_process) ∧ running(process) ⇒ recycle(process)` same turn; `bind_mount ⇏ live`. That recycle ≠ a work-complete claim; `needed(restart)` mid-arc ≠ finishing. Finishing order (land ≺ commit ≺ recycle; ¬ recycle-as-finished while session paths are uncommitted): `presence-discipline` P5.
 
 ## Force ∧ GIW
@@ -17,17 +18,15 @@ apply_tier: required_gate
 
 ## Forbidden / Required
 
-`lifecycle ⇒ manage(action="sync_restart"|"restart"|"stop")`; `pkill` / `kill` / `docker stop` for lifecycle is forbidden.
+`lifecycle ⇒ manage(action="sync_restart"|"restart"|"stop")`; `¬ use pkill / kill / docker stop for lifecycle`.
 
-| Forbidden | Required |
-|---|---|
-| Poll `wait_healthy` in-window while holding the write lease | arm, **exit**, probe later |
-| Claim `live` from a commit, an import, ∨ `status=deferred` | process start after served-file **∧** env mtime, ∨ a live probe |
-| Exact `live@<sha>` when served dirt was loaded | `live` + tree state; `live@<sha>` needs a path-explicit commit **≺** restart |
-| Hold graph stamps ∨ todo close for `live@sha` | close once ACs are met ∧ ordinary `live` is proven (∨ `liveness n/a`) |
+- `holding write lease in-window ∧ in-window wait_healthy ⇒ arm, exit, probe later`; `¬ poll wait_healthy in-window while holding the write lease`.
+- `liveness claim ⇒ process start after served-file ∧ env mtime, ∨ a live probe`; `¬ claim live from a commit, an import, ∨ status=deferred`.
+- `served dirt was loaded ⇒ report live + tree state; live@<sha> needs a path-explicit commit ≺ restart`; `¬ assert exact live@<sha> when served dirt was loaded`.
+- `ACs met ∧ ordinary live proven (∨ liveness n/a) ⇒ stamp graph ∧ close todo`; `¬ hold graph stamps ∨ todo close for live@sha`.
 
 Restart-after-land is the default. The gateway GPU pre-check withholds a gateway stop when the socket is missing ∨ uncheckable (¬ a busy-skip).
 
 ## Stopped Stargate (manage host)
 
-`stopped(down-witness) ⇒ non-forced sync_restart / restart starts ∨ refuses`; never `pending_drain` on probe `ConnectError` (incl. `__context__`). Undetermined `force` still needs `force_reason`. Detail: `runbook:restart-drain`.
+`stopped(down-witness) ⇒ non-forced sync_restart / restart starts ∨ refuses`; `probe ConnectError ⇒ ¬ pending_drain` (incl. `__context__`). Undetermined `force` still needs `force_reason`. Detail: `runbook:restart-drain`.
