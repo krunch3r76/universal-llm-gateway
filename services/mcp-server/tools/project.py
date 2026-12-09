@@ -35,8 +35,10 @@ from universal_logging import get_logger
 from ._durable_write import (
     PreImageMismatchError,
     WriteVerifyError,
+    content_sha256_hex,
     durable_write_text,
     path_flock,
+    run_idempotent_write,
     verify_persisted,
     write_verify_error_dict,
 )
@@ -475,8 +477,10 @@ def register_project_tools(mcp: FastMCP) -> None:
         )
 
     @mcp.tool(title="Move Project File")
-    def move_project_file(path: str, target: str) -> dict[str, str]:
+    def move_project_file(path: str, target: str) -> dict[str, Any]:
         """Move or rename a file in the project directory."""
+        from tools.filesystem._ops_paths import _lock_settle_then
+
         src = _safe_project_path(path)
         dst = _safe_project_path(target)
         if not src.exists():
@@ -485,7 +489,12 @@ def register_project_tools(mcp: FastMCP) -> None:
             return {"error": f"Path is not a file: {path!r}"}
 
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), str(dst))
+        landed = dst / src.name if dst.exists() and dst.is_dir() else dst
+        refusal = _lock_settle_then(
+            [src, landed], lambda: shutil.move(str(src), str(dst))
+        )
+        if refusal is not None:
+            return refusal
         rel_src = str(src.relative_to(_PROJECT_ROOT.resolve()))
         rel_dst = str(dst.relative_to(_PROJECT_ROOT.resolve()))
         logger.info("move_project_file: %s -> %s", rel_src, rel_dst)
@@ -493,7 +502,7 @@ def register_project_tools(mcp: FastMCP) -> None:
         return {"status": "moved", "from": rel_src, "to": rel_dst}
 
     @mcp.tool(title="Copy Project File")
-    def copy_project_file(path: str, target: str) -> dict[str, str]:
+    def copy_project_file(path: str, target: str) -> dict[str, Any]:
         """Copy a file in the project directory.
 
         Creates intermediate directories at the destination automatically.
@@ -507,7 +516,7 @@ def register_project_tools(mcp: FastMCP) -> None:
             {"status": "copied", "from": "<source path>", "to": "<dest path>",
              "read_sha256": "<hex>"}
         """
-        from tools.filesystem._ops_paths import copy_file_verified
+        from tools.filesystem._ops_paths import CopyRefusalError, copy_file_verified
 
         src = _safe_project_path(path)
         dst = _safe_project_path(target)
@@ -516,7 +525,10 @@ def register_project_tools(mcp: FastMCP) -> None:
         if not src.is_file():
             return {"error": f"Path is not a file: {path!r}"}
 
-        dest, digest, _nbytes, _replaced = copy_file_verified(src, dst)
+        try:
+            dest, digest, _nbytes, _replaced = copy_file_verified(src, dst)
+        except CopyRefusalError as exc:
+            return exc.payload
         rel_src = str(src.relative_to(_PROJECT_ROOT.resolve()))
         rel_dst = str(dest.relative_to(_PROJECT_ROOT.resolve()))
         logger.info("copy_project_file: %s -> %s", rel_src, rel_dst)
@@ -529,7 +541,7 @@ def register_project_tools(mcp: FastMCP) -> None:
         }
 
     @mcp.tool(title="Delete Project File")
-    def delete_project_file(path: str) -> dict[str, str]:
+    def delete_project_file(path: str) -> dict[str, Any]:
         """Soft-delete a project file by moving it to the cortex trash/ directory.
 
         Uses the same trash location and collision-resolution logic as cortex
@@ -551,9 +563,15 @@ def register_project_tools(mcp: FastMCP) -> None:
                 "error": f"Path is not a file (directories not supported): {path!r}"
             }
 
+        from tools.filesystem._ops_paths import _lock_settle_then
+
         dest = trash_destination(path)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), str(dest))
+        refusal = _lock_settle_then(
+            [src, dest], lambda: shutil.move(str(src), str(dest))
+        )
+        if refusal is not None:
+            return refusal
         trash_rel = str(dest.relative_to(SANDBOX_ROOT))
         logger.info("delete_project_file: trashed %s → %s", src, dest)
         record(
@@ -958,6 +976,7 @@ def register_project_tools(mcp: FastMCP) -> None:
         force: bool = False,
         stage: bool = False,
         confirm: str = "",
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Write or create a file in the project directory.
 
@@ -985,6 +1004,49 @@ def register_project_tools(mcp: FastMCP) -> None:
         if _is_binary(target):
             return {"error": f"Binary file type {suffix!r} cannot be written"}
 
+        content_digest = content_sha256_hex(content)
+        rel_for_idem = path.lstrip("/")
+
+        def _perform_write() -> dict[str, Any]:
+            return _write_project_file_body(
+                path=path,
+                content=content,
+                force=force,
+                stage=stage,
+                confirm=confirm,
+                target=target,
+            )
+
+        def _replay_project(replay: dict[str, Any]) -> dict[str, Any]:
+            rel = workspaces_relative(target, _PROJECT_ROOT.resolve())
+            return {
+                "status": "written",
+                "path": rel,
+                "uri": workspaces_share_uri(target, _PROJECT_ROOT.resolve()),
+                "written_sha256": replay["written_sha256"],
+                "idempotent_replay": True,
+            }
+
+        if idempotency_key:
+            return run_idempotent_write(
+                idempotency_key=idempotency_key,
+                sandbox="workspaces",
+                rel_path=rel_for_idem,
+                content_sha256=content_digest,
+                perform=_perform_write,
+                replay_result=_replay_project,
+            )
+        return _perform_write()
+
+    def _write_project_file_body(
+        *,
+        path: str,
+        content: str,
+        force: bool,
+        stage: bool,
+        confirm: str,
+        target: Path,
+    ) -> dict[str, Any]:
         with path_flock(target):
             prior_sha = None
             if target.is_file():

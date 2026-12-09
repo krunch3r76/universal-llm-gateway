@@ -499,14 +499,23 @@ def insert_turn(
             and idem_placeholder_inserted
             and not idem_replay_landed
         ):
-            from .send_idempotency import finalize_send_idempotency_claim
+            from .send_idempotency import (
+                finalize_send_idempotency_claim,
+                turn_row_by_id,
+            )
 
             existing_turn_id = int(early_existing[0])
+            existing_row = turn_row_by_id(conn, existing_turn_id)
+            finalize_body = (
+                str(existing_row.get("body") or "")
+                if existing_row is not None
+                else body
+            )
             finalize_send_idempotency_claim(
                 conn,
                 idempotency_key=send_idempotency_key,
                 turn_id=existing_turn_id,
-                body=body,
+                body=finalize_body,
             )
 
     if early_existing is not None:

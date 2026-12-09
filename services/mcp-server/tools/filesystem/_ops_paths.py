@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import shutil
+from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +14,7 @@ from mcp_events import record
 from tools._durable_write import (
     PreImageMismatchError,
     SourceDigestMismatchError,
+    _settle_pending_for_dest,
     durable_copy_file,
     path_flock,
 )
@@ -150,43 +153,80 @@ def copy_file_verified(
 
     use_cortex_gate = _under_cortex_sandbox(dest)
     pre_image = sha256_hex_of_file(dest) if dest.is_file() else None
-    if use_cortex_gate:
-        with path_write_lock(dest):
-            with path_flock(dest):
-                refusal = _cortex_copy_authority_refusal(
-                    dest_rel,
-                    dest,
-                    source_digest=source_digest,
-                    if_absent=if_absent,
-                    expected_sha256=expected_sha256,
-                )
-                if refusal is not None:
-                    raise CopyRefusalError(refusal)
-                replaced_sha256 = (
-                    retain_before_overwrite(dest) if dest.is_file() else None
-                )
-                expected_pre = (
-                    normalize_sha256_hex(expected_sha256)
-                    if expected_sha256 and dest.is_file()
-                    else None
-                )
-                digest, nbytes = durable_copy_file(
-                    src,
-                    dest,
-                    expected_source_digest=source_digest,
-                    expected_pre_image=expected_pre,
-                    already_locked=True,
-                )
-    else:
-        digest, nbytes = durable_copy_file(
+
+    def _copy_after_settle() -> tuple[str, int, str | None]:
+        refusal = _settle_pending_for_dest(dest, wait=True)
+        if refusal is not None:
+            raise CopyRefusalError(refusal)
+        if use_cortex_gate:
+            authority_refusal = _cortex_copy_authority_refusal(
+                dest_rel,
+                dest,
+                source_digest=source_digest,
+                if_absent=if_absent,
+                expected_sha256=expected_sha256,
+            )
+            if authority_refusal is not None:
+                raise CopyRefusalError(authority_refusal)
+            replaced = retain_before_overwrite(dest) if dest.is_file() else None
+            expected_pre = (
+                normalize_sha256_hex(expected_sha256)
+                if expected_sha256 and dest.is_file()
+                else None
+            )
+            written = durable_copy_file(
+                src,
+                dest,
+                expected_source_digest=source_digest,
+                expected_pre_image=expected_pre,
+                already_locked=True,
+            )
+            return written[0], written[1], replaced
+        written = durable_copy_file(
             src,
             dest,
             expected_source_digest=source_digest,
+            already_locked=True,
         )
-        replaced_sha256 = None
-        if pre_image is not None and dest.is_file():
-            replaced_sha256 = pre_image
+        replaced = pre_image if pre_image is not None and dest.is_file() else None
+        return written[0], written[1], replaced
+
+    if use_cortex_gate:
+        with path_write_lock(dest):
+            with path_flock(dest):
+                digest, nbytes, replaced_sha256 = _copy_after_settle()
+    else:
+        with path_flock(dest):
+            digest, nbytes, replaced_sha256 = _copy_after_settle()
     return dest, digest, nbytes, replaced_sha256
+
+
+def _lock_settle_then(
+    paths: list[Path], mutate: Callable[[], None]
+) -> dict[str, Any] | None:
+    """Settle pending rows, then mutate, while the path locks are held.
+
+    A live owner after the existing claim wait returns the in-flight refusal
+    and does not call ``mutate``. No pending row leaves ``mutate`` unchanged.
+    """
+    unique: list[Path] = []
+    seen: set[str] = set()
+    for path in paths:
+        token = str(path)
+        if token in seen:
+            continue
+        seen.add(token)
+        unique.append(path)
+    unique.sort(key=lambda item: str(item))
+    with ExitStack() as stack:
+        for path in unique:
+            stack.enter_context(path_flock(path))
+        for path in unique:
+            refusal = _settle_pending_for_dest(path, wait=True)
+            if refusal is not None:
+                return refusal
+        mutate()
+    return None
 
 
 class CopyRefusalError(Exception):
@@ -264,7 +304,7 @@ def copy_file_impl(
     )
 
 
-def move_file_impl(source: str, destination: str) -> dict[str, str]:
+def move_file_impl(source: str, destination: str) -> dict[str, Any]:
     """Move or rename a file within the sandbox."""
     reject_template_tokens(destination)
     src = safe_path(source, for_write=False)
@@ -275,7 +315,10 @@ def move_file_impl(source: str, destination: str) -> dict[str, str]:
         raise ValueError(f"Source is not a file: {source!r}")
 
     dst.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(src), str(dst))
+    target = dst / src.name if dst.exists() and dst.is_dir() else dst
+    refusal = _lock_settle_then([src, target], lambda: shutil.move(str(src), str(dst)))
+    if refusal is not None:
+        return refusal
     record("mcp.tool.file.moved", source=source, destination=destination)
     logger.info("move_file: %s → %s", src, dst)
     src_rel = source.lstrip("/")
@@ -287,7 +330,7 @@ def move_file_impl(source: str, destination: str) -> dict[str, str]:
     )
 
 
-def remove_directory_impl(directory: str) -> dict[str, str]:
+def remove_directory_impl(directory: str) -> dict[str, Any]:
     """Remove a directory and all its contents from the sandbox."""
     target = safe_path(directory, for_write=True)
     if not target.exists():
@@ -297,13 +340,23 @@ def remove_directory_impl(directory: str) -> dict[str, str]:
     if target == SANDBOX_ROOT:
         raise ValueError("Cannot remove the sandbox root directory")
 
-    shutil.rmtree(str(target))
+    files = [
+        path
+        for path in target.rglob("*")
+        if path.is_file() and not path.name.startswith(".lock.")
+    ]
+    if files:
+        refusal = _lock_settle_then(files, lambda: shutil.rmtree(str(target)))
+        if refusal is not None:
+            return refusal
+    else:
+        shutil.rmtree(str(target))
     record("mcp.tool.dir.removed", directory=directory)
     logger.info("remove_directory: %s", target)
     return {"status": "removed", "path": str(target)}
 
 
-def delete_file_impl(path: str) -> dict[str, str]:
+def delete_file_impl(path: str) -> dict[str, Any]:
     """Soft-delete a file by moving it to the sandbox trash/ directory."""
     target = safe_path(path, for_write=True)
     if not target.exists():
@@ -319,7 +372,11 @@ def delete_file_impl(path: str) -> dict[str, str]:
 
     dest = trash_destination(path)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(target), str(dest))
+    refusal = _lock_settle_then(
+        [target, dest], lambda: shutil.move(str(target), str(dest))
+    )
+    if refusal is not None:
+        return refusal
     trash_rel = str(dest.relative_to(SANDBOX_ROOT))
     record(
         "mcp.tool.file.trashed",

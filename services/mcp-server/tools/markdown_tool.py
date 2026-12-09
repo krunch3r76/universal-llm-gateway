@@ -65,7 +65,10 @@ from tools.filesystem._write_authority import (
 from ._durable_write import (
     PreImageMismatchError,
     WriteVerifyError,
+    content_sha256_hex,
     durable_rmw_text,
+    lookup_write_by_idempotency_key,
+    run_idempotent_write,
     write_verify_error_dict,
 )
 from ._file_helpers import extract_text_content, is_converted_format
@@ -268,6 +271,42 @@ def _durable_markdown_rmw(
     return None
 
 
+def _classify_write_by_idempotency_key(idempotency_key: str) -> dict[str, Any]:
+    """Classify a prior keyed markdown/filesystem write without reading file bytes."""
+    landed = lookup_write_by_idempotency_key(idempotency_key)
+    if landed is None:
+        return {
+            "error": f"No write is recorded for idempotency_key {idempotency_key!r}",
+            "status_code": 404,
+        }
+    return landed
+
+
+def _replay_landed_key(
+    idempotency_key: str | None,
+    replay_result: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Return a replay when this key already landed, before the file is touched.
+
+    A missing row or a live owner falls through to the existing claim wait.
+    """
+    if not idempotency_key:
+        return None
+    found = lookup_write_by_idempotency_key(idempotency_key)
+    if not isinstance(found, dict) or found.get("error") or found.get("reason"):
+        return None
+    written = found.get("written_sha256")
+    if not isinstance(written, str) or len(written) != 64:
+        return None
+    return replay_result(
+        {
+            "path": found.get("path"),
+            "sandbox": found.get("sandbox"),
+            "written_sha256": written,
+        }
+    )
+
+
 def _refuse_empty_write_section(section: str, op: str) -> dict[str, Any] | None:
     if not (section or "").strip():
         return {
@@ -290,6 +329,7 @@ def _section_write_result(
     *,
     mutation_op: str | None = None,
     warn_on_shrink: bool = False,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     refused = _refuse_empty_write_section(section, mutation_op or signal)
     if refused is not None:
@@ -324,6 +364,19 @@ def _section_write_result(
         _gate_house_rules_post_image(path=path, before_text=text, after_text=updated)
         return updated
 
+    landed = _replay_landed_key(
+        idempotency_key,
+        lambda replay: {
+            "status": status,
+            "path": path,
+            "section": section,
+            "written_sha256": replay["written_sha256"],
+            "idempotent_replay": True,
+        },
+    )
+    if landed is not None:
+        return landed
+
     text, err = _load_text(resolved)
     if err:
         return {"error": err}
@@ -337,60 +390,84 @@ def _section_write_result(
     except SectionError as exc:
         return {"error": str(exc)}
 
-    try:
-        rmw = durable_rmw_text(
-            resolved,
-            _gated_transform,
-            retain_store_root=_retain_root_for_sandbox(sandbox),
+    content_digest = content_sha256_hex(preview)
+
+    def _perform() -> dict[str, Any]:
+        try:
+            rmw = durable_rmw_text(
+                resolved,
+                _gated_transform,
+                retain_store_root=_retain_root_for_sandbox(sandbox),
+            )
+        except HouseRulesSizeRejectedError as exc:
+            return _house_rules_size_error(path, exc)
+        except FileNotFoundError as exc:
+            return {"error": str(exc)}
+        except SectionError as exc:
+            return {"error": str(exc)}
+        except (PreImageMismatchError, WriteVerifyError) as exc:
+            return _rmw_error_payload(path, resolved, exc)
+        except OSError as exc:
+            return {"error": f"Failed to write {resolved}: {exc}"}
+        try:
+            prior_body = md_read_section(rmw.before_text, section)
+        except SectionError:
+            prior_body = ""
+        try:
+            new_body = md_read_section(rmw.after_text, section)
+        except SectionError as exc:
+            return {"error": str(exc)}
+        record(signal, path=path, sandbox=sandbox, section=section)
+        result: dict[str, Any] = {
+            "status": status,
+            "path": path,
+            "section": section,
+            "mutation": section_mutation_summary(prior_body, new_body),
+        }
+        if normalized:
+            result["normalized_heading"] = True
+        if warn_on_shrink and mutation_op:
+            warning = shrink_warning(prior_body, new_body, op=mutation_op)
+            if warning:
+                result["_warning"] = warning
+        if mutation_op == "md_rewrite_section":
+            removed = removed_child_headings(rmw.before_text, rmw.after_text, section)
+            if removed:
+                result["children_removed"] = removed
+                child_warning = (
+                    f"{mutation_op} dropped child headings {removed}; "
+                    "the stored section span includes child headings."
+                )
+                prior_warning = result.get("_warning")
+                result["_warning"] = (
+                    f"{prior_warning} {child_warning}"
+                    if prior_warning
+                    else child_warning
+                )
+        if rotation_meta:
+            result.update(rotation_meta)
+        result["written_sha256"] = rmw.written_sha256
+        return result
+
+    def _replay_section(replay: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "status": status,
+            "path": path,
+            "section": section,
+            "written_sha256": replay["written_sha256"],
+            "idempotent_replay": True,
+        }
+
+    if idempotency_key:
+        return run_idempotent_write(
+            idempotency_key=idempotency_key,
+            sandbox=sandbox,
+            rel_path=path,
+            content_sha256=content_digest,
+            perform=_perform,
+            replay_result=_replay_section,
         )
-    except HouseRulesSizeRejectedError as exc:
-        return _house_rules_size_error(path, exc)
-    except FileNotFoundError as exc:
-        return {"error": str(exc)}
-    except SectionError as exc:
-        return {"error": str(exc)}
-    except (PreImageMismatchError, WriteVerifyError) as exc:
-        return _rmw_error_payload(path, resolved, exc)
-    except OSError as exc:
-        return {"error": f"Failed to write {resolved}: {exc}"}
-    try:
-        prior_body = md_read_section(rmw.before_text, section)
-    except SectionError:
-        # insert_section at end — summary *section* is the new heading (no prior body).
-        prior_body = ""
-    try:
-        new_body = md_read_section(rmw.after_text, section)
-    except SectionError as exc:
-        return {"error": str(exc)}
-    record(signal, path=path, sandbox=sandbox, section=section)
-    result: dict[str, Any] = {
-        "status": status,
-        "path": path,
-        "section": section,
-        "mutation": section_mutation_summary(prior_body, new_body),
-    }
-    if normalized:
-        result["normalized_heading"] = True
-    if warn_on_shrink and mutation_op:
-        warning = shrink_warning(prior_body, new_body, op=mutation_op)
-        if warning:
-            result["_warning"] = warning
-    if mutation_op == "md_rewrite_section":
-        removed = removed_child_headings(rmw.before_text, rmw.after_text, section)
-        if removed:
-            result["children_removed"] = removed
-            child_warning = (
-                f"{mutation_op} dropped child headings {removed}; "
-                "the stored section span includes child headings."
-            )
-            prior_warning = result.get("_warning")
-            result["_warning"] = (
-                f"{prior_warning} {child_warning}" if prior_warning else child_warning
-            )
-    if rotation_meta:
-        result.update(rotation_meta)
-    result["written_sha256"] = rmw.written_sha256
-    return result
+    return _perform()
 
 
 def _section_patch_result(
@@ -402,6 +479,7 @@ def _section_patch_result(
     content: str,
     *,
     all_occurrences: bool = False,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """Patch target substring within a section — cannot truncate unmentioned body."""
     refused = _refuse_empty_write_section(section, "replace_section")
@@ -423,6 +501,19 @@ def _section_patch_result(
             ),
             "reason": "md_replace.target_required",
         }
+    landed = _replay_landed_key(
+        idempotency_key,
+        lambda replay: {
+            "status": "replaced",
+            "path": path,
+            "section": section,
+            "patch_mode": True,
+            "written_sha256": replay["written_sha256"],
+            "idempotent_replay": True,
+        },
+    )
+    if landed is not None:
+        return landed
     text, err = _load_text(resolved)
     if err:
         return {"error": err}
@@ -454,51 +545,85 @@ def _section_patch_result(
         return after_text
 
     try:
-        rmw = durable_rmw_text(
-            resolved,
-            _patch_transform,
-            retain_store_root=_retain_root_for_sandbox(sandbox),
-        )
-    except HouseRulesSizeRejectedError as exc:
-        return _house_rules_size_error(path, exc)
-    except FileNotFoundError as exc:
-        return {"error": str(exc)}
-    except SectionError as exc:
-        return {"error": str(exc)}
-    except (PreImageMismatchError, WriteVerifyError) as exc:
-        return _rmw_error_payload(path, resolved, exc)
-    except OSError as exc:
-        return {"error": f"Failed to write {resolved}: {exc}"}
-    try:
-        prior_body = md_read_section(rmw.before_text, section)
-        new_body = md_read_section(rmw.after_text, section)
-        replacements_made = md_patch_section_body(
-            rmw.before_text,
+        preview_text, _ = md_patch_section_body(
+            text,
             section,
             target,
             content,
             all_occurrences=all_occurrences,
-        )[1]
+        )
     except SectionError as exc:
         return {"error": str(exc)}
-    record(
-        "mcp.tool.markdown.section.patched",
-        path=path,
-        sandbox=sandbox,
-        section=section,
-    )
-    result: dict[str, Any] = {
-        "status": "replaced",
-        "path": path,
-        "section": section,
-        "patch_mode": True,
-        "replacements_made": replacements_made,
-        "mutation": section_mutation_summary(prior_body, new_body),
-    }
-    if rotation_meta:
-        result.update(rotation_meta)
-    result["written_sha256"] = rmw.written_sha256
-    return result
+    content_digest = content_sha256_hex(preview_text)
+
+    def _perform() -> dict[str, Any]:
+        try:
+            rmw = durable_rmw_text(
+                resolved,
+                _patch_transform,
+                retain_store_root=_retain_root_for_sandbox(sandbox),
+            )
+        except HouseRulesSizeRejectedError as exc:
+            return _house_rules_size_error(path, exc)
+        except FileNotFoundError as exc:
+            return {"error": str(exc)}
+        except SectionError as exc:
+            return {"error": str(exc)}
+        except (PreImageMismatchError, WriteVerifyError) as exc:
+            return _rmw_error_payload(path, resolved, exc)
+        except OSError as exc:
+            return {"error": f"Failed to write {resolved}: {exc}"}
+        try:
+            prior_body = md_read_section(rmw.before_text, section)
+            new_body = md_read_section(rmw.after_text, section)
+            replacements_made = md_patch_section_body(
+                rmw.before_text,
+                section,
+                target,
+                content,
+                all_occurrences=all_occurrences,
+            )[1]
+        except SectionError as exc:
+            return {"error": str(exc)}
+        record(
+            "mcp.tool.markdown.section.patched",
+            path=path,
+            sandbox=sandbox,
+            section=section,
+        )
+        result: dict[str, Any] = {
+            "status": "replaced",
+            "path": path,
+            "section": section,
+            "patch_mode": True,
+            "replacements_made": replacements_made,
+            "mutation": section_mutation_summary(prior_body, new_body),
+        }
+        if rotation_meta:
+            result.update(rotation_meta)
+        result["written_sha256"] = rmw.written_sha256
+        return result
+
+    def _replay_patch(replay: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "status": "replaced",
+            "path": path,
+            "section": section,
+            "patch_mode": True,
+            "written_sha256": replay["written_sha256"],
+            "idempotent_replay": True,
+        }
+
+    if idempotency_key:
+        return run_idempotent_write(
+            idempotency_key=idempotency_key,
+            sandbox=sandbox,
+            rel_path=path,
+            content_sha256=content_digest,
+            perform=_perform,
+            replay_result=_replay_patch,
+        )
+    return _perform()
 
 
 def _section_delete_result(
@@ -506,6 +631,8 @@ def _section_delete_result(
     path: str,
     sandbox: str,
     section: str,
+    *,
+    idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     refused = _refuse_empty_write_section(section, "delete_section")
     if refused is not None:
@@ -530,43 +657,86 @@ def _section_delete_result(
         _gate_house_rules_post_image(path=path, before_text=text, after_text=updated)
         return updated
 
-    try:
-        rmw = durable_rmw_text(
-            resolved,
-            _delete_transform,
-            retain_store_root=_retain_root_for_sandbox(sandbox),
-        )
-    except HouseRulesSizeRejectedError as exc:
-        return _house_rules_size_error(path, exc)
-    except FileNotFoundError as exc:
-        return {"error": str(exc)}
-    except SectionError as exc:
-        return {"error": str(exc)}
-    except (PreImageMismatchError, WriteVerifyError) as exc:
-        return _rmw_error_payload(path, resolved, exc)
-    except OSError as exc:
-        return {"error": f"Failed to write {resolved}: {exc}"}
-    try:
-        prior_body = md_read_section(rmw.before_text, section)
-    except SectionError as exc:
-        return {"error": str(exc)}
-    record(
-        "mcp.tool.markdown.section.deleted",
-        path=path,
-        sandbox=sandbox,
-        section=section,
+    landed = _replay_landed_key(
+        idempotency_key,
+        lambda replay: {
+            "status": "deleted",
+            "path": path,
+            "section": section,
+            "written_sha256": replay["written_sha256"],
+            "idempotent_replay": True,
+        },
     )
-    result: dict[str, Any] = {
-        "status": "deleted",
-        "path": path,
-        "section": section,
-        "mutation": delete_mutation_summary(prior_body),
-    }
-    warning = delete_warning(prior_body)
-    if warning:
-        result["_warning"] = warning
-    result["written_sha256"] = rmw.written_sha256
-    return result
+    if landed is not None:
+        return landed
+
+    text, err = _load_text(resolved)
+    if err:
+        return {"error": err}
+    try:
+        preview = md_delete_section(text, section)
+    except SectionError as exc:
+        return {"error": str(exc)}
+    content_digest = content_sha256_hex(preview)
+
+    def _perform() -> dict[str, Any]:
+        try:
+            rmw = durable_rmw_text(
+                resolved,
+                _delete_transform,
+                retain_store_root=_retain_root_for_sandbox(sandbox),
+            )
+        except HouseRulesSizeRejectedError as exc:
+            return _house_rules_size_error(path, exc)
+        except FileNotFoundError as exc:
+            return {"error": str(exc)}
+        except SectionError as exc:
+            return {"error": str(exc)}
+        except (PreImageMismatchError, WriteVerifyError) as exc:
+            return _rmw_error_payload(path, resolved, exc)
+        except OSError as exc:
+            return {"error": f"Failed to write {resolved}: {exc}"}
+        try:
+            prior_body = md_read_section(rmw.before_text, section)
+        except SectionError as exc:
+            return {"error": str(exc)}
+        record(
+            "mcp.tool.markdown.section.deleted",
+            path=path,
+            sandbox=sandbox,
+            section=section,
+        )
+        result: dict[str, Any] = {
+            "status": "deleted",
+            "path": path,
+            "section": section,
+            "mutation": delete_mutation_summary(prior_body),
+        }
+        warning = delete_warning(prior_body)
+        if warning:
+            result["_warning"] = warning
+        result["written_sha256"] = rmw.written_sha256
+        return result
+
+    def _replay_delete(replay: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "status": "deleted",
+            "path": path,
+            "section": section,
+            "written_sha256": replay["written_sha256"],
+            "idempotent_replay": True,
+        }
+
+    if idempotency_key:
+        return run_idempotent_write(
+            idempotency_key=idempotency_key,
+            sandbox=sandbox,
+            rel_path=path,
+            content_sha256=content_digest,
+            perform=_perform,
+            replay_result=_replay_delete,
+        )
+    return _perform()
 
 
 def _pdf_section_op(
@@ -695,6 +865,7 @@ def register_markdown_tools(mcp: FastMCP) -> None:
         chunk_cursor: int | None = None,
         expected_read_sha256: str | dict[str, str] = "",
         workspaces_target_repo: str | None = None,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Section-level markdown: list/read/replace/append/insert/delete/to_dict/from_dict.
 
@@ -723,6 +894,16 @@ def register_markdown_tools(mcp: FastMCP) -> None:
         """
         if not op:
             return {"error": "'op' is required"}
+        if op == "read_section" and idempotency_key:
+            if path:
+                return {
+                    "error": (
+                        "read_section: pass idempotency_key alone, or path with "
+                        "section/sections/export, not both"
+                    ),
+                    "reason": "get_turn_selector_conflict",
+                }
+            return _classify_write_by_idempotency_key(idempotency_key)
         if not path:
             return {"error": "'path' is required"}
         try:
@@ -901,6 +1082,7 @@ def register_markdown_tools(mcp: FastMCP) -> None:
                 target,
                 content,
                 all_occurrences=all_occurrences,
+                idempotency_key=idempotency_key,
             )
         if op == "rewrite_section":
             return _section_write_result(
@@ -913,6 +1095,7 @@ def register_markdown_tools(mcp: FastMCP) -> None:
                 lambda t: md_replace_section(t, section, content),
                 mutation_op="md_rewrite_section",
                 warn_on_shrink=True,
+                idempotency_key=idempotency_key,
             )
         if op == "append_section":
             if not content:
@@ -925,6 +1108,7 @@ def register_markdown_tools(mcp: FastMCP) -> None:
                 "mcp.tool.markdown.section.appended",
                 "appended",
                 lambda t: md_append_section(t, section, content),
+                idempotency_key=idempotency_key,
             )
         if op == "insert_section":
             if not heading:
@@ -939,9 +1123,16 @@ def register_markdown_tools(mcp: FastMCP) -> None:
                 lambda t: md_insert_section(
                     t, heading, level, position, section or None, content
                 ),
+                idempotency_key=idempotency_key,
             )
         if op == "delete_section":
-            return _section_delete_result(resolved, path, sandbox, section)
+            return _section_delete_result(
+                resolved,
+                path,
+                sandbox,
+                section,
+                idempotency_key=idempotency_key,
+            )
         if op == "from_dict":
             # Excluded from the house-rules size gate (ACK 658 gated md_insert
             # only). A from_dict body can exceed 8192 B on *-house-rules.md.

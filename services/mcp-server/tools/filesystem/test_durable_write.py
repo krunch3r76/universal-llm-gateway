@@ -12,7 +12,10 @@ import pytest
 from tools import _durable_write as durable_mod
 from tools._durable_write import (
     WriteVerifyError,
+    content_sha256_hex,
     durable_write_text,
+    lookup_write_by_idempotency_key,
+    run_idempotent_write,
     verify_persisted,
 )
 from tools._hashing import sha256_hex_of_file
@@ -302,6 +305,190 @@ def test_move_copy_reject_template_target_only(
     move_result = ops_paths.move_file_impl(src_rel, dst_rel)
     assert move_result["status"] == "moved"
     assert (sandbox_root / dst_rel).read_text(encoding="utf-8") == "payload\n"
+
+
+def test_keyed_binary_write_replay_single_file(
+    sandbox_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ops_binary, "record", lambda *_args, **_kwargs: None)
+    import base64
+
+    key = "binary-idem-key-abcdef12"
+    payload = base64.b64encode(b"idem-payload").decode("ascii")
+    rel = "bin/idem.dat"
+    first = ops_binary.write_binary_impl(rel, payload, idempotency_key=key)
+    second = ops_binary.write_binary_impl(rel, payload, idempotency_key=key)
+    assert first.get("status") == "written"
+    assert second.get("idempotent_replay") is True
+    assert first["written_sha256"] == second["written_sha256"]
+    assert lookup_write_by_idempotency_key(key) is not None
+
+
+def test_read_idempotency_key_landed_with_digest(
+    sandbox_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ops_binary, "record", lambda *_args, **_kwargs: None)
+    import base64
+
+    key = "lookup-landed-key-abcdef12"
+    raw = b"classify-me"
+    rel = "bin/classify.bin"
+    posted = ops_binary.write_binary_impl(
+        rel,
+        base64.b64encode(raw).decode("ascii"),
+        idempotency_key=key,
+    )
+    _ = posted
+    landed = lookup_write_by_idempotency_key(key)
+    assert landed is not None
+    assert landed["written_sha256"] == content_sha256_hex(raw)
+    assert landed["path"] == rel.lstrip("/")
+
+
+def test_read_idempotency_key_not_landed(
+    sandbox_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ops_binary, "record", lambda *_args, **_kwargs: None)
+    assert lookup_write_by_idempotency_key("never-written-key-abcdef1") is None
+
+
+def test_keyed_write_different_body_replays_first_digest(
+    sandbox_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ops_binary, "record", lambda *_args, **_kwargs: None)
+    import base64
+
+    key = "diff-body-binary-key-ab12"
+    rel = "bin/diff.bin"
+    first = ops_binary.write_binary_impl(
+        rel,
+        base64.b64encode(b"first").decode("ascii"),
+        idempotency_key=key,
+    )
+    second = ops_binary.write_binary_impl(
+        rel,
+        base64.b64encode(b"other").decode("ascii"),
+        idempotency_key=key,
+    )
+    assert second.get("idempotent_replay") is True
+    assert second["written_sha256"] == first["written_sha256"]
+    landed = lookup_write_by_idempotency_key(key)
+    assert landed is not None
+    assert landed["written_sha256"] == content_sha256_hex(b"first")
+
+
+def test_keyed_binary_write_concurrent_single_file(
+    sandbox_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+    import threading
+
+    monkeypatch.setattr(ops_binary, "record", lambda *_args, **_kwargs: None)
+    key = "concurrent-binary-key-ab12"
+    rel = "bin/parallel.bin"
+    payload = base64.b64encode(b"parallel").decode("ascii")
+    digests: list[str] = []
+
+    def once() -> None:
+        out = ops_binary.write_binary_impl(rel, payload, idempotency_key=key)
+        digests.append(str(out.get("written_sha256")))
+
+    t1 = threading.Thread(target=once)
+    t2 = threading.Thread(target=once)
+    t1.start()
+    t2.start()
+    t1.join(timeout=15)
+    t2.join(timeout=15)
+    assert len(set(digests)) == 1
+
+
+def _child_run_idempotent_write_then_exit(
+    sandbox_root: str,
+    sandbox: str,
+    rel_path: str,
+    key: str,
+    body: bytes,
+) -> None:
+    """Child helper: persist file then exit before finalize (simulates kill)."""
+    import os
+
+    from tools.filesystem import _paths as paths
+
+    paths.SANDBOX_ROOT = Path(sandbox_root)
+    dest = paths.SANDBOX_ROOT / rel_path.lstrip("/")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    digest = content_sha256_hex(body)
+
+    def perform() -> dict[str, object]:
+        durable_write_text(dest, body.decode("utf-8"))
+        os._exit(0)
+
+    run_idempotent_write(
+        idempotency_key=key,
+        sandbox=sandbox,
+        rel_path=rel_path,
+        content_sha256=digest,
+        perform=perform,
+    )
+
+
+def test_crash_after_persist_classifies_by_key_not_404(
+    sandbox_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F1: pending row + on-disk effect must classify as landed, not 404."""
+    import multiprocessing as mp
+
+    key = "crash-after-persist-key-ab12"
+    rel = "notes/crash-landed.md"
+    body = b"# note\n\ncrashed-landed\n"
+    digest = content_sha256_hex(body)
+    proc = mp.get_context("spawn").Process(
+        target=_child_run_idempotent_write_then_exit,
+        args=(str(sandbox_root), "cortex", rel, key, body),
+    )
+    proc.start()
+    proc.join(timeout=15)
+    assert proc.exitcode == 0
+    assert (sandbox_root / rel).read_text(encoding="utf-8") == body.decode("utf-8")
+    landed = lookup_write_by_idempotency_key(key)
+    assert landed is not None, "must not treat landed file as not-landed (404)"
+    assert landed["written_sha256"] == digest
+
+
+def test_same_key_retry_after_crash_never_raises_integrity_error(
+    sandbox_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F2: stale __pending__ row must reconcile on retry, not wedge the key."""
+    import multiprocessing as mp
+
+    monkeypatch.setattr(ops_binary, "record", lambda *_args, **_kwargs: None)
+    key = "crash-retry-key-abcdef12"
+    rel = "notes/crash-retry.md"
+    body = b"retry-body\n"
+    crash = mp.get_context("spawn").Process(
+        target=_child_run_idempotent_write_then_exit,
+        args=(str(sandbox_root), "cortex", rel, key, body),
+    )
+    crash.start()
+    crash.join(timeout=15)
+    assert crash.exitcode == 0
+
+    import base64
+
+    second = ops_binary.write_binary_impl(
+        rel,
+        base64.b64encode(body).decode("ascii"),
+        idempotency_key=key,
+    )
+    assert second.get("idempotent_replay") is True
+    assert lookup_write_by_idempotency_key(key) is not None
 
 
 def test_incidental_braces_with_whitespace_not_rejected(

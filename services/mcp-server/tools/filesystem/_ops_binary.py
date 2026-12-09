@@ -11,7 +11,9 @@ from mcp_events import record
 
 from .._durable_write import (
     WriteVerifyError,
+    content_sha256_hex,
     durable_write_bytes,
+    run_idempotent_write,
     verify_persisted,
     write_verify_error_dict,
 )
@@ -21,7 +23,12 @@ from ._paths import BINARY_MAX_BYTES, path_write_lock, reject_template_tokens, s
 logger = logging.getLogger(__name__)
 
 
-def write_binary_impl(rel_path: str, content_base64: str) -> dict[str, Any]:
+def write_binary_impl(
+    rel_path: str,
+    content_base64: str,
+    *,
+    idempotency_key: str | None = None,
+) -> dict[str, Any]:
     """Decode base64 and write binary bytes to the sandbox atomically.
 
     No extension restrictions — the container sandbox is the security
@@ -45,34 +52,55 @@ def write_binary_impl(rel_path: str, content_base64: str) -> dict[str, Any]:
             f"{BINARY_MAX_BYTES // (1024 * 1024)}MB limit"
         )
 
-    with path_write_lock(dest):
-        replaced_sha256 = retain_before_overwrite(dest)
-        try:
-            written_sha256 = durable_write_bytes(dest, raw)
-            verify_persisted(dest, written_sha256)
-        except WriteVerifyError as exc:
-            return write_verify_error_dict(exc)
+    digest = content_sha256_hex(raw)
 
-    event_payload: dict[str, Any] = {
-        "path": rel_path,
-        "resolved": str(dest),
-        "bytes": len(raw),
-        "binary": True,
-        "written_sha256": written_sha256,
-    }
-    if replaced_sha256 is not None:
-        event_payload["replaced_sha256"] = replaced_sha256
-    record("mcp.tool.file.written", **event_payload)
-    logger.debug("write_binary: wrote %s (%d bytes)", dest, len(raw))
-    result: dict[str, Any] = {
-        "status": "written",
-        "path": str(dest),
-        "bytes": len(raw),
-        "written_sha256": written_sha256,
-    }
-    if replaced_sha256 is not None:
-        result["replaced_sha256"] = replaced_sha256
-    return result
+    def _perform() -> dict[str, Any]:
+        with path_write_lock(dest):
+            replaced_sha256 = retain_before_overwrite(dest)
+            try:
+                written_sha256 = durable_write_bytes(dest, raw)
+                verify_persisted(dest, written_sha256)
+            except WriteVerifyError as exc:
+                return write_verify_error_dict(exc)
+
+        event_payload: dict[str, Any] = {
+            "path": rel_path,
+            "resolved": str(dest),
+            "bytes": len(raw),
+            "binary": True,
+            "written_sha256": written_sha256,
+        }
+        if replaced_sha256 is not None:
+            event_payload["replaced_sha256"] = replaced_sha256
+        record("mcp.tool.file.written", **event_payload)
+        logger.debug("write_binary: wrote %s (%d bytes)", dest, len(raw))
+        result: dict[str, Any] = {
+            "status": "written",
+            "path": str(dest),
+            "bytes": len(raw),
+            "written_sha256": written_sha256,
+        }
+        if replaced_sha256 is not None:
+            result["replaced_sha256"] = replaced_sha256
+        return result
+
+    def _replay_binary(replay: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "status": "written",
+            "path": str(dest),
+            "bytes": len(raw),
+            "written_sha256": replay["written_sha256"],
+            "idempotent_replay": True,
+        }
+
+    return run_idempotent_write(
+        idempotency_key=idempotency_key,
+        sandbox="cortex",
+        rel_path=rel_path,
+        content_sha256=digest,
+        perform=_perform,
+        replay_result=_replay_binary,
+    )
 
 
 def append_binary_impl(rel_path: str, content_base64: str) -> dict[str, Any]:

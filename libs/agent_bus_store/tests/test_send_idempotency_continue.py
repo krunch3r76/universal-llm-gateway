@@ -536,6 +536,42 @@ def test_keyed_cross_thread_replay_on_admitted_thread_unchanged_lifecycle(
         assert lifecycle == "admitted"
 
 
+def test_duplicate_closeout_finalize_records_existing_turn_digest(tmp_path) -> None:
+    """A new key resolved by notice-closeout must store the existing turn's digest."""
+    with _client(tmp_path) as client:
+        thread_id = _open_thread(client)
+        closeout_body = "TYPE: CLOSEOUT\nstatus: complete\n"
+        unkeyed = client.post(
+            "/threads/send",
+            json={
+                "thread": thread_id,
+                "from": "cursor-sdk",
+                "to": "all",
+                "subject": _SDK_CLOSEOUT_SUBJECT,
+                "body": closeout_body,
+            },
+        )
+        assert unkeyed.status_code == 201, unkeyed.text
+        key = "closeout-dedupe-digest-key-ab12"
+        keyed = client.post(
+            "/threads/send",
+            json={
+                "thread": thread_id,
+                "from": "cursor-sdk",
+                "to": "all",
+                "subject": _SDK_CLOSEOUT_SUBJECT,
+                "body": "TYPE: CLOSEOUT\nstatus: complete\nDIFFERENT\n",
+                "idempotency_key": key,
+            },
+        )
+        assert keyed.status_code == 200, keyed.text
+        assert keyed.json().get("idempotent_replay") is True
+        read = client.get("/turns/by-number", params={"idempotency_key": key})
+        assert read.status_code == 200, read.text
+        assert read.json()["turn"]["body"] == closeout_body
+        assert read.json()["data"]["body_sha256"] == body_sha256(closeout_body)
+
+
 def test_cross_thread_key_replay_names_turn_thread(tmp_path) -> None:
     """Replay for a mint key must describe the turn's thread, not the request thread (F4)."""
     with _client(tmp_path) as client:
