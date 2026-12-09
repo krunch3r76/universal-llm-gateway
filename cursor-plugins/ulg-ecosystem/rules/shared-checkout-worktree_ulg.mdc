@@ -6,10 +6,9 @@ apply_tier: required_gate
 ---
 # Shared checkout · clean worktree
 
-`shared_attended_checkout ⇒ branch ∈ {master, current_unchanged}` · `needs(feature_branch ∨ review_branch ∨ land_isolate) ⇒ git worktree add (clean)` · `¬git checkout(other_branch) on the shared tree` · `origin = backup/mirror only` · `sole_maintainer_local ⇒ ¬push ∧ ¬pr` unless the operator names push / PR / publish · review close = local `@sha` + `git diff --stat <base>..HEAD` · `forward_only ⇒ ¬move(shared_branch, backward)`
+`shared_attended_checkout ⇒ branch ∈ {master, current_unchanged}` · `needs(feature_branch ∨ review_branch ∨ land_isolate) ⇒ worktree add clean` · `¬git checkout(other_branch) on shared tree` · `origin = backup/mirror only` · `sole_maintainer_local ∨ "submit for review" ⇒ local `@sha` + diffstat (land when told); ¬push ∧ ¬pr ∧ ¬ `git push` ∧ ¬ `gh pr create` unless operator names push/PR/publish` · `forward_only ⇒ ¬move(shared_branch, backward)`
 
-switching the shared tip for side work ⇒ steals it from peer WIP; ¬ stash to free the tip ⇒ worktree; overlap with incoming lane ⇒ fold per § Land below ≺ merge
-`"submit for review"` ⇒ local `@sha` + diffstat (land when told); ¬ `git push` ∧ ¬ `gh pr create`
+side-work switch ⇒ steals WIP; ¬ stash for tip ⇒ worktree; lane overlap ⇒ fold per § Land ≺ merge
 
 ## Repository authority
 
@@ -20,9 +19,9 @@ switching the shared tip for side work ⇒ steals it from peer WIP; ¬ stash to 
 
 ## Detents
 
-tip already ≠ `master` ⇒ ¬ force-switch mid-turn unless named; ¬ switch further for new side work — worktree from the start-point
-trivial same-tip edit on current shared branch ⇒ stay; worktree optional
-`lane=B` ⇒ substrate worktrees suffice; ¬ move the shared IDE checkout
+tip ≠ `master` ⇒ ¬ force-switch mid-turn unless named; ¬ switch further — worktree from start-point
+trivial same-tip edit on shared branch ⇒ stay; worktree optional
+`lane=B` ⇒ substrate worktrees suffice; ¬ move shared IDE checkout
 
 ## Land (attended)
 
@@ -32,9 +31,9 @@ shared tip clean ⇒
 shared tip stays master → worktree -b land/<slug> → commit → merge into master → remove worktree
 ```
 
-No-PR land ⇒ removes the remote step, ¬ the worktree
+No-PR land ⇒ drops remote step, ¬ worktree
 
-dirty shared tip ∩ incoming lane (`dirty_master`, "refusing merge-out") ⇒
+dirty tip ∩ incoming lane (`dirty_master`, "refusing merge-out") ⇒
 
 ```
 dirty ∩ incoming:
