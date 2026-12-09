@@ -329,3 +329,21 @@ def _maybe_auto_bind_lane_on_send(*, body: TurnSendCreate, thread_id: str) -> No
     """Validate lane fields then bind — for continue path or post-mint new_slug."""
     _validate_lane_bind_pre_mint(body)
     _bind_lane_on_send(body=body, thread_id=thread_id)
+
+
+def honor_continue_send_tags(
+    *,
+    thread_id: str,
+    tags: list[str],
+    enroll_charter_runner: bool,
+) -> None:
+    """Apply non-empty continue-send ``tags`` via ``add_tags`` (additive, gated)."""
+    if not tags:
+        return
+    from ...db import add_tags
+
+    add_tags(
+        thread_id,
+        tags,
+        enroll_charter_runner=enroll_charter_runner,
+    )

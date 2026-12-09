@@ -730,8 +730,15 @@ class TurnSendCreate(BaseModel):
     sidecar_slug: str | None = None
     allow_long_body: bool = False
     summary: str | None = None
-    tags: list[str] = Field(default_factory=list)
-    # Dual-key for reserved enrollment tag on new_slug path (ignored on continue).
+    tags: list[str] = Field(
+        default_factory=list,
+        description=(
+            "On new_slug: initial thread tag set at mint. On continue: additive "
+            "tags via the same add_tags / gate_thread_tags rules as update_thread; "
+            "omit or [] leaves existing tags unchanged."
+        ),
+    )
+    # Dual-key for reserved enrollment tag on new_slug path (also honored on continue when tags include enrollment).
     enroll_charter_runner: bool = False
     lifecycle_state: str | None = None
     after_turn: int | None = None

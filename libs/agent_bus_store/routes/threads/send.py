@@ -37,6 +37,7 @@ from .send_prep import (
     _resolve_send_supersedes,
     _validate_lane_bind_pre_mint,
     apply_maestro_compose_reroute,
+    honor_continue_send_tags,
 )
 from .send_sidecar import _send_with_sidecar
 
@@ -352,6 +353,18 @@ async def send_route(body: TurnSendCreate) -> TurnSendCreated:
         )
         if duplicate is not None:
             return await _continue_idempotent_replay_from_row(duplicate)
+    if body.tags:
+        try:
+            await asyncio.to_thread(
+                honor_continue_send_tags,
+                thread_id=thread_id,
+                tags=body.tags,
+                enroll_charter_runner=body.enroll_charter_runner,
+            )
+        except (EnrollmentTagError, ThreadClassificationError) as exc:
+            _raise_enrollment_denied(exc)
+            raise
+        thread_tags = await asyncio.to_thread(load_thread_tags, thread_id)
     try:
         (
             thread_row,
