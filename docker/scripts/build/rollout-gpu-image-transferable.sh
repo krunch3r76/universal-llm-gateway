@@ -115,14 +115,19 @@ cmd_sync_image() {
 
 _restart_edge_on() {
   local where="$1" # jupiter | io
+  # gpu-edge.yml requires ULG_CODE_VERSION sealed at compose-up (not in node env).
+  local code_version
+  code_version="$(git -C "$REPO_ROOT" rev-parse HEAD)"
   if [[ "$where" == "jupiter" ]]; then
-    ssh -o BatchMode=yes -t "$REMOTE_SSH" bash -s <<'EOS'
+    ssh -o BatchMode=yes -t "$REMOTE_SSH" \
+      env ULG_CODE_VERSION="$code_version" bash -s <<'EOS'
 set -euo pipefail
 cd /mnt/torus/projects/universal-llm-gateway
 set -a
 source "$HOME/.gateway/nodes/jupiter.env"
 set +a
 export COMPOSE_PROJECT_NAME="edge-${NODE_ID}"
+: "${ULG_CODE_VERSION:?ULG_CODE_VERSION must be sealed by caller}"
 docker compose -f docker/compose/gpu-edge.yml up -d --force-recreate
 docker ps --filter "name=^edge-jupiter$" --format '{{.Names}} {{.Status}}'
 EOS
@@ -133,6 +138,7 @@ EOS
     source "$HOME/.gateway/nodes/localhost.env"
     set +a
     export COMPOSE_PROJECT_NAME="edge-${NODE_ID}"
+    export ULG_CODE_VERSION="$code_version"
     docker compose -f docker/compose/gpu-edge.yml up -d --force-recreate
     docker ps --filter "name=^edge-localhost$" --format '{{.Names}} {{.Status}}'
   fi
