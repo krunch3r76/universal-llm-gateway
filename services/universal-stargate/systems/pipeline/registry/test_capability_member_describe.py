@@ -11,6 +11,10 @@ from typing import Any
 
 import capability_tree.capability_urls as capability_urls
 import pytest
+from admission_common.result_evidence import (
+    ResultEvidenceResult,
+    shared_component_schemas,
+)
 from capability_tree.capability_urls import capability_url
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -20,6 +24,7 @@ from systems.pipeline.core.handlers.registry import HandlerRegistry
 from systems.pipeline.registry.capability_source import build_tree
 from systems.pipeline.registry.core import PipelineRegistry
 from systems.pipeline.registry.handler_declarations import (
+    _fleet_schema_conflict_reason,
     declaration_sha256,
     null_declaration_fields,
 )
@@ -149,6 +154,94 @@ class _ListRecursiveRootArgsHandler:
     step_type = "l1_list_recursive_root_args_fixture_v1"
     args_model = _ListRecursiveRootArgs
     mutates = "read"
+
+
+class _ConformingMemberResult(ResultEvidenceResult):
+    """Minimal conforming result_model for registry-load tests."""
+
+
+class _ConformingResultModelHandler:
+    step_type = "l1_conforming_result_model_fixture_v1"
+    args_model = _FixtureArgs
+    mutates = "read"
+    result_model = _ConformingMemberResult
+
+
+class _NotResultBasePayload(BaseModel):
+    ok: bool
+
+
+class _NotResultBaseHandler:
+    step_type = "l1_not_result_base_fixture_v1"
+    args_model = _FixtureArgs
+    mutates = "read"
+    result_model = _NotResultBasePayload  # type: ignore[assignment]
+
+
+class _BadResultSchemaField(BaseModel):
+    f: Callable[[], int] = lambda: 1  # type: ignore[assignment]
+
+
+class _BadResultSchemaModel(ResultEvidenceResult):
+    probe: _BadResultSchemaField
+
+
+class _BadResultSchemaHandler:
+    step_type = "l1_bad_result_schema_fixture_v1"
+    args_model = _FixtureArgs
+    mutates = "read"
+    result_model = _BadResultSchemaModel
+
+
+class _WriteClassResultHandler:
+    step_type = "l1_write_class_result_fixture_v1"
+    args_model = _FixtureArgs
+    mutates = "write"
+    result_model = _ConformingMemberResult
+
+
+class _UndeclaredMutatesResultHandler:
+    step_type = "l1_undeclared_mutates_result_fixture_v1"
+    args_model = _FixtureArgs
+    result_model = _ConformingMemberResult
+
+
+class _NestedResultNameViaInnerClass(ResultEvidenceResult):
+    class Result(BaseModel):  # noqa: N801
+        y: int
+
+    item: Result
+
+
+class _NestedResultNameHandler:
+    step_type = "l1_nested_result_name_fixture_v1"
+    args_model = _FixtureArgs
+    mutates = "read"
+    result_model = _NestedResultNameViaInnerClass
+
+
+def _catalog_skip_detail(registry: PipelineRegistry, pipeline_id: str) -> str:
+    skip = next(
+        row for row in registry.catalog_skips if row["pipeline_id"] == pipeline_id
+    )
+    assert skip["reason"] == "invalid_handler_declaration"
+    return str(skip["detail"])
+
+
+def _legacy_declaration_payload_without_result_model_schema(
+    handler_class: type,
+) -> dict[str, Any]:
+    """Pre-I2 payload shape (no ``result_model_schema`` key)."""
+    from systems.pipeline.registry import handler_declarations as decl_mod
+
+    payload = decl_mod._declaration_payload(handler_class)
+    return {k: v for k, v in payload.items() if k != "result_model_schema"}
+
+
+def _sha256_payload(payload: dict[str, Any]) -> str:
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
 
 
 @pytest.fixture(autouse=True)
@@ -671,6 +764,7 @@ def test_declaration_sha256_uses_args_model_schema_payload_key(
         summary = _member_summary(_registry(root), "declared-pipe")
         payload = {
             "args_model_schema": _FIXTURE_ARGS_SCHEMA_LITERAL,
+            "result_model_schema": None,
             "mutates": "read",
             "end_states": None,
             "next": None,
@@ -732,6 +826,112 @@ def test_declaration_sha256_identical_under_different_link_bases(
         assert second_validate_href.startswith("/alt-root/capabilities")
     finally:
         _unregister(_FIXTURE_STEP)
+
+
+@pytest.mark.parametrize(
+    ("handler", "step_type", "pipeline_id", "expected_detail"),
+    [
+        (
+            _NotResultBaseHandler,
+            "l1_not_result_base_fixture_v1",
+            "not-result-base-pipe",
+            "result_model_not_result_base",
+        ),
+        (
+            _BadResultSchemaHandler,
+            "l1_bad_result_schema_fixture_v1",
+            "bad-result-schema-pipe",
+            "result_model_schema_invalid",
+        ),
+        (
+            _WriteClassResultHandler,
+            "l1_write_class_result_fixture_v1",
+            "write-class-result-pipe",
+            "result_model_requires_read",
+        ),
+        (
+            _UndeclaredMutatesResultHandler,
+            "l1_undeclared_mutates_result_fixture_v1",
+            "undeclared-mutates-result-pipe",
+            "result_model_requires_read",
+        ),
+        (
+            _NestedResultNameHandler,
+            "l1_nested_result_name_fixture_v1",
+            "nested-result-name-pipe",
+            "result_model_nested_result_name",
+        ),
+    ],
+)
+def test_result_model_registry_refusal_reason_codes(
+    tmp_path: Path,
+    handler: type,
+    step_type: str,
+    pipeline_id: str,
+    expected_detail: str,
+) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    _write(domain / "bad.yaml", _declared_yaml(pipeline_id, step_type))
+    try:
+        _register(handler)
+        registry = _registry(root)
+        assert pipeline_id not in registry.pipelines
+        assert _catalog_skip_detail(registry, pipeline_id) == expected_detail
+    finally:
+        _unregister(step_type)
+
+
+def test_result_model_fleet_name_conflict_reason_code() -> None:
+    shared = shared_component_schemas()
+    bad_observed = {
+        key: value for key, value in shared["ObservedFact"].items() if key != "$defs"
+    }
+    bad_observed["properties"] = {"wrong": {"type": "string"}}
+    reason = _fleet_schema_conflict_reason({"$defs": {"ObservedFact": bad_observed}})
+    assert reason == "result_model_fleet_name_conflict"
+
+
+def test_conforming_read_class_result_model_loads(tmp_path: Path) -> None:
+    root = tmp_path / "pipelines"
+    domain = root / "demo"
+    domain.mkdir(parents=True)
+    _write(root / "categories.yaml", "categories:\n  demo:\n    description: d\n")
+    step = "l1_conforming_result_model_fixture_v1"
+    _write(domain / "good.yaml", _declared_yaml("conforming-result-pipe", step))
+    try:
+        _register(_ConformingResultModelHandler)
+        registry = _registry(root)
+        assert "conforming-result-pipe" in registry.pipelines
+        summary = _member_summary(registry, "conforming-result-pipe")
+        assert summary["mutates"] == "read"
+        assert summary["declaration_sha256"] is not None
+        schema = _ConformingMemberResult.model_json_schema()
+        payload = {
+            "args_model_schema": _FixtureArgs.model_json_schema(),
+            "result_model_schema": schema,
+            "mutates": "read",
+            "end_states": None,
+            "next": None,
+            "depends_on_surfaces": None,
+        }
+        assert summary["declaration_sha256"] == _sha256_payload(payload)
+    finally:
+        _unregister("l1_conforming_result_model_fixture_v1")
+
+
+def test_declaration_sha256_moves_when_result_model_schema_key_added() -> None:
+    legacy = _legacy_declaration_payload_without_result_model_schema(
+        _DescribeFixtureHandler
+    )
+    current = {
+        **legacy,
+        "result_model_schema": None,
+    }
+    assert _sha256_payload(legacy) != _sha256_payload(current)
+    assert declaration_sha256(_DescribeFixtureHandler) == _sha256_payload(current)
 
 
 def test_member_get_preserves_legacy_key_values(tmp_path: Path) -> None:

@@ -7,6 +7,11 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
+from admission_common.result_evidence import (
+    FLEET_COMPONENT_KEYS,
+    ResultEvidenceResult,
+    shared_component_schemas,
+)
 from pydantic import BaseModel, ValidationError
 from universal_logging import get_logger
 
@@ -19,6 +24,7 @@ logger = get_logger(__name__)
 
 DECLARATION_ATTR_NAMES: tuple[str, ...] = (
     "args_model",
+    "result_model",
     "mutates",
     "end_states",
     "next",
@@ -63,6 +69,29 @@ def _top_level_schema_type(schema: dict[str, Any]) -> object:
     return None
 
 
+def _fleet_schema_fragment(schema: dict[str, Any]) -> dict[str, Any]:
+    """Compare fleet-owned defs without nested ``$defs`` emission differences."""
+    return {key: value for key, value in schema.items() if key != "$defs"}
+
+
+def _fleet_schema_conflict_reason(schema: dict[str, Any]) -> str | None:
+    defs = schema.get("$defs")
+    if not isinstance(defs, dict):
+        return None
+    if "Result" in defs:
+        return "result_model_nested_result_name"
+    shared = shared_component_schemas()
+    for fleet_key in FLEET_COMPONENT_KEYS:
+        if fleet_key not in defs:
+            continue
+        member_def = defs[fleet_key]
+        if _fleet_schema_fragment(member_def) != _fleet_schema_fragment(
+            shared[fleet_key]
+        ):
+            return "result_model_fleet_name_conflict"
+    return None
+
+
 def invalid_handler_declaration_reason(handler_class: type) -> str | None:
     """Return a stable reason code when a declared attribute has the wrong shape."""
     for name in _declared_on_class(handler_class):
@@ -76,6 +105,20 @@ def invalid_handler_declaration_reason(handler_class: type) -> str | None:
                 return "args_model_schema_invalid"
             if _top_level_schema_type(schema) != "object":
                 return "args_model_schema_not_object"
+        elif name == "result_model":
+            if not isinstance(value, type) or not issubclass(
+                value, ResultEvidenceResult
+            ):
+                return "result_model_not_result_base"
+            try:
+                result_schema = value.model_json_schema()
+            except Exception:
+                return "result_model_schema_invalid"
+            if handler_class.__dict__.get("mutates") != "read":
+                return "result_model_requires_read"
+            fleet_reason = _fleet_schema_conflict_reason(result_schema)
+            if fleet_reason is not None:
+                return fleet_reason
         elif name == "mutates":
             if value not in ("read", "write"):
                 return "mutates_invalid"
@@ -113,6 +156,13 @@ def _args_model_schema(handler_class: type) -> dict[str, Any] | None:
     if "args_model" not in handler_class.__dict__:
         return None
     model_cls = handler_class.__dict__["args_model"]
+    return model_cls.model_json_schema()
+
+
+def _result_model_schema(handler_class: type) -> dict[str, Any] | None:
+    if "result_model" not in handler_class.__dict__:
+        return None
+    model_cls = handler_class.__dict__["result_model"]
     return model_cls.model_json_schema()
 
 
@@ -283,6 +333,7 @@ def build_category_openapi_document(
 def _declaration_payload(handler_class: type) -> dict[str, Any]:
     return {
         "args_model_schema": _args_model_schema(handler_class),
+        "result_model_schema": _result_model_schema(handler_class),
         "mutates": handler_class.__dict__.get("mutates"),
         "end_states": _tuple_field(handler_class, "end_states"),
         "next": _tuple_field(handler_class, "next"),
