@@ -624,6 +624,199 @@ def test_review_attestation_warnings_is_message_projection() -> None:
     assert review_attestation_warnings(spec) == [f.message for f in findings]
 
 
+_DOC_HASH = "a" * 64
+
+
+def _gap4_entity_reader() -> object:
+    class Reader:
+        def entity_get(self, entity_id: str, **kwargs):  # noqa: ANN003
+            return {
+                "id": entity_id,
+                "name": "material todo",
+                "attributes": {
+                    "acceptance_criteria": ["wire admission"],
+                    "files_expected": ["libs/implement_admission/routing.py"],
+                    "content_hash": f"sha256:{_DOC_HASH}",
+                },
+            }
+
+    return Reader()
+
+
+def test_apply_review_attestation_approve_matching_hash_gate_ra_clear() -> None:
+    from implement_admission.normalize import normalize
+    from implement_admission.review_attestation_apply import ReviewEvidence
+
+    body = f"VERDICT: APPROVE read_sha256={_DOC_HASH}\n"
+    evidence = ReviewEvidence(
+        body=body,
+        reviewer_seat_or_family="grok-bot",
+        artifact_uri="cortex://notes/system/threads/verdict.md",
+        reviewed_hash=_DOC_HASH,
+    )
+    spec = normalize(
+        "todo:mat",
+        cortex=_gap4_entity_reader(),
+        author_family="claude-cursor",
+        review_evidence=evidence,
+    )
+    att = spec.provenance.review_attestation
+    assert att is not None
+    assert att.disposition == "pass"
+    assert att.reviewer_family == "grok"
+    assert att.spec_hash == implement_spec_hash(spec)
+    assert att.review_artifact_uri == (
+        f"cortex://notes/system/threads/verdict.md#sha256={_DOC_HASH}"
+    )
+    codes = {f.code for f in review_attestation_findings(spec)}
+    assert ReviewAttestationCode.STALE_REVIEW not in codes
+    assert ReviewAttestationCode.NO_PASSING_REVIEW not in codes
+
+
+def test_apply_review_attestation_approve_commit_head_cross_family_pass() -> None:
+    from implement_admission.normalize import normalize
+    from implement_admission.review_attestation_apply import ReviewEvidence
+
+    head = "9" * 40
+    body = f"VERDICT: APPROVE range={head}..{head} head={head}\n"
+    evidence = ReviewEvidence(
+        body=body,
+        reviewer_seat_or_family="web-anthropic",
+        reviewed_hash=head,
+    )
+    spec = normalize(
+        "todo:mat",
+        cortex=_gap4_entity_reader(),
+        author_family="cursor-sdk",
+        review_evidence=evidence,
+    )
+    att = spec.provenance.review_attestation
+    assert att is not None
+    assert att.disposition == "pass"
+    assert att.reviewer_family == "claude"
+
+
+def test_apply_review_attestation_wrong_hash_stays_missing() -> None:
+    from implement_admission.normalize import normalize
+    from implement_admission.review_attestation_apply import ReviewEvidence
+
+    body = f"VERDICT: APPROVE read_sha256={'c' * 64}\n"
+    evidence = ReviewEvidence(
+        body=body,
+        reviewer_seat_or_family="grok-bot",
+        reviewed_hash=_DOC_HASH,
+    )
+    spec = normalize(
+        "todo:mat",
+        cortex=_gap4_entity_reader(),
+        author_family="claude-cursor",
+        review_evidence=evidence,
+    )
+    att = spec.provenance.review_attestation
+    assert att is not None
+    assert att.disposition == "missing"
+    assert att.spec_hash is None
+    assert att.reviewer_family is None
+
+
+def test_apply_review_attestation_no_evidence_stays_missing() -> None:
+    from implement_admission.normalize import normalize
+
+    spec = normalize(
+        "todo:mat",
+        cortex=_gap4_entity_reader(),
+        author_family="claude-cursor",
+    )
+    att = spec.provenance.review_attestation
+    assert att is not None
+    assert att.disposition == "missing"
+    assert att.spec_hash is None
+
+
+def test_apply_review_attestation_approve_with_changes() -> None:
+    from implement_admission.normalize import normalize
+    from implement_admission.review_attestation_apply import ReviewEvidence
+
+    body = f"VERDICT: APPROVE-WITH-CHANGES read_sha256={_DOC_HASH}\n"
+    evidence = ReviewEvidence(
+        body=body,
+        reviewer_seat_or_family="grok-bot",
+        reviewed_hash=_DOC_HASH,
+    )
+    spec = normalize(
+        "todo:mat",
+        cortex=_gap4_entity_reader(),
+        author_family="claude-cursor",
+        review_evidence=evidence,
+    )
+    assert spec.provenance.review_attestation.disposition == "pass_with_conditions"
+
+
+def test_apply_review_attestation_approved_token_stays_missing() -> None:
+    from implement_admission.normalize import normalize
+    from implement_admission.review_attestation_apply import ReviewEvidence
+
+    body = f"VERDICT: APPROVED read_sha256={_DOC_HASH}\n"
+    evidence = ReviewEvidence(
+        body=body,
+        reviewer_seat_or_family="grok-bot",
+        reviewed_hash=_DOC_HASH,
+    )
+    spec = normalize(
+        "todo:mat",
+        cortex=_gap4_entity_reader(),
+        author_family="claude-cursor",
+        review_evidence=evidence,
+    )
+    assert spec.provenance.review_attestation.disposition == "missing"
+
+
+def test_apply_review_attestation_two_verdict_lines_missing() -> None:
+    from implement_admission.normalize import normalize
+    from implement_admission.review_attestation_apply import ReviewEvidence
+
+    body = (
+        f"VERDICT: APPROVE read_sha256={_DOC_HASH}\n"
+        f"VERDICT: APPROVE read_sha256={_DOC_HASH}\n"
+    )
+    evidence = ReviewEvidence(
+        body=body,
+        reviewer_seat_or_family="grok-bot",
+        reviewed_hash=_DOC_HASH,
+    )
+    spec = normalize(
+        "todo:mat",
+        cortex=_gap4_entity_reader(),
+        author_family="claude-cursor",
+        review_evidence=evidence,
+    )
+    assert spec.provenance.review_attestation.disposition == "missing"
+
+
+def test_apply_review_attestation_same_family_pending() -> None:
+    from implement_admission.normalize import normalize
+    from implement_admission.review_attestation_apply import ReviewEvidence
+
+    body = f"VERDICT: APPROVE read_sha256={_DOC_HASH}\n"
+    evidence = ReviewEvidence(
+        body=body,
+        reviewer_seat_or_family="web-anthropic",
+        reviewed_hash=_DOC_HASH,
+    )
+    spec = normalize(
+        "todo:mat",
+        cortex=_gap4_entity_reader(),
+        author_family="claude-cursor",
+        review_evidence=evidence,
+    )
+    att = spec.provenance.review_attestation
+    assert att.disposition == "pending"
+    assert att.reviewer_family == "claude"
+    assert ReviewAttestationCode.NO_PASSING_REVIEW in {
+        f.code for f in review_attestation_findings(spec)
+    }
+
+
 def test_gate_ra_config_absent_defaults_warn() -> None:
     set_runtime(CloseoutRuntime(dispatch=lambda _tool, _args: {"error": "missing"}))
     clear_gate_state_cache()

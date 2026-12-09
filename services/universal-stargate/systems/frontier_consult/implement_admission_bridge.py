@@ -27,6 +27,7 @@ from implement_admission.preflight import (
     admission_route_contract_payload,
     run_route_preflight,
 )
+from implement_admission.review_attestation_apply import ReviewEvidence
 from implement_admission.source_ref import (
     MATERIALIZE_KIND_CONDUCTOR,
     MATERIALIZE_KIND_SKETCH,
@@ -226,6 +227,7 @@ def verify_both_present_hash(
     enable_dirty_tree_risk: bool = False,
     cwd: str | None = None,
     author_family: str | None = None,
+    review_evidence: ReviewEvidence | None = None,
 ) -> VerifyHashResult:
     """Compare frontmatter implement_spec_hash to normalize(source_ref); return hash.
 
@@ -261,6 +263,7 @@ def verify_both_present_hash(
         workspaces_root=root,
         dirty_tree_risk=dirty_tree_risk,
         author_family=author_family,
+        review_evidence=review_evidence,
     )
     expected = spec.provenance.implement_spec_hash or implement_spec_hash(spec)
     hvh = _headless_vs_human(author_family)
@@ -318,6 +321,7 @@ def resolve_source_ref_to_packet(
     summoning_turn_count: int | None = None,
     rematerialize: Any | None = None,
     conductor_opts: dict[str, Any] | None = None,
+    review_evidence: ReviewEvidence | None = None,
 ) -> BridgeResult:
     """Normalize + materialize source_ref into a workspaces-relative packet path."""
     root = (workspaces_root or _workspaces_root()).resolve()
@@ -446,6 +450,7 @@ def resolve_source_ref_to_packet(
         role=role,
         seat=seat,
         transport=transport,
+        review_evidence=review_evidence,
     )
 
     if spec.readiness.state == ReadinessState.GATED:

@@ -9,6 +9,10 @@ from typing import Any, Protocol
 
 from implement_admission.admission_read import frontmatter_list_value, read_packet
 from implement_admission.deck_resolver import NormalizedDeck, resolve_phase_deck
+from implement_admission.review_attestation_apply import (
+    ReviewEvidence,
+    apply_review_attestation_evidence,
+)
 from implement_admission.routing import (
     classify_risk_tier,
     derive_routing,
@@ -47,6 +51,7 @@ def normalize(
     seat: str | None = None,
     role: str | None = None,
     transport: str = "team_dispatch",
+    review_evidence: ReviewEvidence | None = None,
 ) -> ImplementSpec:
     """Parse, resolve (read-only), derive routing, and return ImplementSpec."""
     ref = parse_source_ref(raw_source_ref)
@@ -92,7 +97,8 @@ def normalize(
             workspaces_root=workspaces_root,
             route_kwargs=route_kwargs,
         )
-    return _stamp_review_attestation(spec, author_family)
+    spec = _stamp_review_attestation(spec, author_family)
+    return apply_review_attestation_evidence(spec, evidence=review_evidence)
 
 
 def _stamp_review_attestation(
