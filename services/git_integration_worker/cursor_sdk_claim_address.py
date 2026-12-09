@@ -12,24 +12,20 @@ _SECRET_KEY_RE = re.compile(
 )
 _ASSERTION_WORK_KEY_RE = re.compile(r"^a:(\d+)$")
 
-_ADDRESS_EXAMPLE_GROK_BOT = (
-    '{"kind":"grok_bot","agent_id":"<uuid>","display":"8"}'
+from work_registry_claim_address_text import (
+    ADDRESS_SHAPE_SUMMARY,
+    CLAIM_ADDRESS_FIELD_DESCRIPTION,
+    _ADDRESS_EXAMPLE_GROK_BOT,
 )
 
-# Served on team_dispatch op=claim (MCP Field) and ADDRESS_UNREACHABLE_SHAPE refusals.
-ADDRESS_SHAPE_SUMMARY = (
-    'Accepted claim address: kind "cursor_sdk" with dispatch_id '
-    "(optional worker_thread, worktree); kind "
-    '"cursor_ide" with gui_host (optional tab, agent_id); kind "cdp" with '
-    "thread_id (optional chat_url, registration_id); kind "
-    '"api_role" with thread_id; kind "grok_bot" with agent_id '
-    "(optional app, display, tab_url, hidden); or cdp_url with target_id; "
-    f"or tab_url alone. Example: {_ADDRESS_EXAMPLE_GROK_BOT}"
-)
-
-CLAIM_ADDRESS_FIELD_DESCRIPTION = (
-    f"{ADDRESS_SHAPE_SUMMARY} Invalid → 422 ADDRESS_UNREACHABLE_SHAPE."
-)
+__all__ = [
+    "ADDRESS_SHAPE_SUMMARY",
+    "AddressValidationError",
+    "CLAIM_ADDRESS_FIELD_DESCRIPTION",
+    "address_for_registry",
+    "display_work_key",
+    "normalize_address",
+]
 
 
 class AddressValidationError(ValueError):
