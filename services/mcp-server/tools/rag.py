@@ -85,15 +85,14 @@ def _attach_rag_search(
     projection: str | None = None,
 ) -> dict[str, Any]:
     """Serve a ``search_id`` poll: the finished envelope, ``in_flight`` again, or
-    an ``error`` envelope when the handle was never issued or has expired."""
+    an ``error`` envelope when the handle cannot be resolved."""
     try:
         ticket = attach_search(search_id)
-    except UnknownSearchError:
+    except UnknownSearchError as exc:
         return {
-            "error": (
-                f"Unknown or expired search_id {search_id!r}; "
-                "re-issue the original search."
-            )
+            "error": exc.error,
+            "search_id": exc.search_id,
+            "status": exc.status,
         }
     wait_budget = resolve_wait_budget_s(_mcp_mount_surface())
     try:
@@ -388,8 +387,10 @@ def register_rag_tools(mcp: FastMCP) -> None:
                 first; on miss, run live rag-search.
             search_id: Poll handle from an earlier ``in_flight`` envelope. When
                 given, every other argument is ignored except ``projection``; the
-                call attaches to that search (result, still ``in_flight``, or
-                ``error`` if the handle is unknown/expired).
+                call attaches to that search (result, still ``in_flight``, or an
+                ``error`` envelope with ``status`` ``unknown`` (issued before a
+                server restart), ``evicted`` (finished here then dropped from the
+                in-process cache), or ``invalid`` (never issued or not a handle)).
             projection: ``full`` (default) returns assembled chunk ``context``;
                 ``compact`` omits full ``context`` and returns a ≤4500-byte JSON
                 envelope with ``context_preview``, ``weak_match``, and
@@ -410,7 +411,9 @@ def register_rag_tools(mcp: FastMCP) -> None:
                             "wait_budget_s", "poll"} — not an error.
             Re-issuing the identical query attaches to the running search
             (``search_key`` / ``_by_key``); a finished result is kept 600 s.
-            On error:   {"error": "<message>", "search_id"?} (+ ``scope_note`` when unscoped)
+            On error:   {"error": "<message>", "search_id", "status"} where ``status`` is
+                        ``unknown``, ``evicted``, or ``invalid`` on a poll miss; other
+                        errors may omit ``status``. (+ ``scope_note`` when unscoped)
         """
         if search_id:
             return _attach_rag_search(search_id, projection=projection)

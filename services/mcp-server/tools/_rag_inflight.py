@@ -39,6 +39,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 import uuid
@@ -70,6 +71,12 @@ POLL_HINT = (
     'rag(op="search", arguments=\'{"search_id": "<search_id>"}\') or re-issue the '
     "identical call; both attach to the running search, neither starts a new one."
 )
+
+_PROCESS_GENERATION = uuid.uuid4().hex[:8]
+_SEARCH_ID_RE = re.compile(r"^rs-([0-9a-f]{8})-([0-9a-f]{12})$")
+_LEGACY_SEARCH_ID_RE = re.compile(r"^rs-([0-9a-f]{12})$")
+_EVICTED_MAX = 512
+_EVICTED_MAX_AGE_S = RESULT_TTL_S + 120.0
 
 
 def resolve_wait_budget_s(surface: str | None = None) -> float:
@@ -105,9 +112,16 @@ class _Entry:
         return _retryable_failure(result)
 
 
+@dataclass
+class _EvictedRecord:
+    failed: bool
+    evicted_at: float
+
+
 _lock = threading.Lock()
 _by_key: dict[str, _Entry] = {}
 _by_id: dict[str, _Entry] = {}
+_evicted: dict[str, _EvictedRecord] = {}
 _slots = threading.Semaphore(MAX_WORKERS)
 
 
@@ -138,7 +152,17 @@ class SearchInFlightError(Exception):
 
 
 class UnknownSearchError(Exception):
-    """Raised by ``attach_search`` when a ``search_id`` is unknown or has expired."""
+    """Raised by ``attach_search`` when a ``search_id`` cannot attach.
+
+    Carries ``status`` and ``error`` for the caller-facing envelope (``unknown``,
+    ``evicted``, or ``invalid``).
+    """
+
+    def __init__(self, search_id: str, *, status: str, error: str):
+        super().__init__(error)
+        self.search_id = search_id
+        self.status = status
+        self.error = error
 
 
 @dataclass
@@ -289,7 +313,7 @@ def admit_search(key: str, start: Callable[[], Any]) -> SearchTicket:
             )
         else:
             entry = _Entry(
-                search_id=f"rs-{uuid.uuid4().hex[:12]}",
+                search_id=f"rs-{_PROCESS_GENERATION}-{uuid.uuid4().hex[:12]}",
                 key=key,
                 future=Future(),
                 admitted_at=now,
@@ -334,7 +358,10 @@ def attach_search(search_id: str) -> SearchTicket:
         _prune_locked(now)
         entry = _by_id.get(search_id)
         if entry is None:
-            raise UnknownSearchError(search_id)
+            miss = _miss_envelope_locked(search_id)
+            raise UnknownSearchError(
+                search_id, status=miss["status"], error=miss["error"]
+            )
         entry.waiters += 1
         cache_hit = entry.future.done() and not entry.failed()
     record(
@@ -364,6 +391,7 @@ def _run(entry: _Entry, start: Callable[[], Any]) -> None:
 
 
 def _prune_locked(now: float) -> None:
+    _prune_evicted_locked(now)
     expired = [
         e
         for e in _by_id.values()
@@ -375,6 +403,81 @@ def _prune_locked(now: float) -> None:
 
 
 def _evict_locked(entry: _Entry) -> None:
+    _record_evicted_locked(entry)
     _by_id.pop(entry.search_id, None)
     if _by_key.get(entry.key) is entry:
         _by_key.pop(entry.key, None)
+
+
+def _record_evicted_locked(entry: _Entry) -> None:
+    if entry.finished_at is None:
+        return
+    _evicted[entry.search_id] = _EvictedRecord(
+        failed=entry.failed(), evicted_at=time.monotonic()
+    )
+    if len(_evicted) > _EVICTED_MAX:
+        oldest = min(_evicted, key=lambda k: _evicted[k].evicted_at)
+        _evicted.pop(oldest, None)
+
+
+def _prune_evicted_locked(now: float) -> None:
+    stale = [
+        sid
+        for sid, rec in _evicted.items()
+        if now - rec.evicted_at > _EVICTED_MAX_AGE_S
+    ]
+    for sid in stale:
+        _evicted.pop(sid, None)
+
+
+def _miss_envelope_locked(search_id: str) -> dict[str, str]:
+    rec = _evicted.get(search_id)
+    if rec is not None:
+        if rec.failed:
+            ttl = int(FAILED_RESULT_TTL_S)
+            detail = "finished with a retryable failure"
+        else:
+            ttl = int(RESULT_TTL_S)
+            detail = "finished successfully"
+        return {
+            "status": "evicted",
+            "error": (
+                f"search_id {search_id!r} {detail} and was evicted after its "
+                f"{ttl} s in-process cache; re-issue the identical query to "
+                "start a new search."
+            ),
+        }
+    gen_match = _SEARCH_ID_RE.match(search_id)
+    if gen_match is not None and gen_match.group(1) != _PROCESS_GENERATION:
+        return {
+            "status": "unknown",
+            "error": (
+                f"search_id {search_id!r}: outcome is unknown after a server "
+                "restart; this handle was issued by an earlier server process. "
+                "Re-issuing the identical query starts a new search."
+            ),
+        }
+    if gen_match is not None and gen_match.group(1) == _PROCESS_GENERATION:
+        return {
+            "status": "invalid",
+            "error": (
+                f"search_id {search_id!r} was never issued by this server "
+                "process (not in the in-flight registry or eviction record)."
+            ),
+        }
+    if _LEGACY_SEARCH_ID_RE.match(search_id) is not None:
+        return {
+            "status": "invalid",
+            "error": (
+                f"search_id {search_id!r} is not a current-process handle "
+                "(legacy format without a process generation marker); treat "
+                "as never issued here."
+            ),
+        }
+    return {
+        "status": "invalid",
+        "error": (
+            f"search_id {search_id!r} was never issued: not a valid "
+            "rag search handle."
+        ),
+    }
