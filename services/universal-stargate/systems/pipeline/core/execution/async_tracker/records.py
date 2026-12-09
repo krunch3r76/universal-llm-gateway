@@ -39,6 +39,9 @@ class PipelineExecutionResult:
     stop: StepStop | None = None
     archive_uri: str | None = None
     tool_errors: list[dict[str, Any]] | None = None
+    # Validated result-evidence dump for declaring members; ``None`` for
+    # undeclared members and pre-validation paths (I3 carrier).
+    data: dict[str, Any] | None = None
 
 
 @dataclass(slots=True, kw_only=True)
@@ -187,6 +190,7 @@ class PipelineExecutionRecord:
                 ),
                 "archive_uri": self.result.archive_uri,
                 "tool_errors": self.result.tool_errors or [],
+                "data": self.result.data,
             }
         error_payload: dict[str, Any] | None = None
         if self.error is not None:

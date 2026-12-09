@@ -150,6 +150,7 @@ class PipelineExecutionTracker:
         stop: StepStop | None = None,
         archive_uri: str | None = None,
         tool_errors: list[dict[str, Any]] | None = None,
+        data: dict[str, Any] | None = None,
     ) -> None:
         """Record success terminal state (idempotent)."""
         lifecycle.complete_execution(
@@ -165,6 +166,7 @@ class PipelineExecutionTracker:
             stop=stop,
             archive_uri=archive_uri,
             tool_errors=tool_errors,
+            data=data,
         )
 
     def fail_execution(

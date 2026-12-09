@@ -51,6 +51,10 @@ class PipelineExecutionOutcome:
     stop: StepStop | None = None
     archive_uri: str | None = None
     tool_errors: list[dict[str, Any]] | None = None
+    # Terminal step structured ``StepOutput.json`` (when dict). Fed to
+    # result-evidence validation in ``execute_async``; not yet copied to
+    # ``PipelineExecutionResult.data`` until a declaring member passes check.
+    terminal_json: dict[str, Any] | None = None
 
 
 def extract_model_entity_id(

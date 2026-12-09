@@ -6,11 +6,17 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from unittest.mock import MagicMock
+
 from systems.pipeline.core.execution.async_tracker import (
     PipelineExecutionRecord,
     PipelineExecutionResult,
     PipelineExecutionTracker,
 )
+from systems.pipeline.core.executor.outcome_assembly import assemble_outcome
+from systems.pipeline.core.executor.prepared import PreparedPipelineExecution
+from systems.pipeline.core.handlers.step_output import StepOutput
+from systems.pipeline.core.schemas import PipelineSpec, StepConfig
 from systems.pipeline.core.execution.async_tracker_delivery.outcome import (
     DeliveryOutcome,
 )
@@ -31,6 +37,23 @@ from systems.pipeline.core.execution.dispatch_journal_transitions import (
 
 def _iso(dt: datetime) -> str:
     return dt.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+# Pre-I3 ``GET /executions`` result object keys (undeclared member baseline).
+_PRE_I3_RESULT_BODY_KEYS = frozenset(
+    {
+        "content",
+        "model",
+        "model_entity_id",
+        "usage",
+        "duration_s",
+        "reasoning",
+        "hints",
+        "stop",
+        "archive_uri",
+        "tool_errors",
+    }
+)
 
 
 def _make_terminal_record(
@@ -55,6 +78,132 @@ def _make_terminal_record(
             reasoning=None,
         ),
     )
+
+
+def test_assemble_outcome_sets_terminal_json_from_output_step() -> None:
+    """``terminal_json`` mirrors the terminal step's ``StepOutput.json`` dict."""
+    pipeline = PipelineSpec(
+        id="carrier-pipe",
+        version="1",
+        type="test",
+        category="test",
+        steps=[StepConfig(id="out", type="select_winner")],
+        output="out",
+    )
+    terminal_json = {"requested": "x", "observed": []}
+    context = MagicMock()
+    context.execution_id = "exec-terminal-json"
+    context.outputs = {
+        "out": StepOutput(raw="answer", json=terminal_json),
+    }
+    dag_executor = MagicMock()
+    dag_executor.execution_order = ["out"]
+    dag_executor.nodes = {}
+    dag_executor.stop = None
+    prepared = PreparedPipelineExecution(
+        pipeline=pipeline,
+        pipeline_context=context,
+        nodes=dag_executor.nodes,
+        steps=pipeline.steps,
+        output_aliases={},
+        text="",
+        execution_id="exec-terminal-json",
+        dag_executor=dag_executor,
+        recorder=MagicMock(),
+    )
+    outcome = assemble_outcome(prepared, 0.5)
+    assert outcome.terminal_json == terminal_json
+
+
+def test_complete_execution_data_kwarg_reaches_to_dict() -> None:
+    """``data`` kwarg on ``complete_execution`` is stored and serialized."""
+    evidence = {
+        "requested": "probe",
+        "observed": [
+            {
+                "source": "unit",
+                "as_of": "2026-01-01T00:00:00Z",
+                "value": "ok",
+            }
+        ],
+    }
+    tracker = PipelineExecutionTracker()
+    tracker.register_execution(
+        execution_id="exec-data",
+        pipeline="frontier-dispatch",
+        started_at="2026-04-19T00:00:00Z",
+    )
+    tracker.complete_execution(
+        "exec-data",
+        content="ok",
+        model="frontier-dispatch",
+        usage=None,
+        duration_s=1.0,
+        data=evidence,
+    )
+    body = tracker.get("exec-data").to_dict()  # type: ignore[union-attr]
+    assert body["result"]["data"] == evidence
+
+
+def test_undeclared_execution_result_body_adds_only_data_null() -> None:
+    """AC5: undeclared success bodies gain only ``result.data: null``."""
+    tracker = PipelineExecutionTracker()
+    tracker.register_execution(
+        execution_id="exec-undeclared",
+        pipeline="frontier-dispatch",
+        started_at="2026-04-19T00:00:00Z",
+    )
+    tracker.complete_execution(
+        "exec-undeclared",
+        content="ok",
+        model="frontier-dispatch",
+        usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        duration_s=0.5,
+    )
+    result_body = tracker.get("exec-undeclared").to_dict()["result"]  # type: ignore[union-attr]
+    assert set(result_body.keys()) == _PRE_I3_RESULT_BODY_KEYS | {"data"}
+    assert result_body["data"] is None
+    for key in _PRE_I3_RESULT_BODY_KEYS:
+        if key == "hints":
+            assert result_body[key] == []
+        elif key == "tool_errors":
+            assert result_body[key] == []
+        elif key in {"stop", "archive_uri", "model_entity_id", "reasoning"}:
+            assert result_body[key] is None
+
+
+@pytest.mark.asyncio
+async def test_journal_round_trip_preserves_result_data(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """Journal write/read keeps ``result.data`` on completed executions."""
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    await initialize_schema()
+
+    evidence = {"requested": "j", "observed": []}
+    completed_at = _iso(datetime.now(UTC))
+    record = PipelineExecutionRecord(
+        execution_id="exec-data-journal",
+        pipeline="frontier-dispatch",
+        status="completed",
+        started_at="2026-04-19T00:00:00Z",
+        started_at_monotonic=0.0,
+        completed_at=completed_at,
+        completed_at_monotonic=1.0,
+        result=PipelineExecutionResult(
+            content="ok",
+            model="openai/gpt-5.4",
+            usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            duration_s=1.0,
+            reasoning=None,
+            data=evidence,
+        ),
+    )
+    await journal_terminal(record)
+
+    fetched = await fetch_terminal("exec-data-journal")
+    assert fetched is not None
+    assert fetched["result"]["data"] == evidence
 
 
 @pytest.mark.asyncio

@@ -162,6 +162,11 @@ def assemble_outcome(
         list(dag_executor.execution_order),
     )
 
+    terminal_out = pipeline_context.outputs.get(pipeline.output)
+    terminal_json: dict[str, Any] | None = None
+    if isinstance(terminal_out, StepOutput) and isinstance(terminal_out.json, dict):
+        terminal_json = terminal_out.json
+
     return PipelineExecutionOutcome(
         execution_id=pipeline_context.execution_id,
         content=final_result,
@@ -186,4 +191,5 @@ def assemble_outcome(
         stop=dag_executor.stop,
         archive_uri=archive_uri,
         tool_errors=tool_errors or None,
+        terminal_json=terminal_json,
     )
