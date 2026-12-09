@@ -673,6 +673,29 @@ def test_apply_review_attestation_approve_matching_hash_gate_ra_clear() -> None:
     assert ReviewAttestationCode.NO_PASSING_REVIEW not in codes
 
 
+def test_apply_review_attestation_approve_commit_head_cross_family_pass() -> None:
+    from implement_admission.normalize import normalize
+    from implement_admission.review_attestation_apply import ReviewEvidence
+
+    head = "9" * 40
+    body = f"VERDICT: APPROVE range={head}..{head} head={head}\n"
+    evidence = ReviewEvidence(
+        body=body,
+        reviewer_seat_or_family="web-anthropic",
+        reviewed_hash=head,
+    )
+    spec = normalize(
+        "todo:mat",
+        cortex=_gap4_entity_reader(),
+        author_family="cursor-sdk",
+        review_evidence=evidence,
+    )
+    att = spec.provenance.review_attestation
+    assert att is not None
+    assert att.disposition == "pass"
+    assert att.reviewer_family == "claude"
+
+
 def test_apply_review_attestation_wrong_hash_stays_missing() -> None:
     from implement_admission.normalize import normalize
     from implement_admission.review_attestation_apply import ReviewEvidence

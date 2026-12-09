@@ -2430,6 +2430,21 @@ def test_gap5_auth_path_second_review_trigger() -> None:
     )
 
 
+def test_gap5_auth_path_trigger_no_false_positive_on_author_substrings() -> None:
+    from systems.frontier_consult.implementation_review_spawn_policy import (
+        auth_path_trigger_observed,
+    )
+
+    assert not auth_path_trigger_observed(
+        packet_text="author_family stays unknown; authoritative runbook",
+        files_expected=["libs/agent_seat/author_family.py"],
+    )
+    assert auth_path_trigger_observed(
+        packet_text="touches auth token refresh",
+        files_expected=None,
+    )
+
+
 def test_gap5_wire_contract_prefix_list_cited() -> None:
     from systems.frontier_consult.implementation_review_spawn_policy import (
         IMPLEMENTATION_REVIEW_WIRE_CONTRACT_PREFIXES,

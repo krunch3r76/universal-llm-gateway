@@ -38,7 +38,9 @@ def _bare_hash(value: str | None) -> str | None:
     token = str(value).strip().lower()
     if token.startswith("sha256:"):
         token = token.removeprefix("sha256:")
-    if len(token) != 64 or any(ch not in "0123456789abcdef" for ch in token):
+    if len(token) not in {40, 64} or any(
+        ch not in "0123456789abcdef" for ch in token
+    ):
         return None
     return token
 
@@ -129,7 +131,7 @@ def apply_review_attestation_evidence(
     if artifact_uri:
         review_uri = f"{artifact_uri}#sha256={matched_hash}"
     else:
-        review_uri = f"#sha256={matched_hash}"
+        review_uri = f"sha256:{matched_hash}"
 
     updated_att = att.model_copy(
         update={

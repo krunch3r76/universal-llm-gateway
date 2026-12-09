@@ -16,6 +16,9 @@ IMPLEMENTATION_REVIEW_WIRE_CONTRACT_PREFIXES: tuple[str, ...] = (
 )
 
 _AUTH_PATH_TOKENS = frozenset({"auth", "credential", "security"})
+_AUTH_TOKEN_RE = re.compile(
+    r"(?i)(?<![0-9a-z])(?:" + "|".join(sorted(_AUTH_PATH_TOKENS)) + r")(?![0-9a-z])"
+)
 _COVERAGE_GAP_MEASUREMENT_RE = re.compile(
     r"(?im)^measurement_owner\s*[:=]",
 )
@@ -33,7 +36,7 @@ def auth_path_trigger_observed(
     files_expected: list[str] | None,
     spec: ImplementSpec | None = None,
 ) -> bool:
-    """Reuse critical-tier auth/credential signals (same tokens as classify_risk_tier)."""
+    """Reuse critical-tier auth/credential signals (classify_risk_tier tokens)."""
     if spec is not None and classify_risk_tier(spec) == "critical":
         haystack = " ".join(
             [
@@ -43,14 +46,12 @@ def auth_path_trigger_observed(
                 " ".join(spec.acceptance.criteria),
             ]
         ).lower()
-        if any(f" {tok} " in f" {haystack} " for tok in _AUTH_PATH_TOKENS):
+        if _AUTH_TOKEN_RE.search(haystack):
             return True
-    text = (packet_text or "").lower()
-    if any(tok in text for tok in _AUTH_PATH_TOKENS):
+    if _AUTH_TOKEN_RE.search(packet_text or ""):
         return True
     for path in files_expected or []:
-        lowered = path.lower()
-        if any(tok in lowered for tok in _AUTH_PATH_TOKENS):
+        if _AUTH_TOKEN_RE.search(path):
             return True
     return False
 
@@ -114,7 +115,7 @@ def should_refuse_second_implementation_review(
     """Refuse when same head already has a verdict and no named trigger fires."""
     if not commit_head or not prior_review_has_harvested_verdict(prior_review_body):
         return False
-    if prior_review_head and prior_review_head.lower() != commit_head.lower():
+    if not prior_review_head or prior_review_head.lower() != commit_head.lower():
         return False
     return not named_second_review_trigger_observed(
         packet_text=packet_text,

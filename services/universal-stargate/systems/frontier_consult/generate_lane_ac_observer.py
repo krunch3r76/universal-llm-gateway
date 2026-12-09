@@ -9,7 +9,9 @@ from typing import Literal
 
 from universal_logging import get_logger
 
-from .implementation_review_spawn_policy import should_refuse_second_implementation_review
+from .implementation_review_spawn_policy import (
+    should_refuse_second_implementation_review,
+)
 from .packet_review_surface import (
     FOOTER_BY_SURFACE,
     NEGATIVE_SPACE_BY_SURFACE,
@@ -162,7 +164,7 @@ def resolve_second_implementation_review_refusal(
     prior_review_body: str | None,
     prior_review_head: str | None,
 ) -> bool:
-    """Return True when a duplicate implementation review at the same head must refuse."""
+    """Return True when a duplicate review at the same head must refuse."""
     return should_refuse_second_implementation_review(
         packet_text=packet_text,
         files_expected=files_expected,
