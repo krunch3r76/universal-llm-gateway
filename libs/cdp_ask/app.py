@@ -36,6 +36,20 @@ from cdp_ask.chat_session_harvest import execute_probe as execute_chat_session_p
 from cdp_ask.chat_session_models import ChatHarvestRequest, ChatPasteRequest
 from cdp_ask.chat_session_observe import execute_observe
 from cdp_ask.chat_session_paste import execute_paste as execute_chat_session_paste
+from cdp_ask.code_project_submit import (
+    CodeProjectPreflightRequest,
+    CodeProjectRecordRequest,
+    CodeProjectSubmitRequest,
+)
+from cdp_ask.code_project_submit import (
+    execute_preflight as execute_code_project_preflight,
+)
+from cdp_ask.code_project_submit import (
+    execute_record as execute_code_project_record,
+)
+from cdp_ask.code_project_submit import (
+    execute_submit as execute_code_project_submit,
+)
 from cdp_ask.cse_session_custody import (
     CustodyListResponse,
     CustodyNotFound,
@@ -749,6 +763,63 @@ def create_app(*, store: ExecutionStore | None = None) -> FastAPI:
             status_code=200, content=result.model_dump(exclude_none=True)
         )
 
+    @app.post("/v1/chat-session/code-project/preflight")
+    async def chat_session_code_project_preflight(request: Request) -> JSONResponse:
+        await asyncio.to_thread(verify_harvest_root)
+        body = await request.json()
+        grant = body.get("grant")
+        if grant not in ("explicit", "operator"):
+            return JSONResponse(
+                status_code=409,
+                content=_chat_session_refuse_body(
+                    "grant_required",
+                    "grant must be explicit or operator",
+                ),
+            )
+        req = CodeProjectPreflightRequest.model_validate(body)
+        result = await execute_code_project_preflight(req)
+        if result.get("code") == "grant_required":
+            return JSONResponse(
+                status_code=409,
+                content=_chat_session_refuse_body(
+                    "grant_required",
+                    str(result.get("reason") or "grant_required"),
+                ),
+            )
+        return JSONResponse(status_code=200, content=result)
+
+    @app.post("/v1/chat-session/code-project/submit")
+    async def chat_session_code_project_submit(request: Request) -> JSONResponse:
+        await asyncio.to_thread(verify_harvest_root)
+        body = await request.json()
+        grant = body.get("grant")
+        if grant not in ("explicit", "operator"):
+            return JSONResponse(
+                status_code=409,
+                content=_chat_session_refuse_body(
+                    "grant_required",
+                    "grant must be explicit or operator",
+                ),
+            )
+        req = CodeProjectSubmitRequest.model_validate(body)
+        result = await execute_code_project_submit(req)
+        if result.get("code") == "grant_required":
+            return JSONResponse(
+                status_code=409,
+                content=_chat_session_refuse_body(
+                    "grant_required",
+                    str(result.get("reason") or "grant_required"),
+                ),
+            )
+        return JSONResponse(status_code=200, content=result)
+
+    @app.post("/v1/chat-session/code-project/record")
+    async def chat_session_code_project_record(
+        req: CodeProjectRecordRequest,
+    ) -> JSONResponse:
+        await asyncio.to_thread(verify_harvest_root)
+        return JSONResponse(status_code=200, content=execute_code_project_record(req))
+
     @app.post("/v1/display-chat/paste")
     async def display_chat_paste(request: Request) -> JSONResponse:
         """Grant-gated operator relay into a Grok Bot sidebar agent."""
@@ -808,7 +879,9 @@ def create_app(*, store: ExecutionStore | None = None) -> FastAPI:
     @app.get("/v1/grok/window-routing")
     async def grok_window_routing() -> JSONResponse:
         """Read-only grok window routing snapshot (one ``load_routing()`` epoch)."""
-        status_code, payload = await asyncio.to_thread(grok_window_routing_http_response)
+        status_code, payload = await asyncio.to_thread(
+            grok_window_routing_http_response
+        )
         return JSONResponse(status_code=status_code, content=payload)
 
     @app.get("/v1/cse-session/custody", response_model=CustodyListResponse)
