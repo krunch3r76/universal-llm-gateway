@@ -575,6 +575,7 @@ class DispatchLinkByExecution(BaseModel):
     pipeline_id: str
     terminal_status: str | None = None
     terminal_at: datetime | None = None
+    linked_at: datetime | None = None
 
 
 class ThreadCreate(BaseModel):

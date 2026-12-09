@@ -41,6 +41,13 @@ async def get_dispatch_link_route(execution_id: str) -> DispatchLinkByExecution:
             detail=f"Dispatch link for execution_id {execution_id!r} not found",
         )
     terminal_at = row.get("terminal_at")
+    linked_raw = row.get("linked_at")
+    linked_at: datetime | None = None
+    if linked_raw is not None:
+        try:
+            linked_at = datetime.fromisoformat(str(linked_raw).replace("Z", "+00:00"))
+        except ValueError:
+            linked_at = None
     return DispatchLinkByExecution(
         thread_id=row["thread_id"],
         pipeline_id=row["pipeline_id"],
@@ -48,6 +55,7 @@ async def get_dispatch_link_route(execution_id: str) -> DispatchLinkByExecution:
         terminal_at=(
             datetime.fromisoformat(terminal_at) if terminal_at is not None else None
         ),
+        linked_at=linked_at,
     )
 
 

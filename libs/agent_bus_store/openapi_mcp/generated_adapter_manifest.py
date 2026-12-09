@@ -7,7 +7,7 @@ Regenerate:
 
 from __future__ import annotations
 
-OPENAPI_SHA256 = "e1debd5df90676beeca5f79b226bca70995920f01a4464264c5e2271fcce153b"
+OPENAPI_SHA256 = "630d50ed560cbecd4b1b654d280a8211eab058cbe961a4d0f1fc9238bb95d53a"
 FACADE_TOOL = "agent-bus"
 SERVED_OPS: dict[str, dict[str, str]] = {
     "branch_associate": {
@@ -162,18 +162,22 @@ SERVED_OPS: dict[str, dict[str, str]] = {
     },
 }
 NON_BINDING_PATH_FINGERPRINTS: dict[str, str] = {
-    "@components": "1eedae93ab669eb6d0eda53f795c47821b94fc833217a7f191a576b4653ae546",
+    "@components": "f8f963934727b7e5f51aef25bd2129885523b823f3f526785a8ab4127cba59bd",
     "@info": "a8986fa23eba4ccbefb9d1d606b05ebcfa8474d790ceb9a8d83b4b3be5c8e983",
     "GET /dispatch-links/{execution_id}": "bec5bf28fc7e55d2aaae6fdd2f4af55a177f74f7030987e27c7bd9d73ebe86a3",
     "GET /endpoint-wake/cursor": "2f6669d44f555a5e11f50ae4a1e39ee8dd234cb433d2173616b8c067d983d2c6",
     "GET /endpoint-wake/recent-deliveries": "125a506cc7f1c10999f68e298f260f9fd2e396f98e6bf00108e5fbfa314c99f2",
     "GET /health": "1863eebbca661a08d0f2f879e48af294a3e3619e30ff42052a2ffdb33010d20c",
     "GET /house-actions": "3755f56f54751408e86380e1ad1de6a97930a066632ec5bfe0f4d598cd75fe08",
+    "GET /lifecycle/hop-precedence": "19fe01c447c82e79d24bd26f58f5fb4fe9272215aed46b184d7b1a3489eb13a1",
     "GET /messages": "dfa9edc6b95121bb35b9ecca22260b564c40e4a8c4c180950101cb75619b0aa5",
     "GET /resume-fences/{fence_id}": "faa8db7e13d971df64761d456de2b49efdfca13983139ff6d363a38e63671603",
+    "GET /seats": "d0b9655270e23accd5f06a14e707a4c146e2a935313afeaf8ad306eb88d90f5b",
+    "GET /seats/drift": "7a0319b2673f62b11ca8aaec07bde359b820255220a713c71a3113e5a3b4dc44",
     "GET /threads/{thread_id}/cse-current": "2f461416fdaf2260253067b60ddd42037cb95af90e91cea3726b23bff64c31d2",
     "GET /threads/{thread_id}/export": "a784f1abaed3c1f6839a38b2da63cff1f70cd335d3a9098fa3f2ebf10d8eb063",
     "GET /threads/{thread_id}/resume-fence": "a6a70dc55e1f45ede9187f1367c4fbb4e1a3db522e0ebae865af59ddb0c14113",
+    "GET /threads/{thread_id}/seat": "2e9a738efd9066910d9774c262d485ed96e0545e639988880371fc3c92ec1b7f",
     "GET /threads/{thread_id}/summary": "417a68f81d68bf2bc3d782fa38b0e437fe498480b1814bebddc34190be955f74",
     "GET /turns/since": "93c587e9bae1612a749ddd982824e1fa1500da5e59554770b207dbec20659924",
     "PATCH /turns/{turn_id}/read": "fbc5092a653a58379b7b1a0317b69f9bdbaf31ff6bba8c539f7445af035e5a3b",
@@ -194,4 +198,5 @@ NON_BINDING_PATH_FINGERPRINTS: dict[str, str] = {
     "POST /threads/{thread_id}/dispatch-terminate": "69e03b187a84e46cbbd0057a9efeae059892b6fcb6ab176bd53322ca37c87da5",
     "POST /threads/{thread_id}/rename": "b324915b8c6a73f4ce1d6baec4d71b6e0ec21e65a7e5fef3f217ad508540353d",
     "POST /threads/{thread_id}/resume-fence/arm": "59cf0c063d4f918c72af8f0ed45ffa6688cba2f84d82400ffa1086e8f7d9842a",
+    "POST /threads/{thread_id}/seat": "555e12a03e8f79137cdbf2f5c764400fbfbe5a08aacd3c89e0af1a1738b548e6",
 }

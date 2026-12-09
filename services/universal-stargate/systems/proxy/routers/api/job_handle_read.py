@@ -28,7 +28,7 @@ _EXECUTION_ID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
 
-HandleKind = Literal["rag", "jobs", "pipeline_async"]
+HandleKind = Literal["rag", "jobs", "pipeline_async", "team_dispatch"]
 HandleState = Literal["running", "done", "failed", "idle", "unknown", "lost"]
 
 _JOBS_RELAY_TIMEOUT = 60.0
@@ -64,7 +64,9 @@ def parse_job_handle(handle: str) -> ParsedHandle | None:
     return None
 
 
-def map_jobs_native_status(native_status: object) -> tuple[HandleState, str | None, str | None]:
+def map_jobs_native_status(
+    native_status: object,
+) -> tuple[HandleState, str | None, str | None]:
     """Map satellite journal ``status`` to F3 ``state`` and optional §1.1 reason."""
     if not isinstance(native_status, str):
         return "unknown", None, "unmapped_native_state"

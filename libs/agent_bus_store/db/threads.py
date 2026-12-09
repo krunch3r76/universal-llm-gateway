@@ -109,8 +109,9 @@ def get_dispatch_link_by_execution_id(
     """Resolve a dispatch link row by execution_id (indexed lookup)."""
     with connect() as conn:
         row = conn.execute(
-            "SELECT thread_id, pipeline_id, terminal_status, terminal_at "
-            "FROM thread_dispatch_links WHERE execution_id = ? LIMIT 1",
+            "SELECT thread_id, pipeline_id, terminal_status, terminal_at, linked_at "
+            "FROM thread_dispatch_links WHERE execution_id = ? "
+            "ORDER BY linked_at ASC, rowid ASC LIMIT 1",
             (execution_id,),
         ).fetchone()
         if row is None:

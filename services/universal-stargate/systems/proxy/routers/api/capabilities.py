@@ -939,9 +939,11 @@ router.add_api_route(
     openapi_extra=x_mcp("read", tool="pipeline", readonly=True),
     tags=["capabilities"],
     description=(
-        "Read a job handle. Jobs 32-hex handles relay to the jobs satellite; "
-        "rag and pipeline_async remain S1 stubs (reason null, state unknown). "
-        "Adapters set a non-null §1.1 reason on any unknown they emit."
+        "Read a job handle. Jobs 32-hex handles relay to the jobs satellite. "
+        "Hyphenated UUID handles consult pipeline tracker, dispatch journal, "
+        "CDP execution authority, and agent-bus dispatch links; rag handles "
+        "remain the S1 stub until S5. Adapters set a non-null §1.1 reason on "
+        "any unknown they emit."
     ),
 )
 

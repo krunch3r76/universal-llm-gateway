@@ -134,6 +134,9 @@ def test_openapi_job_handle_read(tmp_path, monkeypatch: pytest.MonkeyPatch) -> N
     assert xmcp["tool"] == "pipeline"
     assert xmcp["op"] == "read"
     assert xmcp["readonly"] is True
+    desc = op.get("description", "")
+    assert "agent-bus dispatch links" in desc
+    assert "rag handles remain the S1 stub until S5" in desc
 
 
 @pytest.mark.parametrize(

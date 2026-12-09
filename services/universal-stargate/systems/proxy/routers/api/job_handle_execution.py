@@ -1,4 +1,4 @@
-"""Per-store pipeline / CDP observations and partial §5 merge for UUID handles (S3)."""
+"""Per-store pipeline / CDP / bus observations and §5 merge for UUID handles (S4)."""
 
 from __future__ import annotations
 
@@ -6,13 +6,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from agent_bus_store.producer_projection import classify_producer_link
 from claude_bundles.cdp_registry.execution_state import IN_FLIGHT_STATES
+from transport_utils import make_async_client
 from universal_logging import get_logger
 from universal_protocol.status_basis import (
     SOURCE_CDP_ASK_EXECUTION_STORE,
     SOURCE_CDP_REGISTRY_EXECUTION_STATE,
     SOURCE_PIPELINE_DISPATCH_JOURNAL,
     SOURCE_PIPELINE_TRACKER,
+    SOURCE_THREAD_DISPATCH_LINKS,
 )
 
 from systems.pipeline.core.execution.async_tracker import PipelineExecutionRecord
@@ -22,6 +25,7 @@ from ...stargate_core import StargateProxy
 from .execution_authority_read import AuthorityReadResult, read_execution_authority
 from .execution_monitor import tracker_monitor_payload
 from .job_handle_read import (
+    HandleKind,
     HandleState,
     JobHandleReadResponse,
     SourceConsultedRow,
@@ -59,14 +63,17 @@ _STORE_ORDER: tuple[str, ...] = (
     SOURCE_PIPELINE_DISPATCH_JOURNAL,
     SOURCE_CDP_REGISTRY_EXECUTION_STATE,
     SOURCE_CDP_ASK_EXECUTION_STORE,
+    SOURCE_THREAD_DISPATCH_LINKS,
 )
 _STORE_DOWN_REASONS: frozenset[str] = frozenset(
     {
         "pipeline_system_unavailable",
         "project_ask_url_unset",
         "transport_error",
+        "agent_bus_unreachable",
     }
 )
+_BUS_HTTP_TIMEOUT_S = 10.0
 
 
 def _local_ready(proxy: StargateProxy | None) -> bool:
@@ -104,6 +111,7 @@ def _map_tracker_journal_native(
 class _Observation:
     row: SourceConsultedRow
     votes: bool
+    bus_route_hit: bool = False
 
 
 def observe_pipeline_not_ready() -> _Observation:
@@ -346,7 +354,171 @@ async def observe_cdp(execution_id: str) -> list[_Observation]:
 
 
 def _is_miss_row(row: SourceConsultedRow) -> bool:
-    return row.reason == "row_missing"
+    return row.reason in ("row_missing", "no_row", "execution_omitted")
+
+
+def _bus_miss_row(reason: str) -> SourceConsultedRow:
+    return SourceConsultedRow(
+        source=SOURCE_THREAD_DISPATCH_LINKS,
+        status=None,
+        state="unknown",
+        as_of=_utc_now_iso(),
+        reason=reason,
+    )
+
+
+def _bus_store_down_row() -> SourceConsultedRow:
+    return SourceConsultedRow(
+        source=SOURCE_THREAD_DISPATCH_LINKS,
+        status=None,
+        state="unknown",
+        as_of=_utc_now_iso(),
+        reason="agent_bus_unreachable",
+    )
+
+
+def _map_bus_classify(classified: dict[str, Any]) -> tuple[SourceConsultedRow, bool]:
+    """Map classify_producer_link output to a handle observation row."""
+    prod_state = classified.get("state")
+    terminal_status = classified.get("terminal_status")
+    liveness = classified.get("liveness_reason")
+    as_of = _utc_now_iso()
+
+    if prod_state == "in_flight":
+        row = SourceConsultedRow(
+            source=SOURCE_THREAD_DISPATCH_LINKS,
+            status="in_flight",
+            state="running",
+            as_of=as_of,
+            reason=None,
+        )
+        return row, True
+
+    if prod_state == "terminal":
+        native = str(terminal_status or "")
+        if native == "completed":
+            mapped: HandleState = "done"
+        elif native in {"failed", "cancelled"}:
+            mapped = "failed"
+        else:
+            mapped = "unknown"
+        reason = None if mapped in KNOWN_F3 else "unmapped_native_state"
+        row = SourceConsultedRow(
+            source=SOURCE_THREAD_DISPATCH_LINKS,
+            status=native or None,
+            state=mapped,
+            as_of=as_of,
+            reason=reason,
+        )
+        votes = mapped in KNOWN_F3 and reason is None
+        return row, votes
+
+    row_reason = liveness if isinstance(liveness, str) else "no_liveness_signal"
+    row = SourceConsultedRow(
+        source=SOURCE_THREAD_DISPATCH_LINKS,
+        status=None,
+        state="unknown",
+        as_of=as_of,
+        reason=row_reason,
+    )
+    return row, False
+
+
+def _is_dispatch_link_body(body: Any) -> bool:
+    """True when a 200 body has the DispatchLinkByExecution wire shape."""
+    if not isinstance(body, dict):
+        return False
+    if not isinstance(body.get("thread_id"), str) or not body["thread_id"]:
+        return False
+    if not isinstance(body.get("pipeline_id"), str):
+        return False
+    for key in ("terminal_status", "terminal_at", "linked_at"):
+        value = body.get(key)
+        if value is not None and not isinstance(value, str):
+            return False
+    return True
+
+
+async def observe_bus(execution_id: str, tracker: Any) -> _Observation:
+    """Single GET /dispatch-links observation; never raises to the handle route."""
+    try:
+        url = getattr(tracker, "_agent_bus_url", None)
+        token = getattr(tracker, "_agent_bus_token", None)
+    except Exception as exc:
+        logger.warning(
+            "bus dispatch-link config read failed for handle observation: %s",
+            type(exc).__name__,
+        )
+        return _Observation(row=_bus_store_down_row(), votes=False, bus_route_hit=False)
+    if not url or not token:
+        return _Observation(row=_bus_store_down_row(), votes=False, bus_route_hit=False)
+    headers = {"Authorization": f"Bearer {token}"}
+    try:
+        async with make_async_client(url, timeout=_BUS_HTTP_TIMEOUT_S) as client:
+            link_resp = await client.get(
+                f"/dispatch-links/{execution_id}",
+                headers=headers,
+            )
+    except Exception as exc:
+        logger.warning(
+            "bus dispatch-link read failed for handle observation: %s",
+            type(exc).__name__,
+        )
+        return _Observation(row=_bus_store_down_row(), votes=False, bus_route_hit=False)
+
+    if link_resp.status_code == 404:
+        return _Observation(
+            row=_bus_miss_row("no_row"),
+            votes=False,
+            bus_route_hit=False,
+        )
+    if link_resp.status_code != 200:
+        logger.warning(
+            "bus dispatch-link lookup returned %s",
+            link_resp.status_code,
+        )
+        return _Observation(row=_bus_store_down_row(), votes=False, bus_route_hit=False)
+
+    try:
+        body = link_resp.json()
+    except Exception:
+        return _Observation(row=_bus_store_down_row(), votes=False, bus_route_hit=False)
+    if not _is_dispatch_link_body(body):
+        logger.warning("bus dispatch-link lookup returned a malformed 200 body")
+        return _Observation(row=_bus_store_down_row(), votes=False, bus_route_hit=False)
+
+    classified = classify_producer_link(
+        execution_id=execution_id,
+        dispatch_links=[{**body, "execution_id": execution_id}],
+        liveness_witness=None,
+    )
+    row, votes = _map_bus_classify(classified)
+    return _Observation(row=row, votes=votes, bus_route_hit=True)
+
+
+def _pipeline_store_hit(row: SourceConsultedRow) -> bool:
+    if row.source not in (
+        SOURCE_PIPELINE_TRACKER,
+        SOURCE_PIPELINE_DISPATCH_JOURNAL,
+    ):
+        return False
+    if _is_miss_row(row):
+        return False
+    if _reason_class(row.reason) == "store_down":
+        return False
+    return row.reason is None or _reason_class(row.reason) == "state"
+
+
+def _resolve_handle_kind(
+    rows: list[SourceConsultedRow],
+    *,
+    bus_route_hit: bool,
+) -> HandleKind:
+    if any(_pipeline_store_hit(row) for row in rows):
+        return "pipeline_async"
+    if bus_route_hit:
+        return "team_dispatch"
+    return "pipeline_async"
 
 
 def _reason_class(reason: str | None) -> str:
@@ -381,13 +553,15 @@ def merge_execution_observations(
     *,
     single_row_path: bool = False,
 ) -> JobHandleReadResponse:
-    """Apply partial §5 merge (tracker + journal + CDP only)."""
+    """Apply §5 merge across tracker, journal, CDP, and bus observations."""
     rows = [obs.row for obs in observations]
+    bus_route_hit = any(obs.bus_route_hit for obs in observations)
+    kind = _resolve_handle_kind(rows, bus_route_hit=bus_route_hit)
     if single_row_path:
         row = rows[0]
         return JobHandleReadResponse(
             handle=handle,
-            kind="pipeline_async",
+            kind=kind,
             state=row.state,
             status=row.status,
             source=row.source,
@@ -407,7 +581,7 @@ def merge_execution_observations(
     if len(known_states) > 1:
         return JobHandleReadResponse(
             handle=handle,
-            kind="pipeline_async",
+            kind=kind,
             state="unknown",
             status=None,
             source=_composite_source(rows),
@@ -430,7 +604,7 @@ def merge_execution_observations(
             label_row = voting[0][0]
         return JobHandleReadResponse(
             handle=handle,
-            kind="pipeline_async",
+            kind=kind,
             state=agreed,
             status=label_row.status,
             source=label_row.source,
@@ -443,7 +617,7 @@ def merge_execution_observations(
     if not non_miss:
         return JobHandleReadResponse(
             handle=handle,
-            kind="pipeline_async",
+            kind=kind,
             state="unknown",
             status=None,
             source=_composite_source(rows),
@@ -479,11 +653,15 @@ def merge_execution_observations(
     ):
         top_level = "execution_state_expired_by_ttl"
     else:
-        top_level = ";".join(top_reasons) if top_reasons else "execution_id_expired_or_unknown"
+        top_level = (
+            ";".join(top_reasons)
+            if top_reasons
+            else "execution_id_expired_or_unknown"
+        )
 
     return JobHandleReadResponse(
         handle=handle,
-        kind="pipeline_async",
+        kind=kind,
         state="unknown",
         status=None,
         source=_composite_source(rows),
@@ -497,7 +675,7 @@ async def read_pipeline_async_handle(
     handle: str,
     proxy: StargateProxy | None,
 ) -> JobHandleReadResponse:
-    """Collect tracker, journal, and CDP observations then merge."""
+    """Collect tracker, journal, CDP, and bus observations then merge."""
     if not _local_ready(proxy) or proxy is None:
         return merge_execution_observations(
             handle,
@@ -518,4 +696,5 @@ async def read_pipeline_async_handle(
         await observe_journal(handle, event_bus=event_bus),
     )
     observations.extend(await observe_cdp(handle))
+    observations.append(await observe_bus(handle, tracker))
     return merge_execution_observations(handle, observations)

@@ -47,6 +47,10 @@ def test_dispatch_link_lookup_hit(bus_db) -> None:
         assert body["thread_id"] == thread_id
         assert body["pipeline_id"] == "cursor-sdk-generate"
         assert body["terminal_status"] is None
+        from datetime import datetime
+
+        assert body["linked_at"] is not None
+        datetime.fromisoformat(body["linked_at"].replace("Z", "+00:00"))
 
 
 def test_dispatch_link_lookup_miss(bus_db) -> None:
