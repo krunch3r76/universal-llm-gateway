@@ -53,7 +53,7 @@ detail: skill `consult-routing` § Dispatch kernel.
   explicit override (/path-sim · /layer · root id · belt) ≺ tree
   mutates_durable_state ⇒ conductor session, bound to exactly one todo: work item
   else (answer · review · judgment, attended) ⇒ in-seat, threadless — reasoning-posture
-    aperture; threadless ⇒ ¬mint work lane (/orchestrate births role:root; checkpoint = lean fire)
+    aperture; threadless ⇒ ¬mint work lane (`/orchestrate` births role:root; `checkpoint` = lean fire)
 ```
 
 `B leg ⇒ spawn T0 conductor`; the materializer refuses a non-todo `source_ref`. CHECKPOINT = reconstitution index only. `seat=cursor-sdk closeout ⇒ silent SOP`; `operator-only ⇒ status:needs-attended ∧ one recommended answer`. `mutating Task prompt ⇒ inject kernel` (`task-subagent-parity_ulg`). `native IDE Task ⇒ /reasoning-posture ∧ Use-line` unless closed procedure.
