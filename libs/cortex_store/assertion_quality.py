@@ -373,13 +373,14 @@ def validate_assertion(body: AssertionCreate) -> ValidationResult:
         )
 
     if not body.reasoning_summary:
-        result.warnings.append(
-            ValidationDiagnostic(
-                field="reasoning_summary",
-                message="reasoning_summary absent — especially important for inference-type assertions",
+        if body.derivation_type not in _OBSERVATION_TYPES:
+            result.warnings.append(
+                ValidationDiagnostic(
+                    field="reasoning_summary",
+                    message="reasoning_summary absent — especially important for inference-type assertions",
+                )
             )
-        )
-        result.route_to_staging = True
+            result.route_to_staging = True
 
     if score < 0.7:
         result.route_to_staging = True

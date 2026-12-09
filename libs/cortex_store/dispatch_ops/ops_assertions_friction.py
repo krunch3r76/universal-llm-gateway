@@ -130,10 +130,7 @@ def _resolve_friction_owner_entity_id(entity_id: str) -> str | dict[str, Any]:
         try:
             return resolve_entity_reference(conn, entity_id, label="owner").entity_id
         except HTTPException as exc:
-            if (
-                owner_type_of(entity_id) == "service"
-                and exc.status_code == 404
-            ):
+            if owner_type_of(entity_id) == "service" and exc.status_code == 404:
                 slug = entity_id.removeprefix("service:")
                 if "_" in slug:
                     alt = f"service:{slug.replace('_', '-')}"
@@ -193,6 +190,7 @@ def _resolve_friction_confidence(
         return resolved, _FRICTION_DEFAULT_SCORE
     return resolved, float(CONFIDENCE_WEIGHT[resolved])
 
+
 logger = get_logger("cortex-api.dispatch_ops.assertions")
 
 
@@ -212,6 +210,11 @@ def _protocol_anchor_satisfied(
     )
 
 
+def _default_friction_reasoning_summary(category: str, note: str) -> str:
+    note_part = note if len(note) <= 200 else note[:200]
+    return f"friction[{category}]: {note_part}"
+
+
 def _op_friction(
     owner: str | None = None,
     service: str | None = None,
@@ -219,6 +222,7 @@ def _op_friction(
     note: str | None = None,
     claim: str | None = None,
     suggestion: str | None = None,
+    reasoning_summary: str | None = None,
     agent: str | None = None,
     session_id: str | None = None,
     charter_root: str | None = None,
@@ -382,6 +386,10 @@ def _op_friction(
         if isinstance(evidence_uris, str):
             evidence_uris = [evidence_uris]
         body["evidence_uris"] = [str(u) for u in evidence_uris]
+    if reasoning_summary:
+        body["reasoning_summary"] = reasoning_summary
+    else:
+        body["reasoning_summary"] = _default_friction_reasoning_summary(category, note)
     try:
         result = _create_assertion_impl(body)
     except HTTPException as exc:
@@ -389,7 +397,9 @@ def _op_friction(
     if "error" not in result:
         anchor_kind = "unanchored"
         if provenance_attrs:
-            anchor_kind = _friction_anchor_view(provenance_attrs).get("anchor_kind", "unanchored")
+            anchor_kind = _friction_anchor_view(provenance_attrs).get(
+                "anchor_kind", "unanchored"
+            )
         logger.info("cortex friction: %s/%s — %s", entity_id, category, note[:60])
         record(
             "mcp.cortex.friction.logged",
