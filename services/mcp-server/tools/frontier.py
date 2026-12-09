@@ -47,6 +47,9 @@ from pydantic import Field
 from transport_utils import DEFAULT_STARGATE_URL, make_async_client
 from universal_logging import get_logger
 
+from services.git_integration_worker.cursor_sdk_claim_address import (
+    CLAIM_ADDRESS_FIELD_DESCRIPTION,
+)
 from ._dispatch_caller_agent import infer_caller_agent_for_conductor
 from ._frontier_intake import (
     normalize_dispatch_model,
@@ -656,10 +659,7 @@ def register_frontier_tools(mcp: FastMCP) -> None:
         address: Annotated[
             dict[str, Any] | None,
             Field(
-                description=(
-                    "Claim tab address (grok_bot+agent_id, cdp_url+target_id, "
-                    "or tab_url). Invalid → 422 ADDRESS_UNREACHABLE_SHAPE."
-                ),
+                description=CLAIM_ADDRESS_FIELD_DESCRIPTION,
             ),
         ] = None,
         work_status: Annotated[

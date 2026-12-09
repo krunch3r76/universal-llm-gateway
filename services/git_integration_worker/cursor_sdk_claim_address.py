@@ -12,6 +12,25 @@ _SECRET_KEY_RE = re.compile(
 )
 _ASSERTION_WORK_KEY_RE = re.compile(r"^a:(\d+)$")
 
+_ADDRESS_EXAMPLE_GROK_BOT = (
+    '{"kind":"grok_bot","agent_id":"<uuid>","display":"8"}'
+)
+
+# Served on team_dispatch op=claim (MCP Field) and ADDRESS_UNREACHABLE_SHAPE refusals.
+ADDRESS_SHAPE_SUMMARY = (
+    'Accepted claim address: kind "cursor_sdk" with dispatch_id '
+    "(optional worker_thread, worktree); kind "
+    '"cursor_ide" with gui_host (optional tab, agent_id); kind "cdp" with '
+    "thread_id (optional chat_url, registration_id); kind "
+    '"api_role" with thread_id; kind "grok_bot" with agent_id '
+    "(optional app, display, tab_url, hidden); or cdp_url with target_id; "
+    f"or tab_url alone. Example: {_ADDRESS_EXAMPLE_GROK_BOT}"
+)
+
+CLAIM_ADDRESS_FIELD_DESCRIPTION = (
+    f"{ADDRESS_SHAPE_SUMMARY} Invalid → 422 ADDRESS_UNREACHABLE_SHAPE."
+)
+
 
 class AddressValidationError(ValueError):
     """422 ``ADDRESS_UNREACHABLE_SHAPE`` or secret-key refusal."""
@@ -59,7 +78,8 @@ def normalize_address(address: dict[str, Any] | None) -> dict[str, Any] | None:
         if not dispatch_id:
             raise AddressValidationError(
                 "ADDRESS_UNREACHABLE_SHAPE",
-                "cursor_sdk address requires dispatch_id",
+                'kind "cursor_sdk" requires dispatch_id (optional worker_thread, '
+                'worktree). Example: {"kind":"cursor_sdk","dispatch_id":"<uuid>"}',
             )
         out = {"kind": "cursor_sdk", "dispatch_id": dispatch_id}
         worker_thread = str(address.get("worker_thread") or "").strip()
@@ -74,7 +94,8 @@ def normalize_address(address: dict[str, Any] | None) -> dict[str, Any] | None:
         if not gui_host:
             raise AddressValidationError(
                 "ADDRESS_UNREACHABLE_SHAPE",
-                "cursor_ide address requires gui_host",
+                'kind "cursor_ide" requires gui_host (optional tab, agent_id). '
+                'Example: {"kind":"cursor_ide","gui_host":"jupiter"}',
             )
         out = {"kind": "cursor_ide", "gui_host": gui_host}
         tab = str(address.get("tab") or address.get("title") or "").strip()
@@ -89,7 +110,8 @@ def normalize_address(address: dict[str, Any] | None) -> dict[str, Any] | None:
         if not thread_id:
             raise AddressValidationError(
                 "ADDRESS_UNREACHABLE_SHAPE",
-                "cdp address requires thread_id",
+                'kind "cdp" requires thread_id (optional chat_url, registration_id). '
+                'Example: {"kind":"cdp","thread_id":"12345"}',
             )
         out = {"kind": "cdp", "thread_id": thread_id}
         chat_url = str(address.get("chat_url") or "").strip()
@@ -104,7 +126,8 @@ def normalize_address(address: dict[str, Any] | None) -> dict[str, Any] | None:
         if not thread_id:
             raise AddressValidationError(
                 "ADDRESS_UNREACHABLE_SHAPE",
-                "api_role address requires thread_id",
+                'kind "api_role" requires thread_id. '
+                'Example: {"kind":"api_role","thread_id":"12345"}',
             )
         return {"kind": "api_role", "thread_id": thread_id}
     if kind == "grok_bot":
@@ -112,7 +135,8 @@ def normalize_address(address: dict[str, Any] | None) -> dict[str, Any] | None:
         if not agent_id:
             raise AddressValidationError(
                 "ADDRESS_UNREACHABLE_SHAPE",
-                "grok_bot address requires agent_id",
+                'kind "grok_bot" requires agent_id (optional app, display, tab_url, '
+                f"hidden). Example: {_ADDRESS_EXAMPLE_GROK_BOT}",
             )
         out: dict[str, Any] = {
             "kind": "grok_bot",
@@ -152,7 +176,7 @@ def normalize_address(address: dict[str, Any] | None) -> dict[str, Any] | None:
 
     raise AddressValidationError(
         "ADDRESS_UNREACHABLE_SHAPE",
-        "address requires grok_bot+agent_id, cdp_url+target_id, or tab_url",
+        ADDRESS_SHAPE_SUMMARY,
     )
 
 
