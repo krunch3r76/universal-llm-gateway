@@ -117,3 +117,22 @@ def test_openapi_job_handle_read(tmp_path, monkeypatch: pytest.MonkeyPatch) -> N
     assert xmcp["tool"] == "pipeline"
     assert xmcp["op"] == "read"
     assert xmcp["readonly"] is True
+
+
+@pytest.mark.parametrize(
+    "handle",
+    [
+        "rs-01234567-0123456789ab",
+        "rs-0123456789ab",
+        _JOBS_RUN_ID,
+        _AC4_UUID,
+    ],
+)
+def test_trailing_newline_rejected(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, handle: str
+) -> None:
+    assert parse_job_handle(f"{handle}\n") is None
+    client = _client(tmp_path, monkeypatch)
+    resp = client.get(f"/api/v1/capabilities/handles/{handle}%0A")
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "handle_invalid"
