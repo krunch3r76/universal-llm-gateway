@@ -2212,25 +2212,38 @@ def test_fire_due_wakes_pastes_one_line_per_thread(db: None) -> None:
         *,
         text: str = "",
         wake_groups: list[dict[str, Any]] | None = None,
+        wake_heads: dict[str, str] | None = None,
         **_kwargs: object,
     ) -> tuple[str, str]:
         del row, sub, turn
-        captured.append({"text": text, "wake_groups": wake_groups})
+        captured.append(
+            {"text": text, "wake_groups": wake_groups, "wake_heads": wake_heads}
+        )
         return ("delivered", "match")
 
     expected_groups = [
-        {"thread_id": str(d1["id"]), "turn": n1},
-        {"thread_id": str(d2["id"]), "turn": n2},
+        {
+            "thread_id": str(d1["id"]),
+            "turn": n1,
+            "heads": {str(n1): "UNKNOWN"},
+        },
+        {
+            "thread_id": str(d2["id"]),
+            "turn": n2,
+            "heads": {str(n2): "UNKNOWN"},
+        },
     ]
     with patch(
         "bus_watch.endpoint_wake_dispatcher._display_post",
         side_effect=_capture,
     ):
         fire_due_wakes(Store())  # type: ignore[arg-type]
-    assert captured == [{"text": "", "wake_groups": expected_groups}]
+    assert captured == [
+        {"text": "", "wake_groups": expected_groups, "wake_heads": None}
+    ]
     assert wake_lines(expected_groups, mailbox="cursor-sdk") == (
-        f"BRIDGE_WAKE thread={d1['id']} turn={n1} to=cursor-sdk\n"
-        f"BRIDGE_WAKE thread={d2['id']} turn={n2}"
+        f"BRIDGE_WAKE thread={d1['id']} turn={n1} to=cursor-sdk head=UNKNOWN\n"
+        f"BRIDGE_WAKE thread={d2['id']} turn={n2} head=UNKNOWN"
     )
     with connect() as conn:
         states = [
@@ -2382,6 +2395,123 @@ def test_fire_due_wakes_primary_is_tab_row(db: None) -> None:
     ):
         fire_due_wakes(Store())  # type: ignore[arg-type]
     assert subs and subs[0]["agent_id"] == tab
+
+
+def test_fire_due_wakes_coalesced_cursor_thread_sends_wake_heads(db: None) -> None:
+    """Two turns on one cursor tab pass wake_heads UNKNOWN and CLOSEOUT to display post."""
+    from unittest.mock import patch
+
+    from agent_bus_store.db import create_thread, insert_turn
+    from agent_bus_store.db.connection import connect
+    from agent_bus_store.db.endpoint_wake_ledger import (
+        advance_scan,
+        claim_due_wakes,
+        get_cursor,
+        record_wake_result,
+    )
+    from cursor_bridge.chat_target import wake_line
+
+    tab = "heads-coalesce-tab"
+    detail = create_thread(thread_id=None, slug="heads-coalesce")
+    assert detail
+    thread = str(detail["id"])
+    t1, _ts, n1, _ = insert_turn(
+        thread=thread,
+        from_agent="cursor",
+        to_agent="cursor-sdk",
+        subject="inc7-fix1 closeout",
+        body="a",
+    )
+    t2, _ts2, n2, _ = insert_turn(
+        thread=thread,
+        from_agent="cursor",
+        to_agent="cursor-sdk",
+        subject="CLOSEOUT|cursor-sdk CLOSEOUT x",
+        body="b",
+    )
+    get_cursor()
+    with connect() as conn:
+        rewind_wake_cursor_for_test(conn, CONSUMER, to=0)
+    advance_scan(
+        "endpoint-wake-dispatcher",
+        0,
+        t2,
+        [
+            {
+                "agent": "cursor-sdk",
+                "thread_id": thread,
+                "turn_id": t1,
+                "turn_number": n1,
+                "delivery_agent_id": tab,
+            },
+            {
+                "agent": "cursor-sdk",
+                "thread_id": thread,
+                "turn_id": t2,
+                "turn_number": n2,
+                "delivery_agent_id": tab,
+            },
+        ],
+        now="2019-12-31 23:59:50",
+    )
+    claimed = claim_due_wakes(now="2020-01-01 00:00:10")
+    assert claimed["wake_id"]
+    heads_seen: list[dict[str, str] | None] = []
+
+    class Store:
+        def claim(self) -> dict:
+            return claimed
+
+        def subscription(self, agent: str, thread_id: str):
+            if agent == "cursor-sdk":
+                return (
+                    "exact",
+                    {
+                        "id": 12,
+                        "surface": "cursor",
+                        "display": "8",
+                        "title": "Agent",
+                        "agent_id": tab,
+                    },
+                )
+            return None
+
+        def result(self, **payload: object) -> int:
+            return record_wake_result(
+                str(payload["wake_id"]),
+                str(payload["outcome"]),
+                str(payload["reason"]) if payload["reason"] is not None else None,
+                str(payload["route"]) if payload["route"] is not None else None,
+                payload["subscription_id"],  # type: ignore[arg-type]
+                payload["cse_registration_id"],  # type: ignore[arg-type]
+            )
+
+    def _capture_heads(
+        _row: dict,
+        _sub: dict,
+        turn: int | str,
+        *,
+        wake_heads: dict[str, str] | None = None,
+        **_kwargs: object,
+    ) -> tuple[str, str]:
+        heads_seen.append(wake_heads)
+        expected_turn = ",".join(str(n) for n in sorted((n1, n2)))
+        assert turn == expected_turn
+        return ("delivered", "match")
+
+    with patch(
+        "bus_watch.endpoint_wake_dispatcher._display_post",
+        side_effect=_capture_heads,
+    ):
+        fire_due_wakes(Store())  # type: ignore[arg-type]
+    assert heads_seen == [{str(n1): "UNKNOWN", str(n2): "CLOSEOUT"}]
+    pasted = wake_line(
+        thread,
+        f"{n1},{n2}",
+        mailbox="cursor-sdk",
+        heads={str(n1): "UNKNOWN", str(n2): "CLOSEOUT"},
+    )
+    assert pasted.endswith("head=UNKNOWN,CLOSEOUT")
 
 
 def test_fire_due_wakes_orders_threads_by_turn_id(db: None) -> None:
@@ -2778,8 +2908,16 @@ def test_fire_due_wakes_multi_thread_real_display_path(db: None) -> None:
 
     expected = wake_lines(
         [
-            {"thread_id": str(d1["id"]), "turn": n1},
-            {"thread_id": str(d2["id"]), "turn": n2},
+            {
+                "thread_id": str(d1["id"]),
+                "turn": n1,
+                "heads": {str(n1): "UNKNOWN"},
+            },
+            {
+                "thread_id": str(d2["id"]),
+                "turn": n2,
+                "heads": {str(n2): "UNKNOWN"},
+            },
         ],
         mailbox="cursor-sdk",
     )

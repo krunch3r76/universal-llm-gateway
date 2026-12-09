@@ -220,6 +220,20 @@ def _send_fallback_js(line: str) -> str:
     )
 
 
+def _normalize_heads(raw: object) -> dict[str, str] | None:
+    if not isinstance(raw, dict) or not raw:
+        return None
+    out: dict[str, str] = {}
+    for key, value in raw.items():
+        key_s = str(key).strip()
+        if not key_s.isdigit() or int(key_s) < 1:
+            return None
+        if not isinstance(value, str):
+            return None
+        out[str(int(key_s))] = value
+    return out or None
+
+
 def _normalize_wake_groups(
     raw: object,
 ) -> list[dict[str, Any]] | None:
@@ -237,7 +251,11 @@ def _normalize_wake_groups(
         turn = item.get("turn")
         if turn is None:
             return None
-        groups.append({"thread_id": thread_id, "turn": turn})
+        group: dict[str, Any] = {"thread_id": thread_id, "turn": turn}
+        normalized_heads = _normalize_heads(item.get("heads"))
+        if normalized_heads is not None:
+            group["heads"] = normalized_heads
+        groups.append(group)
     return groups
 
 
@@ -256,6 +274,7 @@ async def deliver_wake(
     wake_groups: object = None,
     mailbox: object = None,
     from_sender: object = None,
+    heads: object = None,
 ) -> dict[str, Any]:
     """Paste one wake into the target sidebar chat and report whether it landed.
 
@@ -296,6 +315,7 @@ async def deliver_wake(
         return _refuse("bad_options", display=target["display"], app=target["app"])
     mailbox_s = str(mailbox or "").strip().lower() or None
     from_s = str(from_sender or "").strip().lower() or None
+    heads_map = _normalize_heads(heads)
     if text_s:
         if target["app"] != "cursor" or thread_s != "19627":
             return _refuse(
@@ -322,6 +342,7 @@ async def deliver_wake(
                 tab=aid_s or None,
                 mailbox=mailbox_s,
                 from_sender=from_s,
+                heads=heads_map,
             )
         except ValueError:
             return _refuse("bad_options", display=target["display"], app=target["app"])

@@ -2269,6 +2269,7 @@ def _display_post_maybe_missed(
     wake_groups: list[dict[str, Any]] | None = None,
     wake_mailbox: str | None = None,
     wake_from: str | None = None,
+    wake_heads: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     exchange_text, missed_prefix, missed_ids = _preview_missed(sub, paste_text)
     has_exchange_text = bool((exchange_text or "").strip())
@@ -2278,6 +2279,8 @@ def _display_post_maybe_missed(
         else {}
     )
     route_kw = {"wake_mailbox": wake_mailbox, "wake_from": wake_from, **missed_kw}
+    if wake_heads:
+        route_kw["wake_heads"] = wake_heads
     if wake_groups is not None:
         if has_exchange_text:
             state, reason = _display_post(
@@ -2313,6 +2316,7 @@ def _display_post(
     wake_groups: list[dict[str, Any]] | None = None,
     wake_mailbox: str | None = None,
     wake_from: str | None = None,
+    wake_heads: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     _display_started = time.monotonic()
     try:
@@ -2325,6 +2329,7 @@ def _display_post(
             wake_groups=wake_groups,
             wake_mailbox=wake_mailbox,
             wake_from=wake_from,
+            wake_heads=wake_heads,
         )
     finally:
         from bus_watch.endpoint_wake_pass_timing import note_display_post_duration
@@ -2342,6 +2347,7 @@ def _display_post_body(
     wake_groups: list[dict[str, Any]] | None = None,
     wake_mailbox: str | None = None,
     wake_from: str | None = None,
+    wake_heads: dict[str, str] | None = None,
 ) -> tuple[str, str]:
     options = {
         "display": sub.get("display"),
@@ -2358,6 +2364,8 @@ def _display_post_body(
         options["missed_prefix"] = missed_prefix.strip()
     if wake_groups:
         options["wake_groups"] = wake_groups
+    if wake_heads:
+        options["heads"] = wake_heads
     if wake_mailbox:
         options["mailbox"] = wake_mailbox
     if wake_from is not None:
@@ -3157,6 +3165,32 @@ def deliver(
     return _deliver_cse(rows, holder, target_lane=target_lane, wake_id=wake_id)
 
 
+def wake_subject_class(subject: str | None) -> str:
+    """Closed-set subject class for one bus turn subject string.
+
+    Range R is digest heads without embedded spaces, plus UNKNOWN. A first-word
+    rule never emits GATE MISS (that token contains a space). Callers are
+    ``format_wake_digest_line`` and the Cursor tab path that builds heads options.
+    """
+    head = _segment_subject_head(str(subject or ""))
+    if head and head not in WAKE_DIGEST_SUBJECT_HEADS:
+        token = (maestro_subject_head(subject) or head).upper()
+        head = token if token in WAKE_DIGEST_SUBJECT_HEADS else "UNKNOWN"
+    if not head:
+        head = "UNKNOWN"
+    return head
+
+
+def _wake_heads_for_turn_rows(rows: list[dict[str, Any]]) -> dict[str, str]:
+    """Map decimal turn numbers to ``wake_subject_class``; first row wins on duplicates."""
+    heads: dict[str, str] = {}
+    for row in rows:
+        key = str(int(row["turn_number"]))
+        if key not in heads:
+            heads[key] = wake_subject_class(row.get("subject"))  # type: ignore[arg-type]
+    return heads
+
+
 def format_wake_digest_line(row: dict[str, Any]) -> str:
     """One described wake line: thread#turn from= head= chars=; body and subject tail omitted."""
     thread = str(row["thread_id"])
@@ -3164,12 +3198,7 @@ def format_wake_digest_line(row: dict[str, Any]) -> str:
     from_g = _guard_wake_from(row.get("from_agent") or row.get("from"))
     body = str(row.get("body") or "")
     subject = str(row.get("subject") or "")
-    head = _segment_subject_head(subject)
-    if head and head not in WAKE_DIGEST_SUBJECT_HEADS:
-        token = (maestro_subject_head(subject) or head).upper()
-        head = token if token in WAKE_DIGEST_SUBJECT_HEADS else "UNKNOWN"
-    if not head:
-        head = "UNKNOWN"
+    head = wake_subject_class(subject)
     return f"{thread}#{turn} from={from_g} head={head} chars={len(body)}"
 
 
@@ -3596,19 +3625,23 @@ def fire_due_wakes(store: StoreClient) -> dict[str, Any] | None:
         turn_part: int | str = (
             nums[0] if len(nums) == 1 else ",".join(str(n) for n in nums)
         )
-        wake_groups.append({"thread_id": tid, "turn": turn_part})
-    primary_nums = sorted(
-        {
-            int(r["turn_number"])
-            for r in rows
-            if str(r["thread_id"]) == str(primary["thread_id"])
-        }
-    )
+        wake_groups.append(
+            {
+                "thread_id": tid,
+                "turn": turn_part,
+                "heads": _wake_heads_for_turn_rows(trows),
+            }
+        )
+    primary_rows = [
+        r for r in rows if str(r["thread_id"]) == str(primary["thread_id"])
+    ]
+    primary_nums = sorted({int(r["turn_number"]) for r in primary_rows})
     turn_arg: int | str = (
         primary_nums[0]
         if len(primary_nums) == 1
         else ",".join(str(n) for n in primary_nums)
     )
+    wake_heads = _wake_heads_for_turn_rows(primary_rows)
     wake_mailbox = str(agent)
     wake_from = _wake_turn_from(
         store, str(primary["thread_id"]), int(primary["turn_number"])
@@ -3630,11 +3663,20 @@ def fire_due_wakes(store: StoreClient) -> dict[str, Any] | None:
     ):
         paste_text = exchange_lines(rows)
         state, reason = _display_post_maybe_missed(
-            primary, sub, turn_arg, paste_text=paste_text, **route_kwargs
+            primary,
+            sub,
+            turn_arg,
+            paste_text=paste_text,
+            wake_heads=wake_heads,
+            **route_kwargs,
         )
     else:
         state, reason = _display_post_maybe_missed(
-            primary, sub, turn_arg, **route_kwargs
+            primary,
+            sub,
+            turn_arg,
+            wake_heads=wake_heads,
+            **route_kwargs,
         )
     from bus_watch.endpoint_wake_composer_defer import is_composer_defer_reason
 

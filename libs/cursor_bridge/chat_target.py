@@ -5,14 +5,15 @@ asks the agent to rename the chat; this module decides whether a later wake
 may paste. A bus ``TAB_READY`` does not satisfy the gate. The driver must
 observe the active sidebar title and get an exact match first.
 
-The wake line stays ``BRIDGE_WAKE thread=<id> turn=<n>`` so an existing
-liaison prompt still recognizes it. The message body stays on the agent bus.
+The wake line stays ``BRIDGE_WAKE thread=<id> turn=<n>`` (optionally ``tab=``,
+``to=``, ``from=``, and ``head=``) so an existing liaison prompt still
+recognizes it. The message body stays on the agent bus.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 # Leaf constant: must match agent_bus_store.turns_models.TAB_UUID_RE. Do not import
@@ -27,8 +28,10 @@ _TAB_WAKE_SUFFIX = rf"(?:\s+tab={_TAB_UUID})?"
 _WAKE_MAILBOX = r"[a-z0-9-]{1,64}"
 _WAKE_FROM = rf"(?:{_WAKE_MAILBOX}|unknown)"
 _WAKE_ROUTE_SUFFIX = rf"(?:\s+to={_WAKE_MAILBOX})?(?:\s+from={_WAKE_FROM})?"
+_WAKE_HEAD = r"[A-Z][A-Z0-9_-]*"
+_WAKE_HEAD_SUFFIX = rf"(?:\s+head={_WAKE_HEAD}(?:,{_WAKE_HEAD})*)?"
 _STALE_WAKE_LINE = re.compile(
-    rf"^BRIDGE_WAKE\s+thread=\S+\s+turn=\d+(?:,\d+)*{_TAB_WAKE_SUFFIX}{_WAKE_ROUTE_SUFFIX}$"
+    rf"^BRIDGE_WAKE\s+thread=\S+\s+turn=\d+(?:,\d+)*{_TAB_WAKE_SUFFIX}{_WAKE_ROUTE_SUFFIX}{_WAKE_HEAD_SUFFIX}$"
 )
 _STALE_WAKE_PREFIX_JS = r"^BRIDGE_WAKE\s+thread=\S+\s+turn=\d+(?:,\d+)*"
 _WAKE_ROUTE_SUFFIX_JS = (
@@ -37,7 +40,7 @@ _WAKE_ROUTE_SUFFIX_JS = (
 _TAB_WAKE_SUFFIX_JS = _WAKE_ROUTE_SUFFIX_JS
 STALE_WAKE_LINES_JS = (
     "lines.length>0&&lines.every(l=>"
-    f"/{_STALE_WAKE_PREFIX_JS}{_TAB_WAKE_SUFFIX_JS}$/.test(l)"
+    f"/{_STALE_WAKE_PREFIX_JS}{_TAB_WAKE_SUFFIX_JS}{_WAKE_HEAD_SUFFIX}$/.test(l)"
     ")"
 )
 
@@ -148,6 +151,17 @@ def _guard_wake_from(value: object) -> str:
     return "unknown"
 
 
+def _guard_wake_head(value: object) -> str:
+    """Return a grammar-valid head token or UNKNOWN; no strip or case transform."""
+    if not isinstance(value, str):
+        return "UNKNOWN"
+    if len(value) > 32:
+        return "UNKNOWN"
+    if re.fullmatch(_WAKE_HEAD, value):
+        return value
+    return "UNKNOWN"
+
+
 def wake_line(
     thread: str,
     turn: int | str | Sequence[int],
@@ -155,6 +169,7 @@ def wake_line(
     tab: str | None = None,
     mailbox: str | None = None,
     from_sender: str | None = None,
+    heads: Mapping[str, str] | None = None,
 ) -> str:
     """Fixed paste for one or more bus turns. The turn body is not included.
 
@@ -162,7 +177,9 @@ def wake_line(
     or a non-empty sequence of positive ints (sorted and deduplicated).
     The thread id is a single line. Optional ``tab`` appends one `` tab=<uuid>``.
     Optional ``mailbox`` and ``from_sender`` append guarded ``to=`` and ``from=``.
-    Invalid mailbox shape omits ``to=``; invalid ``from_sender`` becomes ``from=unknown``.
+    Optional ``heads`` maps decimal turn strings to classes; values are checked
+    against the head grammar only (not closed-set membership). Invalid mailbox
+    shape omits ``to=``; invalid ``from_sender`` becomes ``from=unknown``.
     No I/O.
     """
     thread_s = _one_line(thread, "thread")
@@ -178,6 +195,10 @@ def wake_line(
             line += f" to={guarded_mailbox}"
     if from_sender is not None:
         line += f" from={_guard_wake_from(from_sender)}"
+    if heads:
+        line += " head=" + ",".join(
+            _guard_wake_head(heads.get(t)) for t in turn_s.split(",")
+        )
     return line
 
 
@@ -193,7 +214,7 @@ def wake_lines(
     Each group must carry ``thread_id`` and ``turn`` (same shapes as ``wake_line``).
     A single group is byte-identical to ``wake_line`` for that thread and turn set.
     Optional ``tab``, ``mailbox``, and ``from_sender`` are appended on the first
-    line only.
+    line only. Each group may carry ``heads`` for that line's ``head=`` suffix.
     """
     if not groups:
         raise ValueError("groups must be non-empty")
@@ -204,6 +225,7 @@ def wake_lines(
             tab=tab if i == 0 else None,
             mailbox=mailbox if i == 0 else None,
             from_sender=from_sender if i == 0 else None,
+            heads=g.get("heads"),
         )
         for i, g in enumerate(groups)
     ]
@@ -211,7 +233,7 @@ def wake_lines(
 
 
 def is_stale_wake_draft(draft: str) -> bool:
-    """True when every non-empty line is a prior wake line (single- or multi-thread)."""
+    """True when every non-empty line is a prior wake line, including optional head=."""
     text = str(draft or "").strip()
     if not text:
         return False

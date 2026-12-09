@@ -898,6 +898,51 @@ async def test_deliver_wake_grok_two_thread_paste_keeps_newline(
 
 
 @pytest.mark.asyncio
+async def test_deliver_wake_malformed_heads_pastes_line_without_head(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    match = _stale_match_surface("15851 slug")
+
+    async def _probe(_url: str) -> dict[str, Any]:
+        n = getattr(_probe, "n", 0)
+        _probe.n = n + 1
+        return match if n == 0 else {**match, "composer_draft": ""}
+
+    dom = AsyncMock(return_value={"ok": True, "send_fallback_clicked": False})
+    monkeypatch.setattr(wd, "list_pages", lambda _o: _wake_list_pages("grok"))
+    monkeypatch.setattr(wd, "probe_surface", _probe)
+    monkeypatch.setattr(wd, "dom_insert_and_send", dom)
+    base = wake_line("15851", 5, mailbox="cursor-sdk")
+    for bad_heads in ([], {"x": "A"}, {"0": "A"}, {"5": 7}):
+        dom.reset_mock()
+        out = await deliver_wake(
+            display="9",
+            app="grok",
+            thread="15851",
+            slug="slug",
+            turn=5,
+            mailbox="cursor-sdk",
+            heads=bad_heads,
+        )
+        assert out.get("pasted") is True
+        assert dom.await_args.kwargs["line"] == base
+        assert "head=" not in dom.await_args.kwargs["line"]
+    dom.reset_mock()
+    groups = [{"thread_id": "15851", "turn": 5, "heads": {"bad": "CLOSEOUT"}}]
+    out = await deliver_wake(
+        display="9",
+        app="grok",
+        thread="15851",
+        slug="slug",
+        turn=5,
+        wake_groups=groups,
+        mailbox="cursor-sdk",
+    )
+    assert out.get("pasted") is True
+    assert "head=" not in dom.await_args.kwargs["line"]
+
+
+@pytest.mark.asyncio
 async def test_deliver_wake_paste_runs_under_display_switch_lock_cursor(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

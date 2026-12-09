@@ -20,11 +20,11 @@ class DisplayChatWakeHandler(BaseHandler):
     """Select (when needed) and paste ``BRIDGE_WAKE`` into the target chat.
 
     Options are ``display``, ``app``, ``thread``, ``slug``, ``title``,
-    ``agent_id``, ``select``, ``turn``, and optional ``text`` (exchange paste
-    for thread 19627 cursor only). ``agent_id`` matches first when
-    provided; ``title`` overrides ``"<thread> <slug>"``. The step awaits
-    ``deliver_wake`` and returns that dict as JSON without raising on gate
-    refusals. No model call.
+    ``agent_id``, ``select``, ``turn``, optional ``text`` (exchange paste for
+    thread 19627 cursor only), ``missed_prefix``, ``wake_groups``, ``mailbox``,
+    ``from_sender``, and ``heads``. ``agent_id`` matches first when provided;
+    ``title`` overrides ``"<thread> <slug>"``. The step awaits ``deliver_wake``
+    and returns that dict as JSON without raising on gate refusals. No model call.
     """
 
     step_type = "display_chat_wake_v1"
@@ -47,6 +47,7 @@ class DisplayChatWakeHandler(BaseHandler):
             wake_groups=opts.get("wake_groups"),
             mailbox=opts.get("mailbox"),
             from_sender=opts.get("from_sender"),
+            heads=opts.get("heads"),
         )
         raw = json.dumps(result)
         return StepOutput(raw=raw, json=result)
