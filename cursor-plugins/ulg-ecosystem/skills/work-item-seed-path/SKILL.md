@@ -304,7 +304,7 @@ CDP rows (G1/G2/G4/G6) are out of scope — they use `team_dispatch(model=cdp/�
 | **G2** | Frame | — (CDP; transport per conductor profile) | — | — |
 | **G3** | Sparse recon / bind / densify-before-ready | `none` \| `recon` \| `seed` \| `consult` | **`plan`** | `implement_ready` assertion stamped or dense packet ⇒ **`agent`** + `contract=implement` |
 | **G4** | Skeptic | — (CDP) | — | — |
-| **G5** | Implement | `implement` \| `pure-mechanical` | **`agent`** | `sdk_mode=plan` **422** at admit (`validate_sdk_mode_at_admit`) |
+| **G5** | Implement | `implement` \| `pure-mechanical` | **`agent`** | `sdk_mode=plan` **422** at admit (`CURSOR_SDK_MODE_PLAN_DISABLED`) |
 | **G6** | After-ship review | — (CDP `contract=delivery-review`) | — | — |
 | **G7** | Land / merge | `conductor` (orchestrator) | **`agent`** | Conductor admit is always agent-class |
 

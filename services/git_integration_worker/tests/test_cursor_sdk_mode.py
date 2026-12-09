@@ -6,10 +6,10 @@ import pytest
 from implement_admission.spec import CloseoutStatus, WorkOutcome
 
 from services.git_integration_worker.cursor_sdk_mode import (
+    ResolvedSdkMode,
     apply_plan_mode_closeout_gate,
-    enforce_plan_read_only,
+    plan_admit_refusal,
     resolve_sdk_mode,
-    validate_sdk_mode_at_admit,
 )
 from services.git_integration_worker.models.cursor_api import CursorDispatchRequest
 
@@ -26,57 +26,68 @@ def _req(**overrides: object) -> CursorDispatchRequest:
     return CursorDispatchRequest(**base)
 
 
-def test_resolve_sdk_mode_explicit_plan() -> None:
+def test_resolve_reports_plan_signal_source_wire() -> None:
     req = _req(sdk_mode="plan")
-    assert (
-        resolve_sdk_mode(
-            req, contract="consult", packet_text="", effective_read_only=False
-        )
-        == "plan"
+    resolved = resolve_sdk_mode(
+        req, contract="consult", packet_text="", effective_read_only=False
     )
+    assert resolved == ResolvedSdkMode(mode="plan", plan_signal_source="wire")
 
 
-def test_resolve_sdk_mode_packet_plan_line() -> None:
+def test_resolve_reports_plan_signal_source_packet_frontmatter() -> None:
     req = _req(message="---\nsdk_mode: plan\n---\nbody")
-    assert (
-        resolve_sdk_mode(
-            req, contract="none", packet_text=req.message, effective_read_only=False
-        )
-        == "plan"
+    resolved = resolve_sdk_mode(
+        req, contract="none", packet_text=req.message, effective_read_only=False
     )
+    assert resolved.plan_signal_source == "packet_frontmatter"
+    assert resolved.mode == "plan"
+
+
+def test_resolve_reports_resume_parent_source() -> None:
+    req = _req(message="---\nsdk_mode: plan\n---\nbody")
+    resolved = resolve_sdk_mode(
+        req,
+        contract="none",
+        packet_text=req.message,
+        effective_read_only=False,
+        resume_parent_mode="plan",
+    )
+    assert resolved.plan_signal_source == "resume_parent"
+
+
+def test_resolve_wire_agent_with_frontmatter_plan_reports_packet_source() -> None:
+    req = _req(sdk_mode="agent", message="---\nsdk_mode: plan\n---\nbody")
+    resolved = resolve_sdk_mode(
+        req, contract="none", packet_text=req.message, effective_read_only=False
+    )
+    assert resolved.plan_signal_source == "packet_frontmatter"
+    assert resolved.mode == "agent"
+
+
+def test_plan_admit_refusal_when_plan_signal() -> None:
+    resolved = ResolvedSdkMode(mode="plan", plan_signal_source="wire")
+    assert plan_admit_refusal(resolved) is not None
+    assert plan_admit_refusal(
+        ResolvedSdkMode(mode="agent", plan_signal_source=None)
+    ) is None
 
 
 def test_resolve_sdk_mode_recon_without_plan_defaults_agent() -> None:
     req = _req()
-    assert (
-        resolve_sdk_mode(
-            req, contract="recon", packet_text="", effective_read_only=False
-        )
-        == "agent"
+    resolved = resolve_sdk_mode(
+        req, contract="recon", packet_text="", effective_read_only=False
     )
+    assert resolved.mode == "agent"
+    assert resolved.plan_signal_source is None
 
 
 def test_resolve_sdk_mode_implement_class_defaults_agent() -> None:
     req = _req()
-    assert (
-        resolve_sdk_mode(
-            req, contract="implement", packet_text="", effective_read_only=False
-        )
-        == "agent"
+    resolved = resolve_sdk_mode(
+        req, contract="implement", packet_text="", effective_read_only=False
     )
-
-
-@pytest.mark.parametrize(
-    "contract", ["implement", "mechanical", "pure-mechanical", "conductor"]
-)
-def test_validate_plan_implement_conflict(contract: str) -> None:
-    detail = validate_sdk_mode_at_admit("plan", contract=contract)
-    assert detail is not None
-    assert "sdk_mode=plan is incompatible" in detail
-
-
-def test_enforce_plan_read_only_forces_true() -> None:
-    assert enforce_plan_read_only("plan", False) is True
+    assert resolved.mode == "agent"
+    assert resolved.plan_signal_source is None
 
 
 def test_apply_plan_mode_closeout_gate_plan_complete() -> None:

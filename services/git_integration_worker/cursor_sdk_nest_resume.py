@@ -546,6 +546,15 @@ async def admit_nest_parent_resume(
     ledger = CursorDispatchLedger.instance()
     reason = resume_eligibility_reason(ledger, parent_id=parent_id)
     resume_id = f"{parent_id}-nr1"
+    from services.git_integration_worker.cursor_sdk_mode import sdk_mode_for_dispatch
+
+    if sdk_mode_for_dispatch(parent_id) == "plan":
+        logger.warning(
+            "nest parent resume refused parent=%s code=CURSOR_SDK_MODE_PLAN_DISABLED "
+            "plan_signal_source=resume_parent",
+            parent_id,
+        )
+        return NestResumeAdmit("refused")
     claim = await asyncio.to_thread(
         claim_parked_parent_resume,
         parent_id,

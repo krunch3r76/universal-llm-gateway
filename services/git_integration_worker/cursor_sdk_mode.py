@@ -14,6 +14,7 @@ from services.git_integration_worker.cursor_sdk_packet import (
 from services.git_integration_worker.models.cursor_api import CursorDispatchRequest
 
 SdkMode = Literal["agent", "plan"]
+PlanSignalSource = Literal["wire", "packet_frontmatter", "resume_parent"]
 
 # ``mechanical`` is the admitted rename of ``pure-mechanical``. The retired
 # token stays in the set so a stray pre-rename body still refuses plan mode.
@@ -21,6 +22,19 @@ _IMPLEMENT_CLASS_JOBS = frozenset(
     {"implement", "mechanical", "pure-mechanical", "conductor"}
 )
 _PLAN_CLOSEOUT_VERDICT = "plan:closeout_verdict"
+_PLAN_DISABLED_DETAIL = "sdk_mode=plan is disabled for new admits (a:46294)"
+PLAN_DISABLED_FIX_HINT = (
+    "Omit sdk_mode; agent is the default. "
+    "sdk_mode=plan is disabled for new admits (a:46294)."
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedSdkMode:
+    """Admission-time mode resolution with plan-signal provenance."""
+
+    mode: SdkMode
+    plan_signal_source: PlanSignalSource | None
 
 
 def explicit_sdk_mode(req: CursorDispatchRequest) -> SdkMode | None:
@@ -36,39 +50,37 @@ def resolve_sdk_mode(
     contract: str,
     packet_text: str,
     effective_read_only: bool,
-) -> SdkMode:
+    resume_parent_mode: SdkMode | None = None,
+) -> ResolvedSdkMode:
     """Admission-time mode resolution (v1 rules)."""
+    del effective_read_only  # retained for call-site stability; plan no longer forces RO
+    plan_signal_source: PlanSignalSource | None = None
+    if resume_parent_mode == "plan":
+        plan_signal_source = "resume_parent"
+
     explicit = explicit_sdk_mode(req)
-    if explicit is not None:
-        return explicit
     packet_mode = extract_sdk_mode_from_packet(packet_text)
-    if packet_mode is not None:
-        return packet_mode
-    contract_l = contract.lower()
-    if contract_l in _IMPLEMENT_CLASS_JOBS:
-        return "agent"
-    return "agent"
+
+    if explicit == "plan" and plan_signal_source is None:
+        plan_signal_source = "wire"
+    if packet_mode == "plan" and plan_signal_source is None:
+        plan_signal_source = "packet_frontmatter"
+
+    if explicit is not None:
+        mode: SdkMode = explicit
+    elif packet_mode is not None:
+        mode = packet_mode
+    else:
+        del contract
+        mode = "agent"
+    return ResolvedSdkMode(mode=mode, plan_signal_source=plan_signal_source)
 
 
-def validate_sdk_mode_at_admit(
-    sdk_mode: SdkMode,
-    *,
-    contract: str,
-) -> str | None:
-    """Return a 422 detail string when *sdk_mode* is incompatible with *contract*."""
-    if sdk_mode == "plan" and contract.lower() in _IMPLEMENT_CLASS_JOBS:
-        return (
-            f"sdk_mode=plan is incompatible with contract={contract.lower()} "
-            "(implement-class dispatches must use agent mode)"
-        )
+def plan_admit_refusal(resolved: ResolvedSdkMode) -> str | None:
+    """Return a pre-admission detail when any plan signal is present."""
+    if resolved.plan_signal_source is not None:
+        return _PLAN_DISABLED_DETAIL
     return None
-
-
-def enforce_plan_read_only(sdk_mode: SdkMode, effective_read_only: bool) -> bool:
-    """``sdk_mode=plan`` always runs lease-exempt (read-only)."""
-    if sdk_mode == "plan":
-        return True
-    return effective_read_only
 
 
 def sdk_mode_from_record_json(record_json: str | None) -> SdkMode | None:
@@ -180,14 +192,16 @@ def apply_plan_mode_closeout_gate(
 
 
 __all__ = [
+    "PLAN_DISABLED_FIX_HINT",
     "PlanCloseoutPredicate",
+    "PlanSignalSource",
+    "ResolvedSdkMode",
     "SdkMode",
     "apply_plan_mode_closeout_gate",
-    "enforce_plan_read_only",
     "explicit_sdk_mode",
+    "plan_admit_refusal",
     "plan_closeout_verdict",
     "resolve_sdk_mode",
     "sdk_mode_for_dispatch",
     "sdk_mode_from_record_json",
-    "validate_sdk_mode_at_admit",
 ]

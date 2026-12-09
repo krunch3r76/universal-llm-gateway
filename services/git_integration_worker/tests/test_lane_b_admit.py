@@ -453,7 +453,6 @@ def test_lane_b_shared_master_lease_is_422(
 _LANE_A_FIX_HINT = (
     'Pass lane="B". Lane A is refused at admit. '
     "In-repo work and empty files_expected use a lane-B worktree. "
-    "sdk_mode=plan on lane B is read-only and does not take the write lease. "
     "cortex:// paths and paths outside the repo remain 422 "
     "CURSOR_LANE_B_SCOPE_REFUSED."
 )
@@ -466,12 +465,37 @@ _LANE_A_FIX_HINT = (
 @patch(
     "services.git_integration_worker.routes.cursor_sdk.emit_write_lease_acquired",
 )
-def test_plan_lane_b_admits_read_only_without_write_lease(
+@patch(
+    "services.git_integration_worker.routes.cursor_sdk.emit_git_worker_dispatch_rejected",
+)
+def test_plan_reject_no_side_effects(
+    mock_rejected: MagicMock,
     mock_emit: MagicMock,
     _mock_task: MagicMock,
     client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """AC1: sdk_mode=plan on lane B admits read-only and does not take the write lease."""
+    """Plan frontmatter on lane B: typed refusal without ledger or lease side effects."""
+    repo = tmp_path / "lane_b_repo"
+    repo.mkdir()
+    subprocess.run(
+        ["git", "init", "-b", "master"], cwd=repo, check=True, capture_output=True
+    )
+    from services.git_integration_worker.config import WorkerConfig
+    from services.git_integration_worker.routes import cursor_sdk as route_mod
+
+    cfg = WorkerConfig(
+        host="127.0.0.1",
+        port=8091,
+        source_repo=repo,
+        worktree_root=tmp_path / "wt",
+        dispatch_workspace=tmp_path / "dw",
+        green_gate_cmd=["true"],
+    )
+    monkeypatch.setattr(route_mod, "_CONFIG", cfg)
+    client.app.state.worker_config = cfg
+
     resp = client.post(
         "/api/v1/cursor/dispatch",
         json=_body(
@@ -482,27 +506,26 @@ def test_plan_lane_b_admits_read_only_without_write_lease(
             execution_id="exec-plan-b",
         ),
     )
-    assert resp.status_code == 200
+    assert resp.status_code == 422
     body = resp.json()
-    assert body["admitted"] is True
-    ledger = CursorDispatchLedger.instance()
-    read_only = ledger.read_read_only(dispatch_id="disp-plan-b")
-    assert read_only is True
-    from services.git_integration_worker.cursor_sdk_mode import (
-        sdk_mode_from_record_json,
-    )
-
-    row = _ledger_row("disp-plan-b")
-    sdk_mode = sdk_mode_from_record_json(row["record_json"])
-    assert sdk_mode == "plan"
+    assert body["code"] == "CURSOR_SDK_MODE_PLAN_DISABLED"
+    assert body.get("data", {}).get("plan_signal_source") == "packet_frontmatter"
+    with CursorDispatchLedger.instance()._connect() as conn:
+        assert (
+            conn.execute(
+                "SELECT 1 FROM cursor_sdk_dispatches WHERE dispatch_id='disp-plan-b'"
+            ).fetchone()
+            is None
+        )
     mock_emit.assert_not_called()
-    print(
-        "AC1 receipt "
-        f"admitted={body['admitted']} "
-        f"read_only={int(read_only)} "
-        f"sdk_mode={sdk_mode} "
-        f"emit_write_lease_acquired_called={mock_emit.called}"
+    mock_rejected.assert_called_once()
+    envelope = mock_rejected.call_args.args[0]
+    code = (
+        envelope.get("worker_error_code")
+        if isinstance(envelope, dict)
+        else envelope.worker_error_code
     )
+    assert code == "CURSOR_SDK_MODE_PLAN_DISABLED"
 
 
 @patch(

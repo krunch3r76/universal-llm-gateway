@@ -32,7 +32,7 @@ confer/freeform handoff) auto-invokes `reasoning-posture`. Mechanical
 | Model answer/reasoning | `team_dispatch(op="generate", role=<api_role>, contract=…, dispatch_thread_id=…, model?="provider/model")` |
 | ≥2-provider material-decision panel | `panel_dispatch`; see `consensus-steelman-posture` |
 | Code changes (settled, unattended) | `team_dispatch(op="generate", seat="cursor-sdk", contract="implement", lane="B", source_ref="todo:{slug}", dispatch_thread_id=…)` — in-repo implement uses lane B; attended `cursor-implement`/`web-implement` handoff is fallback |
-| Sparse recon / bind before implement | `team_dispatch(…, contract=freeform\|sketch\|investigate, sdk_mode=plan)` — artifact URIs only; follow with separate `contract=implement` after `implement_ready` — see `consult-routing` § cursor-sdk `sdk_mode` |
+| Sparse recon / bind before implement | In-seat or `contract=investigate` on cursor-sdk; `sdk_mode=plan` is disabled at GIW admit (`CURSOR_SDK_MODE_PLAN_DISABLED`). Follow with separate `contract=implement` after `implement_ready`. |
 | Packet heavy reasoning / web research | `team_dispatch(op="handoff", seat="web-anthropic", contract="confer", …)` or `panel_dispatch` |
 | Manual web handoff / self-handoff | `team_dispatch(op="handoff", seat="web-anthropic", contract="confer", packet_path=…)` |
 | Cursor IDE consult / implement | `handoff` roles `cursor-consult` / `cursor-implement` |
@@ -200,7 +200,7 @@ CODE_EXTRA call names below are **code-surface vocabulary** (see Surface gate).
 |---|---|
 | Workflow lane case studies | `cortex://notes/system/specs/dispatch-workflow-case-studies.md` |
 | Unattended code execution (cursor-sdk) | `consult-routing` § General execution lane + `cursor-sdk-instruction-standard` |
-| Plan vs agent on cursor-sdk | `consult-routing` § cursor-sdk `sdk_mode` · `docs/agent-guides/cursor-sdk-conversation-mode.md` |
+| Agent mode on cursor-sdk (plan disabled at admit) | `consult-routing` § cursor-sdk agent default |
 | Steer verbs (`park_for_restart`, `cancel_discard`, `inject`) and park/resume | `agent-bus-discipline` § Park → resume chain |
 
 ## Minimal operating summary

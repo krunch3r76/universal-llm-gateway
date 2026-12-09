@@ -85,10 +85,58 @@ async def test_worker_refusal_rolls_back_worker_and_parent_links() -> None:
 _LANE_A_FIX_HINT = (
     'Pass lane="B". Lane A is refused at admit. '
     "In-repo work and empty files_expected use a lane-B worktree. "
-    "sdk_mode=plan on lane B is read-only and does not take the write lease. "
     "cortex:// paths and paths outside the repo remain 422 "
     "CURSOR_LANE_B_SCOPE_REFUSED."
 )
+
+
+def test_generate_body_sdk_mode_extra_forbidden() -> None:
+    from pydantic import ValidationError
+
+    from .route import TeamDispatchGenerateBody
+
+    with pytest.raises(ValidationError):
+        TeamDispatchGenerateBody(
+            op="generate",
+            seat="cursor-sdk",
+            dispatch_thread_id="1",
+            job="freeform",
+            sdk_mode="plan",  # type: ignore[call-arg]
+        )
+
+
+@pytest.mark.asyncio
+async def test_giw_plan_disabled_propagates_without_residue() -> None:
+    handle = _handle(read_only=False)
+    worker_detail = {
+        "status_code": 422,
+        "code": "CURSOR_SDK_MODE_PLAN_DISABLED",
+        "message": "sdk_mode=plan is disabled for new admits (a:46294)",
+        "data": {
+            "plan_signal_source": "packet_frontmatter",
+            "validation_stage": "pre_admission",
+        },
+    }
+    from .admission import FrontierEndpointError
+
+    with (
+        patch(
+            "systems.frontier_consult.cursor_sdk_generate.dispatch_cursor_sdk_worker",
+            new=AsyncMock(return_value=(False, worker_detail)),
+        ),
+        patch(
+            "systems.frontier_consult.cursor_sdk_generate.rollback_admitted_dispatch_links",
+            new=AsyncMock(),
+        ) as rollback,
+        patch(
+            "systems.frontier_consult.cursor_sdk_generate.emit_sdk_worker_outcome",
+        ),
+        pytest.raises(FrontierEndpointError) as exc_info,
+    ):
+        await _finish_prepared_dispatch(handle)
+
+    rollback.assert_awaited_once()
+    assert exc_info.value.code == "CURSOR_SDK_MODE_PLAN_DISABLED"
 
 
 def test_worker_dispatch_error_projects_drain_refusal_fields() -> None:
