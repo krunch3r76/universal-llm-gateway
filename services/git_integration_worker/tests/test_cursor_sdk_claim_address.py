@@ -5,8 +5,8 @@ from __future__ import annotations
 import pytest
 
 from services.git_integration_worker.cursor_sdk_claim_address import (
-    AddressValidationError,
     CLAIM_ADDRESS_FIELD_DESCRIPTION,
+    AddressValidationError,
     normalize_address,
 )
 

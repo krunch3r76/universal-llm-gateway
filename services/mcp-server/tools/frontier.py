@@ -50,6 +50,7 @@ from universal_logging import get_logger
 from services.git_integration_worker.cursor_sdk_claim_address import (
     CLAIM_ADDRESS_FIELD_DESCRIPTION,
 )
+
 from ._dispatch_caller_agent import infer_caller_agent_for_conductor
 from ._frontier_intake import (
     normalize_dispatch_model,
