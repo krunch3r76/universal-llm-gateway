@@ -1,0 +1,17 @@
+# result-evidence-probe — read-only registry surface for verb-layer result evidence (I6).
+schema_version: 6
+id: result-evidence-probe
+version: "1.0"
+type: live_verify
+category: live_verify
+description: >
+  Read-only probe of the loaded pipeline registry: requested member id vs
+  registered flag and declaration_sha256 (ObservedFact or UnknownFact).
+output: report
+
+options:
+  timeout_seconds: 30
+
+steps:
+  - name: report
+    type: result_evidence_probe_v1
