@@ -58,8 +58,8 @@ class CursorDispatchRequest(BaseModel):
         default=None,
         validation_alias=AliasChoices("sdk_mode", "conversation_mode"),
         description=(
-            "Cursor SDK conversation mode. ``plan`` runs read-only plan-first "
-            "(no land claims); ``agent`` is the default implement/recon executor."
+            "Cursor SDK conversation mode. ``plan`` is rejected at admit "
+            "(CURSOR_SDK_MODE_PLAN_DISABLED); ``agent`` is the default."
         ),
     )
     close_contract: Literal["lead", "auto"] = "auto"

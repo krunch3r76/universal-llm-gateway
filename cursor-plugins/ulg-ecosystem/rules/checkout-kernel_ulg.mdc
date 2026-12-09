@@ -43,7 +43,7 @@ bind a:29557
 
 attended IDE = live shared checkout
 need feature/review/land branch on shared tip ⇒ ¬ `git checkout` the shared tip onto that branch — use always-apply `shared-checkout-worktree_ulg` (clean `git worktree add`; shared tip stays `master` ∨ whatever it already holds)
-`cursor-sdk` generate ⇒ pass `lane="B"` for every top-level admit, including cortex-only, read-only, ∧ `sdk_mode=plan` (throwaway worktree is the default checkout)
+`cursor-sdk` generate ⇒ pass `lane="B"` for every top-level admit, including cortex-only and read-only (throwaway worktree is the default checkout); `sdk_mode=plan` ⇒ 422 at admit
 omit `lane` ⇒ not Lane B
 empty `files_expected` ∧ omit `lane` ⇒ Lane A
 Lane A is the exception, not the read-only lane

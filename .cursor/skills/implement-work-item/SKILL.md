@@ -43,26 +43,26 @@ When the work thread or scoreboard shows a terminal plan dispatch on this
    does not satisfy implement admission.
 4. **Nest shape** — implement admit uses `nest_under=<plan_dispatch_id>`,
    `sdk_mode: agent` (or omit — implement-class defaults agent). **`sdk_mode=plan`
-   on `contract=implement` → 422** (`validate_sdk_mode_at_admit`).
-5. **W3 plan leg** — nested `ask|recon|seed` legs declare `sdk_mode: plan` on
-   the wire or in the packet when read-only plan mode is intended; the conductor
-   (or lead) still fires the explicit implement nest after `PLAN_COMPLETE`.
+   on `contract=implement` → 422** (`CURSOR_SDK_MODE_PLAN_DISABLED`).
+5. **W3 nested recon** — new `sdk_mode=plan` admits are disabled; use agent or
+   `contract=investigate`. Harvest **historical** terminal plan closeouts before
+   implement when the scoreboard shows a completed plan leg.
 
 | Prior verdict | Implement pickup |
 |---|---|
 | `PLAN_COMPLETE` + artifact URIs | Proceed — bind plan spec into implement packet `<corpus>` |
 | `PARTIAL` | Proceed only if packet names which open forks block implement; else halt |
-| Missing / plan claimed land | **Halt** — plan forbids land; re-run plan or fix closeout |
+| Missing / plan claimed land | **Halt** — plan forbids land; fix closeout or use agent/investigate recon (plan admits are disabled) |
 | No plan leg, direct implement | Skip § Plan-leg pickup |
 
-SoT: `cursor_sdk_mode.py` · `docs/agent-guides/cursor-sdk-conversation-mode.md`.
+SoT: `cursor_sdk_mode.py` · `consult-routing` § cursor-sdk agent mode.
 
 ## sdk_mode decision (implement pickup)
 
 | Situation | `sdk_mode` | `contract` |
 |---|---|---|
 | Executing code after plan bind | **`agent`** (default) | `implement` \| `pure-mechanical` |
-| Sparse recon still owed | **`plan`** | `none` \| `recon` \| `seed` \| `consult` — **not** this skill's implement path |
+| Sparse recon still owed | **`agent`** or in-seat / `investigate` | **not** this skill's implement path — `sdk_mode=plan` refused at admit |
 | Conductor orchestrating | **`agent`** | `conductor` |
 
 ## Protocol (implement leg)

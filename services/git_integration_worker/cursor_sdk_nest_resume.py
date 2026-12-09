@@ -128,9 +128,10 @@ class NestResumeAdmit(NamedTuple):
 
     ``admitted`` means the resume row landed and owns the lease. ``lost``
     means another resumer already owns the claim, so the caller must not
-    release or promote. ``refused`` means this call declined. A permanent
-    refusal leaves the row sealed so the caller may promote. A retryable
-    refusal restores the park first; promote then sees that row and waits.
+    release or promote. ``refused`` means this call declined. Plan-disabled parents return
+    ``refused`` without sealing. Other permanent refusals leave the row
+    sealed so the caller may promote. A retryable refusal restores the
+    park first; promote then sees that row and waits.
     """
 
     outcome: str
@@ -532,8 +533,9 @@ async def admit_nest_parent_resume(
     The seal is ``claim_parked_parent_resume``. Only the call whose update
     changed the row admits. ``lost`` covers a second resumer, including
     ``already_claimed_by_us``, so the caller must not promote. ``refused``
-    is an ineligible or failed admit after this call sealed the row; the
-    handed slot is released before return. A retryable failure (HTTP 503,
+    covers plan-disabled parents (no seal), an ineligible admit, or a failed
+    admit after this call sealed the row; the handed slot is released before
+    return when applicable. A retryable failure (HTTP 503,
     HTTP 409 ``CURSOR_WRITE_LEASE_HELD``, or a raised admit) restores the
     parent through ``undo_unadmitted_hand_claim`` instead of leaving it
     cancelled. The child must already be terminal so the work-key peer
@@ -548,6 +550,15 @@ async def admit_nest_parent_resume(
     ledger = CursorDispatchLedger.instance()
     reason = resume_eligibility_reason(ledger, parent_id=parent_id)
     resume_id = f"{parent_id}-nr1"
+    from services.git_integration_worker.cursor_sdk_mode import sdk_mode_for_dispatch
+
+    if sdk_mode_for_dispatch(parent_id) == "plan":
+        logger.warning(
+            "nest parent resume refused parent=%s code=CURSOR_SDK_MODE_PLAN_DISABLED "
+            "plan_signal_source=resume_parent",
+            parent_id,
+        )
+        return NestResumeAdmit("refused")
     claim = await asyncio.to_thread(
         claim_parked_parent_resume,
         parent_id,

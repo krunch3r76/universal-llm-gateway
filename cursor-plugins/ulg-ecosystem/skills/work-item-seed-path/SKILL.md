@@ -284,14 +284,10 @@ this *is* a mission followup. Stock skills are a prompt verb, never `skills=`.
 Problem/Scope/Acceptance may be sparse. **Do not** set
 `implement_ready`. **Do not** hand to `/layer` yet.
 
-**Plan-first recon (cursor-sdk):** when S4a spawns a sparse recon leg before
-implement, set packet `sdk_mode: plan` (or rely on `read_only=true` default on
-`consult|none|ask|recon|seed`) so the nested dispatch runs Cursor SDK **plan**
-mode — artifact URIs only, no land claims. Follow with a separate
-`contract=implement` dispatch (`sdk_mode: agent` or omit) after the seated
-conductor stamps the **`implement_ready` assertion** (Gate-2 densify). SoT:
-`docs/agent-guides/cursor-sdk-conversation-mode.md` ·
-`services/git_integration_worker/cursor_sdk_mode.py`.
+**Recon before implement (cursor-sdk):** sparse recon uses agent default or
+`contract=investigate`; `sdk_mode=plan` is refused at admit. Follow with
+`contract=implement` after the seated conductor stamps **`implement_ready`**
+(Gate-2 densify). SoT: `consult-routing` · `cursor_sdk_mode.py`.
 
 #### G-row `sdk_mode` ladder (conductor-owned — BINDING default)
 
@@ -302,19 +298,20 @@ CDP rows (G1/G2/G4/G6) are out of scope — they use `team_dispatch(model=cdp/�
 |---|---|---|---|---|
 | **G1** | Architecture consult | — (CDP `session=ask, job=freeform`) | — | Never cursor-sdk plan |
 | **G2** | Frame | — (CDP; transport per conductor profile) | — | — |
-| **G3** | Sparse recon / bind / densify-before-ready | `none` \| `recon` \| `seed` \| `consult` | **`plan`** | `implement_ready` assertion stamped or dense packet ⇒ **`agent`** + `contract=implement` |
+| **G3** | Sparse recon / bind / densify-before-ready | `none` \| `recon` \| `seed` \| `consult` | **`agent`** | `implement_ready` assertion stamped ⇒ **`contract=implement`** |
 | **G4** | Skeptic | — (CDP) | — | — |
-| **G5** | Implement | `implement` \| `pure-mechanical` | **`agent`** | `sdk_mode=plan` **422** at admit (`validate_sdk_mode_at_admit`) |
+| **G5** | Implement | `implement` \| `pure-mechanical` | **`agent`** | `sdk_mode=plan` **422** at admit (`CURSOR_SDK_MODE_PLAN_DISABLED`) |
 | **G6** | After-ship review | — (CDP `contract=delivery-review`) | — | — |
 | **G7** | Land / merge | `conductor` (orchestrator) | **`agent`** | Conductor admit is always agent-class |
 
-**W3 plan → implement:** when a G3 plan leg closes
-`plan:closeout_verdict=PLAN_COMPLETE`, the conductor's `NEXT_ADMIT` is a nested
-`contract=implement` dispatch with `nest_under=<plan_dispatch_id>` (inherit lane
-+ worktree). Read plan closeout fields (`open_forks`, `spec_sha256`,
-`artifact_paths`, verdict) before authoring the implement packet. Sparse nested
-`ask|recon|seed` legs use explicit/packet **`sdk_mode: plan`** when plan mode
-is intended; the conductor still owns the explicit implement nest after harvest.
+**W3 implement after plan harvest (historical only):** new admits with
+`sdk_mode=plan` or plan frontmatter return **422**
+`CURSOR_SDK_MODE_PLAN_DISABLED` — there is no live plan leg. When harvesting a
+**terminal** ledger row already stamped `plan`, read its closeout fields
+(`open_forks`, `spec_sha256`, `artifact_paths`, `plan:closeout_verdict`) and bind
+that spec into a nested **`contract=implement`** dispatch (`nest_under=<plan_id>`,
+**agent** mode). Recon/densify before implement uses **`agent`** or
+`contract=investigate` / `recon` on **G3**, not plan admit.
 
 **S4b — rich-seed after G1 harvest (conductor):** after architecture consult
 harvest, densify Problem/Scope/Acceptance on the **same slug**, hang

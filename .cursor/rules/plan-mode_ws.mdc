@@ -1,5 +1,5 @@
 ---
-description: On Plan-mode entry in this workspace, or when routing a cursor-sdk sdk_mode plan dispatch.
+description: Historical cursor-sdk plan closeouts and IDE Plan mode pointer (new plan admits disabled).
 alwaysApply: false
 rule_category: workflow
 apply_tier: command
@@ -9,51 +9,29 @@ trigger_match_terms:
   - plan-first
   - conversation_mode
   - cursor-sdk plan
+  - plan:closeout_verdict
 ---
-# Plan Mode — workspace extension (cursor-sdk)
+# Plan surfaces — workspace extension
 
 Parent rule: `../.cursor/rules/plan-mode.mdc` (Cursor IDE Plan mode checklist).
-This file adds **cursor-sdk `sdk_mode: plan`** — a distinct but composable
-plan-first dispatch path on the SDK substrate.
 
-## Two plan surfaces
+## cursor-sdk `sdk_mode=plan` (a:46294)
 
-| Surface | Mechanism | Output | Land |
-|---|---|---|---|
-| **Cursor IDE Plan mode** | IDE mode switch + parent `plan-mode.mdc` checklist | `tmp/prompts/{project}/phase{n}.md` | Lead / attended implement |
-| **cursor-sdk plan mode** | `sdk_mode: plan` on `team_dispatch(seat=cursor-sdk)` | cortex:// sidecars, specs, reviews | **Forbidden** on plan leg — nest `job=implement` after |
+**New admits:** `sdk_mode=plan` (wire, frontmatter, or resume of a plan parent)
+is refused at GIW with `CURSOR_SDK_MODE_PLAN_DISABLED`. There is no
+`team_dispatch` / Stargate `sdk_mode` field — use agent (default) or omit.
 
-Do not conflate them: IDE Plan mode is in-seat authoring; cursor-sdk plan is a
-headless read-only dispatch (`read_only=true`, lease-exempt) that closes with
-`plan:closeout_verdict=PLAN_COMPLETE|PARTIAL`.
+**Historical rows** already stamped `plan` on the ledger keep
+`plan:closeout_verdict` closeout rules until disposition;
+queued promotion reuses stamped `sdk_mode` (no rewrite).
 
-## When to use cursor-sdk plan
+SoT: `services/git_integration_worker/cursor_sdk_mode.py` · `consult-routing`
+§ cursor-sdk agent mode.
 
-- Sparse recon / architecture bind before implement (`job: freeform|consult|ask|recon|seed`)
-- Conductor G3 row before `implement_ready` (`work-item-seed-path` G-row ladder)
-- Packet or wire explicitly names `sdk_mode: plan`
-- `read_only=true` on plan-default contracts (unless `sdk_mode: agent` overrides)
+## Cursor IDE Plan mode (unchanged)
 
-## When **not** to use cursor-sdk plan
+IDE Plan mode is in-seat authoring (`tmp/prompts/…`); do not conflate with the
+retired cursor-sdk plan admit path.
 
-- `implement`, `pure-mechanical`, `conductor` — worker **422** for `sdk_mode=plan`
-- Default implement dispatches (omit → `agent`)
-
-## After plan — implement handoff
-
-1. Plan closeout: artifact URIs + `plan:closeout_verdict=PLAN_COMPLETE`
-2. Stamp `implement_ready` on todo when densify complete
-3. Nest or sibling dispatch: `contract=implement`, `sdk_mode: agent` (or omit),
-   `nest_under=<plan_dispatch_id>` when continuing on same worktree
-
-Plan closeouts carry structured fields (`open_forks`, `spec_sha256`,
-`dense_spec_valid`, `files_expected`, `acceptance_criteria`) and
-`plan:closeout_verdict=PLAN_COMPLETE|PARTIAL` — see
-`services/git_integration_worker/cursor_sdk_mode.py` § plan gate.
-
-Skills: `consult-routing` § cursor-sdk `sdk_mode` · `conductor` § Scoreboard
-`sdk_mode` column · `implement-work-item` § Plan-leg pickup ·
-`handoff-packet-authoring` § `sdk_mode:` examples.
-
-SoT: `docs/agent-guides/cursor-sdk-conversation-mode.md` ·
-`services/git_integration_worker/cursor_sdk_mode.py`.
+Skills: `implement-work-item` § Plan-leg pickup (harvest terminal plan
+closeouts before implement) · `conductor` § Scoreboard historical `Mode` column.

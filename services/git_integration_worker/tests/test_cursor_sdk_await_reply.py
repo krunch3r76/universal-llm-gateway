@@ -120,6 +120,15 @@ def _admit_stubs(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
             return await real_admit(
                 req, cfg=cfg, controller=controller, request=request
             )
+        if req.resume_of:
+            from services.git_integration_worker.cursor_sdk_mode import (
+                sdk_mode_for_dispatch,
+            )
+
+            if sdk_mode_for_dispatch(str(req.resume_of).strip()) == "plan":
+                return await real_admit(
+                    req, cfg=cfg, controller=controller, request=request
+                )
         ledger = CursorDispatchLedger.instance()
         try:
             ledger.admit(
@@ -1955,3 +1964,60 @@ async def test_restart_then_reply_seals_running_await(
     )
     assert _children("d-live") == ["d-live-c1"]
     assert _row("d-live-c1")["thread_id"] == _row("d-live")["thread_id"]
+
+
+@pytest.mark.asyncio
+async def test_await_resume_plan_parent_refused(tmp_path: Path) -> None:
+    _seed_running("d-plan", tmp_path=tmp_path)
+    _record_generate(tmp_path, "d-plan")
+    ledger = CursorDispatchLedger.instance()
+    ledger.merge_record_json(dispatch_id="d-plan", patch={"sdk_mode": "plan"})
+    bus = _bus()
+    turns = _Turns()
+    assert await _park("d-plan", bus=bus, turns=turns, tmp_path=tmp_path)
+    _mark_completed("d-plan")
+    turns.turns[_COORD_THREAD] = [_reply_turn()]
+    before = _row("d-plan")
+    before_rec = json.loads(before["record_json"])
+    summary = await _tick(bus=bus, turns=turns)
+    assert ("d-plan", "CURSOR_SDK_MODE_PLAN_DISABLED") in summary.refused
+    after = _row("d-plan")
+    assert after["status"] == before["status"]
+    assert after["park_resumed_by"] is None
+    park = json.loads(after["record_json"])["park"]
+    assert park["resume_attempts"] == 1
+    assert park["resume_refusals"][-1]["reason"] == "CURSOR_SDK_MODE_PLAN_DISABLED"
+    assert json.loads(after["record_json"]).get("sdk_mode") == before_rec.get("sdk_mode")
+    assert _children("d-plan") == []
+
+
+@pytest.mark.asyncio
+async def test_await_resume_plan_parent_refusal_cap_expires_park(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC6a await: refusal cap sets park.expired_at; no child; never agent-admits."""
+    from services.git_integration_worker import cursor_sdk_await_reply as mod
+
+    monkeypatch.setattr(mod, "_MAX_RESUME_ATTEMPTS", 2)
+    _seed_running("d-plan-cap", tmp_path=tmp_path)
+    _record_generate(tmp_path, "d-plan-cap")
+    ledger = CursorDispatchLedger.instance()
+    ledger.merge_record_json(dispatch_id="d-plan-cap", patch={"sdk_mode": "plan"})
+    bus = _bus()
+    turns = _Turns()
+    assert await _park("d-plan-cap", bus=bus, turns=turns, tmp_path=tmp_path)
+    _mark_completed("d-plan-cap")
+    status_before = _row("d-plan-cap")["status"]
+    turns.turns[_COORD_THREAD] = [_reply_turn()]
+    first = await _tick(bus=bus, turns=turns)
+    assert ("d-plan-cap", "CURSOR_SDK_MODE_PLAN_DISABLED") in first.refused
+    assert first.expired == []
+    second = await _tick(bus=bus, turns=turns)
+    assert ("d-plan-cap", "CURSOR_SDK_MODE_PLAN_DISABLED") in second.refused
+    assert second.expired == ["d-plan-cap"]
+    after = _row("d-plan-cap")
+    assert after["status"] == status_before
+    park = json.loads(after["record_json"])["park"]
+    assert park.get("expired_at")
+    assert json.loads(after["record_json"]).get("sdk_mode") == "plan"
+    assert _children("d-plan-cap") == []

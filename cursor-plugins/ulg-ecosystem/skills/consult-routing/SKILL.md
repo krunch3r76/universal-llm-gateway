@@ -421,9 +421,7 @@ parameter**, not packet prose. Distinct from `dispatch_lane` (path-sim).
 **Caller recipe** — Lane B is the only checkout for top-level cursor-sdk
 generate. Pass `lane="B"`. Lane A is refused at admit (422
 `CURSOR_LANE_A_REFUSED`; the error carries `fix_hint`). In-repo generates
-and empty `files_expected` use a lane-B worktree, including `sdk_mode=plan`
-and other read-only admits. Plan mode on lane B is read-only and does not
-take the write lease. `cortex://` paths and paths outside the repo are 422
+and empty `files_expected` use a lane-B worktree. `cortex://` paths and paths outside the repo are 422
 `CURSOR_LANE_B_SCOPE_REFUSED`. Omit is **not** a preference. MCP + Stargate
 return 422 `lane_required` on top-level omit. Omit only when `nest_under` or
 `resume_of` inherits parent isolation. `contract=wrap` is exempt.
@@ -432,14 +430,14 @@ instructions.
 
 | Situation | Pass | Why |
 |---|---|---|
-| top-level generate, including implement, bind-only, empty `files_expected`, read-only, and `sdk_mode=plan` | `lane="B"` | only checkout; plan on lane B does not take the write lease |
+| top-level generate, including implement, bind-only, empty `files_expected`, and read-only | `lane="B"` | only checkout |
 | `cortex://` or paths outside the repo | fix the scope onto the repo | 422 `CURSOR_LANE_B_SCOPE_REFUSED`; lane A is not an escape |
 | `nest_under` / `resume_of` | omit | inherit parent isolation |
 
 **cursor-auto nested implement-class:** Auto stamps `lane="B"` on nested
 cursor-sdk POST for `job.contract` in `{implement, verify}` when `job.lane` is
 unset and the leg is not `read_only`. Seats still pass `lane="B"` on
-bind-only, confer, investigate, read-only, and `sdk_mode=plan` admits.
+bind-only, confer, investigate, and read-only admits.
 GIW's omit-inference to Lane A is why omit is forbidden, not a reason to
 choose A. Opus `agent_bus.request(lane=)` remains an optional override — the
 default must not require the knob.
@@ -479,41 +477,17 @@ Stay on one designated tree per arc: reuse when `nest_under`, `resume_of`, or
 `lookup_lane_worktree(thread_id)` already holds a worktree — see `git-posture`
 § Stay on one designated tree. `conductor` defers this recipe here.
 
-## cursor-sdk `sdk_mode` — plan vs agent (BINDING)
+## cursor-sdk agent mode (BINDING)
 
-Wire: `sdk_mode` on `team_dispatch` body or packet frontmatter (`conversation_mode`
-alias on Stargate). Resolved at admit by `cursor_sdk_mode.resolve_sdk_mode`.
-SoT: `services/git_integration_worker/cursor_sdk_mode.py` ·
-`docs/agent-guides/cursor-sdk-conversation-mode.md`.
+**`sdk_mode=plan` is disabled for new admits (a:46294).** GIW returns
+`CURSOR_SDK_MODE_PLAN_DISABLED` when plan appears on the wire (`sdk_mode` /
+`conversation_mode`), packet frontmatter, or a plan-stamped `resume_of` parent.
+There is no MCP or Stargate `sdk_mode` field on `team_dispatch` — use agent
+(default) or omit. SoT: `services/git_integration_worker/cursor_sdk_mode.py`.
 
-### Decision table
-
-| Need | `contract` | Default `sdk_mode` | Explicit override | Incompatible |
-|---|---|---|---|---|
-| Bind / recon / freeform | `none` or `sketch` | **`agent`** | `sdk_mode: plan` on the wire or in packet frontmatter | — |
-| Packet names plan-first | any non-implement-class | wire or frontmatter `sdk_mode` | `sdk_mode: agent` | — |
-| Code implement / mechanical | `implement` \| `pure-mechanical` | **`agent`** | omit ok | **`sdk_mode=plan` → 422** |
-| Conductor orchestration | `conductor` | **`agent`** | — | **`sdk_mode=plan` → 422** |
-| After `PLAN_COMPLETE` | `implement` | **`agent`** | nest `nest_under=<plan_id>` | plan land claims forbidden |
-
-`consult`, `ask`, `recon`, and `seed` are not `team_dispatch` generate contracts. `consult` remains the handoff-derivation default when the override is omitted. `ask` / `recon` / `seed` are `agent_bus.request` contracts.
-
-### Resolution order (v1)
-
-1. Wire `sdk_mode` on request body (if set)
-2. Packet frontmatter `sdk_mode:`
-3. Else **`agent`**
-
-`resolve_sdk_mode` does not select `plan` from `read_only` or from the contract name. Plan is explicit.
-
-### cursor-auto nested hook (W3)
-
-A nested leg resolves **`agent`** unless it declares **`sdk_mode: plan`** on the wire or in packet frontmatter. That does **not** auto-fire implement — conductor `NEXT_ADMIT` nests implement after plan harvest (`conductor` § Scoreboard `sdk_mode` column).
-
-### Closeout
-
-Plan dispatches: `plan:closeout_verdict=PLAN_COMPLETE|PARTIAL`, artifact URIs only,
-no `landed`. Implement dispatches: normal land / `land_disposition` rules.
+Historical rows already stamped `plan` keep their closeout gate until disposition;
+promotion reuses stamped mode. Implement dispatches: normal land /
+`land_disposition` rules.
 
 ## Scripts / satellites — composed client surface
 

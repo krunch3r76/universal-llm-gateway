@@ -4520,32 +4520,51 @@ async def admit_cursor_dispatch(
         )
     effective_read_only = _effective_read_only(req, contract)
     from services.git_integration_worker.cursor_sdk_mode import (
-        enforce_plan_read_only,
+        PLAN_DISABLED_FIX_HINT,
+        plan_admit_refusal,
         resolve_sdk_mode,
-        validate_sdk_mode_at_admit,
+        sdk_mode_for_dispatch,
     )
 
-    resolved_sdk_mode = resolve_sdk_mode(
+    resume_parent_mode = None
+    if req.resume_of:
+        resume_parent_mode = sdk_mode_for_dispatch(str(req.resume_of).strip())
+    resolved_sdk = resolve_sdk_mode(
         req,
-        contract=contract,
         packet_text=packet_text,
-        effective_read_only=effective_read_only,
+        resume_parent_mode=resume_parent_mode,
     )
-    sdk_mode_refusal = validate_sdk_mode_at_admit(resolved_sdk_mode, contract=contract)
-    if sdk_mode_refusal is not None:
+    plan_refusal = plan_admit_refusal(resolved_sdk)
+    if plan_refusal is not None:
         return _reject_pre_admission(
             req,
-            worker_error_code="CURSOR_SDK_MODE_CONFLICT",
+            worker_error_code="CURSOR_SDK_MODE_PLAN_DISABLED",
             failure_layer="validation",
             http_status=422,
-            detail_summary=sdk_mode_refusal,
-            invalid_fields=["sdk_mode", "handoff_contract"],
+            detail_summary=plan_refusal,
+            invalid_fields=["sdk_mode"],
+            retryable=False,
+            validation_stage="pre_admission",
+            extra_data={
+                "plan_signal_source": resolved_sdk.plan_signal_source,
+                "resume_of": str(req.resume_of).strip() if req.resume_of else None,
+                "fix_hint": PLAN_DISABLED_FIX_HINT,
+            },
         )
-    effective_read_only = enforce_plan_read_only(resolved_sdk_mode, effective_read_only)
+    resolved_sdk_mode = resolved_sdk.mode
     if req.resume_of:
         parent_id = str(req.resume_of).strip()
-        if parent_id and ledger.read_read_only(dispatch_id=parent_id):
-            effective_read_only = True
+        if parent_id:
+            parent_row = load_parent_row(ledger, parent_id=parent_id)
+            if parent_row is None:
+                logger.warning(
+                    "resume_of parent missing for read_only inherit: "
+                    "parent_id=%s child_dispatch_id=%s",
+                    parent_id,
+                    req.dispatch_id,
+                )
+            elif ledger.read_read_only(dispatch_id=parent_id):
+                effective_read_only = True
     if wire_lane_explicit(req) == "A":
         return _reject_pre_admission(
             req,
@@ -4559,7 +4578,6 @@ async def admit_cursor_dispatch(
                 "fix_hint": (
                     'Pass lane="B". Lane A is refused at admit. '
                     "In-repo work and empty files_expected use a lane-B worktree. "
-                    "sdk_mode=plan on lane B is read-only and does not take the write lease. "
                     "cortex:// paths and paths outside the repo remain 422 "
                     "CURSOR_LANE_B_SCOPE_REFUSED."
                 )

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -906,3 +907,79 @@ def test_busy_status_ignores_exited_parked_parent() -> None:
     assert all(
         row.get("dispatch_id") != "parent-busy" for row in envelope["active_holders"]
     )
+
+
+def _parent_snapshot(ledger: CursorDispatchLedger, parent_id: str) -> dict[str, Any]:
+    with ledger._connect() as conn:
+        row = conn.execute(
+            "SELECT status, terminal_status, terminal_at, park_child_dispatch_id, "
+            "park_resumed_by, record_json FROM cursor_sdk_dispatches "
+            "WHERE dispatch_id=?",
+            (parent_id,),
+        ).fetchone()
+    return {k: row[k] for k in row.keys()} if row is not None else {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", ["parked_waiting", "running"])
+async def test_nest_resume_plan_parent_refused_untouched(scenario: str) -> None:
+    ledger = CursorDispatchLedger.instance()
+    parent_id = f"parent-plan-{scenario}"
+    child_id = f"{parent_id}-child"
+    if scenario == "parked_waiting":
+        _seed_exited_parent(
+            ledger,
+            parent_id=parent_id,
+            child_id=child_id,
+            child_terminal="completed",
+        )
+    else:
+        _admit(ledger, parent_id, contract="freeform")
+        ledger.mark_running(dispatch_id=parent_id)
+        _admit(
+            ledger,
+            child_id,
+            contract="freeform",
+            nest_under=parent_id,
+            work_key=f"friction:{parent_id}",
+            lease_key=f"/repo/{parent_id}",
+        )
+        ledger.mark_terminal(dispatch_id=child_id, terminal_status="completed")
+    ledger.merge_record_json(dispatch_id=parent_id, patch={"sdk_mode": "plan"})
+    before = _parent_snapshot(ledger, parent_id)
+    admitted = AsyncMock()
+    with (
+        patch(
+            "services.git_integration_worker.routes.cursor_sdk.admit_cursor_dispatch",
+            admitted,
+        ),
+        patch(
+            "services.git_integration_worker.cursor_sdk_nest_resume._hand_slot_to_resume",
+        ) as hand_slot,
+    ):
+        result = await admit_nest_parent_resume(
+            parent_id,
+            child_id=child_id,
+            controller=object(),
+            cfg=object(),
+        )
+    assert result.outcome == "refused"
+    admitted.assert_not_called()
+    hand_slot.assert_not_called()
+    after = _parent_snapshot(ledger, parent_id)
+    assert after["status"] == before["status"]
+    assert after["terminal_status"] == before["terminal_status"]
+    assert after["terminal_at"] == before["terminal_at"]
+    assert after["park_child_dispatch_id"] == before["park_child_dispatch_id"]
+    assert after["park_resumed_by"] == before["park_resumed_by"]
+    record = json.loads(after["record_json"])
+    assert "resume_retain" not in record
+    from services.git_integration_worker.cursor_sdk_mode import sdk_mode_from_record_json
+
+    assert sdk_mode_from_record_json(after["record_json"]) == "plan"
+    with ledger._connect() as conn:
+        nr1 = conn.execute(
+            "SELECT dispatch_id FROM cursor_sdk_dispatches WHERE dispatch_id=?",
+            (f"{parent_id}-nr1",),
+        ).fetchone()
+    assert nr1 is None

@@ -1615,3 +1615,27 @@ async def test_nest_under_satellite_stamps_inherit_on_lane_selected(
     resp = await admit_cursor_dispatch(child, cfg=cfg, controller=_controller())
     assert resp.status_code == 200, bytes(resp.body).decode()
     assert selected and selected[0]["workspace_inherited_from"] == "p-37533-nest"
+
+
+@pytest.mark.asyncio
+async def test_park_resume_plan_parent_refused_row_left_parked(
+    tmp_path: Path,
+) -> None:
+    _seed_parked("p-plan", thread_id="7099", tmp_path=tmp_path)
+    ledger = CursorDispatchLedger.instance()
+    ledger.merge_record_json(dispatch_id="p-plan", patch={"sdk_mode": "plan"})
+    status_before = _row("p-plan")["status"]
+    summary = await resume_parked_dispatches(
+        cfg=load_config(), controller=_controller(), code_version="v", bus=_bus()
+    )
+    assert ("p-plan", "CURSOR_SDK_MODE_PLAN_DISABLED") in summary.refused
+    row = _row("p-plan")
+    assert row["status"] == status_before
+    assert row["park_resumed_by"] is None
+    park = json.loads(row["record_json"])["park"]
+    assert park["resume_attempts"] == 1
+    assert park["resume_refusals"][-1]["reason"] == "CURSOR_SDK_MODE_PLAN_DISABLED"
+    from services.git_integration_worker.cursor_sdk_mode import sdk_mode_from_record_json
+
+    assert sdk_mode_from_record_json(row["record_json"]) == "plan"
+    assert _row("p-plan-r1") is None
