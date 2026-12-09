@@ -3,20 +3,15 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from datetime import UTC, datetime, timedelta
+from unittest.mock import MagicMock
 
 import pytest
-
-from unittest.mock import MagicMock
 
 from systems.pipeline.core.execution.async_tracker import (
     PipelineExecutionRecord,
     PipelineExecutionResult,
     PipelineExecutionTracker,
 )
-from systems.pipeline.core.executor.outcome_assembly import assemble_outcome
-from systems.pipeline.core.executor.prepared import PreparedPipelineExecution
-from systems.pipeline.core.handlers.step_output import StepOutput
-from systems.pipeline.core.schemas import PipelineSpec, StepConfig
 from systems.pipeline.core.execution.async_tracker_delivery.outcome import (
     DeliveryOutcome,
 )
@@ -33,6 +28,10 @@ from systems.pipeline.core.execution.dispatch_journal_transitions import (
     migrate_schema_sync,
     write_transition_sync,
 )
+from systems.pipeline.core.executor.outcome_assembly import assemble_outcome
+from systems.pipeline.core.executor.prepared import PreparedPipelineExecution
+from systems.pipeline.core.handlers.step_output import StepOutput
+from systems.pipeline.core.schemas import PipelineSpec, StepConfig
 
 
 def _iso(dt: datetime) -> str:
