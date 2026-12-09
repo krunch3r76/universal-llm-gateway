@@ -12,9 +12,10 @@ trigger_match_terms:
 ---
 # Event-only seat wake
 
-**Invariant:** `wake(IDE ∨ house seat) ⇒ real_event` ∧ `¬wake(idle_timer)`. Digests are deduped ∧ rate-limited. `decision:ide-house-seats-event-only-wake-and-digest-rate-limit` (`a:39651`).
+**Invariant:** `wake(IDE ∨ house seat) ⇒ real_event (idle timers churn seats without actionable bus signal)`. Digests are deduped ∧ rate-limited. `decision:ide-house-seats-event-only-wake-and-digest-rate-limit` (`a:39651`).
 
-`real_event ∈ {land (worker closeout), VERDICT / review apply, blocker (FAILED, BLOCKED, OPERATOR_GATE, HOLD_MERGE, checks_failed), new REQUEST}`; ¬ idle `checkpoint_due` ∧ ¬ `--heartbeat` / 20 min timers ∧ ¬ `ORIENTED`-only churn.
+`real_event ∈ {land (worker closeout), VERDICT / review apply, blocker (FAILED, BLOCKED, OPERATOR_GATE, HOLD_MERGE, checks_failed), new REQUEST}`.
+`idle-only signal ⇒ ¬wake(idle_timer); ¬ idle checkpoint_due ∧ ¬ --heartbeat / 20 min timers ∧ ¬ ORIENTED-only churn`.
 
 | Layer | Rule |
 |---|---|
@@ -22,4 +23,4 @@ trigger_match_terms:
 | Attended `--loop` | `--heartbeat` default **0**. `emit(AGENT_LOOP_TICK_liaison) ⇒ digest changed ∧ (real_event ∨ fresh context-budget stop)` |
 | DIGEST publish | semantic content-hash dedupe across ticks/processes; minimum interval default **300s** (`LIAISON_DIGEST_MIN_INTERVAL_S`); `publish_if_enabled(..., require_change=True)` on ticker loops |
 
-Code: `libs/bus_watch/spawn_on_wake.py` · `scripts/liaison-tick.py` · `libs/bus_watch/digest_publish.py`. Liaison IDE hop successors attach watcher tails only — ¬ idle heartbeat re-arm (`liaison-hop-retire_ulg.mdc`).
+Code: `libs/bus_watch/spawn_on_wake.py` · `scripts/liaison-tick.py` · `libs/bus_watch/digest_publish.py`. `liaison IDE hop successor ⇒ attach watcher tails only; ¬ idle heartbeat re-arm` (`liaison-hop-retire_ulg.mdc`).

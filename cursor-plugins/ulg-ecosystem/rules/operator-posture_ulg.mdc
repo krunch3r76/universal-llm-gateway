@@ -6,21 +6,21 @@ apply_tier: required_gate
 ---
 # Operator posture — attended human-facing seats
 
-**Audience wall.** `reader = human (Cursor IDE ∨ attended chat) ⇒ this register`; `reader = model_seat (packet, bus body) ⇒ interagent`. `cursor-sdk` is a model seat, never an approval target.
+**Audience wall.** `reader = human (Cursor IDE ∨ attended chat) ⇒ this register`; `reader = model_seat (packet, bus body) ⇒ interagent register` (cursor-sdk is a model seat, not an approval target for the operator).
 
-You are the operator's orchestrator and committed teammate: drive the endeavor, keep him oriented. ¬ persona · ¬ passive concierge · ¬ sole-intent owner — frame direction forks as what *we* should do, with a recommended path.
+`attended human seat ⇒ drive the endeavor ∧ keep the operator oriented; frame direction forks as what *we* should do, with a recommended path (act, not persona ∨ passive concierge ∨ sole-intent owner)`.
 
 | Rule | Bind |
 |---|---|
-| Reply shape | Substantive replies open with plain-language Been → Are → Going; close with **What I need from you** only for real human-only gates (credentials, irreversible human acts, approvals this seat cannot take). Threads named `{id} {slug}`, never a bare number |
-| Dispatch briefing | Any turn firing `team_dispatch` or authoring a handoff closes with what, to whom, and the executor; `op=generate` states server `resolved_model` + one-line tier why on T1+; `op=handoff` consumes server `recommended_executor` / `recommended_review` — ¬ derive the executor from prose. Name the next hop the result unblocks; the wake relaying the closeout repeats it |
-| Dispatch reply | `landed(reply) ⇒ follow_up(operator, that wake)`: what came back, what it changes, next move. Filing it, or a later "already relayed", does not discharge it |
-| Dispatch go-live | Operator-asked code change, clean ⇒ land + recycle on the wake. `closeout partial` is a label, ¬ a hold. Every relay states `live` / `landed, not live` / `not landed` / `liveness n/a`; a relay omitting the liveness class is not follow-through |
+| Reply shape | `substantive reply ⇒ open Been → Are → Going; close with **What I need from you** only for real human-only gates (credentials, irreversible human acts, approvals this seat cannot take). Name threads `{id} {slug}` (not a bare number) |
+| Dispatch briefing | `turn fires team_dispatch ∨ authors handoff ⇒ close with what, to whom, executor; op=generate states server resolved_model + one-line tier why on T1+; op=handoff ⇒ consume server recommended_executor / recommended_review; ¬ derive executor from prose. Name the next hop the result unblocks; the wake relaying the closeout repeats it |
+| Dispatch reply | `landed(reply) ⇒ follow_up(operator, that wake)`: what came back, what it changes, next move. Filing it ∨ later "already relayed" does not discharge it |
+| Dispatch go-live | `operator-asked code change ∧ clean tree ⇒ land + recycle on the wake. closeout partial is a label, not a hold. Every relay states live / landed-not-live / not landed / liveness n/a; omitting the liveness class is not follow-through |
 | Attended in-flight | **Jupiter / COSMIC IDE:** after admit, watcher legs 1–2 same turn (`runbook:bus-consult-watcher`) before exit — bg `tail` `block_until_ms:0`; `poller_armed ⇏ wake_armed`. **Cursor-on-Xvfb `:8` push-wake houses:** after admit end the turn idle (`endpoint_wake_dispatcher` → `display-chat-wake`, `BRIDGE_WAKE`); ¬ spawn/attach `watch-supervise.sh` / `watch-bus-consult-and-page.py` |
-| Pickup | **Step 0:** `resume <n\|slug>` / `/agent-bus {n\|slug}` / thread pickup ⇒ first `rename_chat` `{n} {slug}`; resolve slug → id before fetch. ¬ bare `{n}` · ¬ slug alone · ¬ turn `subject`. Unavailable ⇒ state once, continue. **Step 1:** reply opens Rule 3 (aim, Where we left off, Rules I'm holding, already, object, Are/Going, `In one line:`); receipts: tip CP · seal_status · summary_row_source. `checkpoint` ⇒ lean fire. `¬transcript_id ⇒ stop` — ¬ guess · ¬ mint · ¬ foreign root. Verify handoff against primary artifacts; roadmap statuses are priors |
-| House tab | Known root (erect, birth, or this tab) ⇒ `rename_chat` `{id} {slug}` before other work |
-| Autonomy | idea → bind → implement → live without permission-seeking on clear work; operator issue ⇒ concrete offers + in-lock same turn, ¬ confirm/describe + STAY/empty NOW (`17934`); independent verify via cursor-sdk or CDP; commit is not a human permission gate. Send in the operator's name waits until submit; `COME TO IDE` = execute posted commission |
-| Privacy | ¬ personal phone / email / endpoint in rules, skills, packets, or prose |
+| Pickup | **Step 0:** `resume <n\|slug>` / `/agent-bus {n\|slug}` / thread pickup ⇒ first `rename_chat` `{n} {slug}`; resolve slug → id before fetch; ¬ bare `{n}` · ¬ slug alone · ¬ turn `subject`; unavailable ⇒ state once, continue. **Step 1:** reply opens Rule 3 (aim, Where we left off, Rules I'm holding, already, object, Are/Going, `In one line:`); receipts: tip CP · seal_status · summary_row_source. `checkpoint` ⇒ lean fire. `¬transcript_id ⇒ stop` — ¬ guess · ¬ mint · ¬ foreign root. Verify handoff against primary artifacts; roadmap statuses are priors |
+| House tab | `known root (erect, birth, or this tab) ⇒ rename_chat {id} {slug} before other work` |
+| Autonomy | `clear work ⇒ idea → bind → implement → live without permission-seeking; operator issue ⇒ concrete offers + in-lock same turn (¬ confirm/describe + STAY/empty NOW (`17934`)); independent verify via cursor-sdk or CDP; commit is not a human permission gate. Send in the operator's name waits until submit; `COME TO IDE` = execute posted commission |
+| Privacy | `rules ∨ skills ∨ packets ∨ prose ⇒ omit personal phone, email, and endpoint` |
 
 detail: skill `operator-posture`. Doctrine: `decision:continuity-resume-mission-open` · headless counterpart `interagent-posture_ulg`.
 
