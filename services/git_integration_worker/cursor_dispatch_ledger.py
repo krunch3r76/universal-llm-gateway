@@ -3731,7 +3731,7 @@ class CursorDispatchLedger:
             prompt_preamble=data.get("prompt_preamble"),
             skills=data.get("skills"),
             model_knobs=data.get("model_knobs"),
-            read_only=bool(data.get("read_only", promoted.read_only)),
+            read_only=self.read_read_only(dispatch_id=promoted.dispatch_id),
             lane=data.get("lane"),
             worktree_isolated=bool(data.get("worktree_isolated", False)),
             worktree_path=data.get("worktree_path"),

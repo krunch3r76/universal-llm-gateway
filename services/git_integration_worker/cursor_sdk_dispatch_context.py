@@ -48,6 +48,7 @@ class SdkDispatchContext:
     dispatch_workspace: Path
     capture_binding: CaptureBinding
     sdk_mode: Literal["agent", "plan"] = "agent"
+    read_only: bool = False
 
     @property
     def workspace_root(self) -> Path:

@@ -1,0 +1,193 @@
+"""Read-only MCP middlebox gate tests (dispatch-read-only-mutation-prevention)."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from scripts.mcp_bridge_contract_filter import (  # noqa: E402
+    READ_ONLY_MCP_TOOL_NAMES,
+    ULG_MCP_READ_ONLY_ENV,
+    _copy_downstream,
+    filter_tools_list_payload,
+    read_only_from_env,
+    refuse_read_only_tools_call,
+    should_filter_stdio,
+    write_framed_message,
+)
+
+TOOLS_LIST_FIXTURE = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "result": {
+        "tools": [
+            {"name": "fs"},
+            {"name": "fs_read"},
+            {"name": "team_dispatch"},
+            {"name": "cortex"},
+        ]
+    },
+}
+
+
+def test_read_only_from_env_only_exact_one() -> None:
+    assert not read_only_from_env({})
+    assert not read_only_from_env({ULG_MCP_READ_ONLY_ENV: ""})
+    assert not read_only_from_env({ULG_MCP_READ_ONLY_ENV: "0"})
+    assert not read_only_from_env({ULG_MCP_READ_ONLY_ENV: "true"})
+    assert read_only_from_env({ULG_MCP_READ_ONLY_ENV: "1"})
+
+
+def test_should_filter_stdio_when_read_only() -> None:
+    assert should_filter_stdio({ULG_MCP_READ_ONLY_ENV: "1"})
+
+
+def test_bridge_read_only_trims_tools_list() -> None:
+    filtered = filter_tools_list_payload(TOOLS_LIST_FIXTURE, READ_ONLY_MCP_TOOL_NAMES)
+    names = {t["name"] for t in filtered["result"]["tools"]}
+    assert names == {"fs_read", "team_dispatch"}
+
+
+def _drive(
+    message: dict,
+    *,
+    env: dict[str, str] | None = None,
+) -> tuple[dict | None, bytes]:
+    if env:
+        import os
+
+        prev = os.environ.get(ULG_MCP_READ_ONLY_ENV)
+        os.environ[ULG_MCP_READ_ONLY_ENV] = env.get(ULG_MCP_READ_ONLY_ENV, "")
+        try:
+            return _drive_inner(message)
+        finally:
+            if prev is None:
+                os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)
+            else:
+                os.environ[ULG_MCP_READ_ONLY_ENV] = prev
+    return _drive_inner(message)
+
+
+def _drive_inner(message: dict) -> tuple[dict | None, bytes]:
+    client_in = io.BytesIO()
+    write_framed_message(client_in, message)
+    client_in.seek(0)
+    child_in = io.BytesIO()
+    client_out = io.BytesIO()
+    _copy_downstream(
+        child_in,
+        client_in,
+        pending_methods={},
+        review_gate=False,
+        allow=READ_ONLY_MCP_TOOL_NAMES,
+        client_out=client_out,
+    )
+    client_out.seek(0)
+    refusal_line = client_out.readline()
+    refusal = json.loads(refusal_line) if refusal_line.strip() else None
+    return refusal, child_in.getvalue()
+
+
+@pytest.mark.parametrize(
+    "arguments,expect_refuse",
+    [
+        ({"name": "fs", "arguments": {"op": "write", "path": "cortex://x"}}, True),
+        ({"name": "fs_read", "arguments": {"op": "read", "path": "cortex://x"}}, False),
+        (
+            {
+                "name": "team_dispatch",
+                "arguments": {"op": "generate", "seat": "cursor-sdk"},
+            },
+            True,
+        ),
+        (
+            {"name": "team_dispatch", "arguments": {"op": "ledger"}},
+            False,
+        ),
+        (
+            {
+                "name": "cortex_read",
+                "arguments": {"tool": "activate", "arguments": "{}"},
+            },
+            True,
+        ),
+        (
+            {
+                "name": "cortex_read",
+                "arguments": {"tool": "search", "arguments": "{}"},
+            },
+            False,
+        ),
+    ],
+)
+def test_bridge_read_only_refusal_matrix(arguments: dict, expect_refuse: bool) -> None:
+    import os
+
+    os.environ[ULG_MCP_READ_ONLY_ENV] = "1"
+    try:
+        refusal = refuse_read_only_tools_call(
+            {
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": arguments,
+            }
+        )
+        if expect_refuse:
+            assert refusal is not None
+            assert "read_only_dispatch_refused" in refusal["error"]["message"]
+        else:
+            assert refusal is None
+    finally:
+        os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)
+
+
+def test_bridge_read_only_refuses_fs_write_before_forwarding() -> None:
+    import os
+
+    os.environ[ULG_MCP_READ_ONLY_ENV] = "1"
+    try:
+        msg = {
+            "jsonrpc": "2.0",
+            "id": 10,
+            "method": "tools/call",
+            "params": {
+                "name": "fs",
+                "arguments": {"op": "write", "path": "cortex://notes/x"},
+            },
+        }
+        refusal, child_bytes = _drive(msg)
+        assert refusal is not None
+        assert child_bytes == b""
+    finally:
+        os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)
+
+
+def test_bridge_read_only_refuses_agent_bus_read_mark_read() -> None:
+    import os
+
+    os.environ[ULG_MCP_READ_ONLY_ENV] = "1"
+    for mark_read in (True, "true", 1):
+        refusal = refuse_read_only_tools_call(
+            {
+                "jsonrpc": "2.0",
+                "id": 11,
+                "method": "tools/call",
+                "params": {
+                    "name": "agent_bus_read",
+                    "arguments": {
+                        "tool": "get",
+                        "arguments": json.dumps({"mark_read": mark_read}),
+                    },
+                },
+            }
+        )
+        assert refusal is not None
+    os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)

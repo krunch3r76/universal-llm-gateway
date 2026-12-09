@@ -43,6 +43,7 @@ _FASTMCP_REMOTE_CMD = "fastmcp-remote"
 _SETTING_SOURCES: tuple[str, ...] = ("all",)
 _BARE_SETTING_SOURCES: tuple[str, ...] = ("user",)
 ULG_MCP_CONTRACT_ENV = "ULG_MCP_CONTRACT"
+ULG_MCP_READ_ONLY_ENV = "ULG_MCP_READ_ONLY"
 CURSOR_SDK_DISPATCH_ID_ENV = "CURSOR_SDK_DISPATCH_ID"
 ULG_STEER_SPOOL_DIR_ENV = "ULG_STEER_SPOOL_DIR"
 _JOB_MCP_FILTER: frozenset[str] = frozenset({"implement", "pure-mechanical"})
@@ -62,6 +63,25 @@ SDK_AGENT_STRIPPED_ENV_KEYS: frozenset[str] = frozenset(
 # unknown name raises ConfigurationError at Agent.create via the bridge validator;
 # invalid names are not silently ignored.
 CURSOR_SDK_DISALLOWED_BUILTIN_TOOLS: tuple[str, ...] = ("task",)
+CURSOR_SDK_READ_ONLY_DISALLOWED_TOOLS: tuple[str, ...] = (
+    "edit",
+    "delete",
+    "applyAgentDiff",
+    "generateImage",
+)
+
+
+def read_only_from_env(env: Mapping[str, str] | None = None) -> bool:
+    """True only when ``ULG_MCP_READ_ONLY`` is exactly ``"1"``."""
+    source = env if env is not None else os.environ
+    return (source.get(ULG_MCP_READ_ONLY_ENV) or "").strip() == "1"
+
+
+def cursor_sdk_disallowed_tools(*, read_only: bool) -> tuple[str, ...]:
+    """Built-in tools denied for one dispatch (SDK ``disallowed_tools`` wire)."""
+    if read_only:
+        return CURSOR_SDK_DISALLOWED_BUILTIN_TOOLS + CURSOR_SDK_READ_ONLY_DISALLOWED_TOOLS
+    return CURSOR_SDK_DISALLOWED_BUILTIN_TOOLS
 
 
 @dataclass(frozen=True, slots=True)
@@ -402,6 +422,7 @@ def build_mcp_servers(
     real_home: Path | str | None = None,
     handoff_contract: str | None = None,
     substrate_ctx: SubstrateDispatchContext | None = None,
+    read_only: bool = False,
 ) -> dict[str, StdioMcpServerConfig]:
     """Stdio vortex MCP via ``fastmcp-remote`` bridge (see module docstring).
 
@@ -425,6 +446,7 @@ def build_mcp_servers(
             # "" clears an inherited ULG_DISPATCH_THREAD_ID when config env
             # is merged over the parent. Deleting the key does not.
             env["ULG_DISPATCH_THREAD_ID"] = ""
+    env[ULG_MCP_READ_ONLY_ENV] = "1" if read_only else ""
     return {
         _VORTEX_MCP_SERVER: StdioMcpServerConfig(
             command=sys.executable,
@@ -447,8 +469,14 @@ def build_agent_options(
     handoff_contract: str | None = None,
     api_key: str | None = None,
     sdk_mode: Literal["agent", "plan"] = "agent",
+    read_only: bool = False,
 ) -> AgentOptions:
-    """Full create_agent options for IDE-parity cursor-sdk dispatch."""
+    """Full create_agent options for IDE-parity cursor-sdk dispatch.
+
+    ``read_only`` removes SDK file-mutation tools from the toolset and arms the
+    gateway MCP read-only allow-list via ``ULG_MCP_READ_ONLY``. Shell, webFetch
+    and webSearch stay available (not restricted).
+    """
     is_bare = (handoff_contract or "").strip().lower() == "bare"
     local = build_local_agent_options(
         dispatch_workspace,
@@ -468,6 +496,7 @@ def build_agent_options(
             real_home=real_home,
             handoff_contract=handoff_contract,
             substrate_ctx=substrate_ctx,
+            read_only=read_only,
         ),
-        disallowed_tools=CURSOR_SDK_DISALLOWED_BUILTIN_TOOLS,
+        disallowed_tools=cursor_sdk_disallowed_tools(read_only=read_only),
     )

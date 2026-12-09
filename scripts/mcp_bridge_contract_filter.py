@@ -39,6 +39,7 @@ from scripts.mcp_bridge_steer_inject import (  # noqa: E402
 )
 
 ULG_MCP_CONTRACT_ENV = "ULG_MCP_CONTRACT"
+ULG_MCP_READ_ONLY_ENV = "ULG_MCP_READ_ONLY"
 ULG_DISPATCH_THREAD_ENV = "ULG_DISPATCH_THREAD_ID"
 ULG_STAMP_CALLER_DISPATCH_ID_ENV = "ULG_STAMP_CALLER_DISPATCH_ID"
 _STAMP_CALLER_DISPATCH_ID_ON = frozenset({"1", "true", "yes", "on"})
@@ -66,9 +67,175 @@ def contract_from_env(env: dict[str, str] | None = None) -> str:
     return (source.get(ULG_MCP_CONTRACT_ENV) or "").strip().lower()
 
 
+def read_only_from_env(env: dict[str, str] | None = None) -> bool:
+    """True when the read-only MCP allow-list is armed (exact value ``"1"``)."""
+    source = env if env is not None else os.environ
+    return (source.get(ULG_MCP_READ_ONLY_ENV) or "").strip() == "1"
+
+
+READ_ONLY_MCP_TOOL_NAMES: frozenset[str] = frozenset(
+    {
+        "fs_read",
+        "cortex_read",
+        "agent_bus_read",
+        "grok_routing_read",
+        "web_tab_read",
+        "tool_search",
+        "retrieve",
+        "rag",
+        "team_dispatch",
+    }
+)
+_READ_ONLY_REFUSED_CORTEX_TOOLS = frozenset({"activate", "fill_gaps", "review_queue"})
+_READ_ONLY_REFUSED_AGENT_BUS_TOOLS = frozenset({"fetch_unread", "wait"})
+_READ_ONLY_TEAM_DISPATCH_OPS = frozenset({"ledger", "registry", "occupancy"})
+
+
 def should_filter_stdio(env: dict[str, str] | None = None) -> bool:
     """True when the bridge must proxy and filter instead of execve."""
-    return contract_from_env(env) in FILTERED_CONTRACTS
+    source = env if env is not None else os.environ
+    if read_only_from_env(source):
+        return True
+    return contract_from_env(source) in FILTERED_CONTRACTS
+
+
+def _read_only_refusal(
+    message: dict[str, Any], *, tool: str, detail: str
+) -> dict[str, Any]:
+    return {
+        "jsonrpc": "2.0",
+        "id": message.get("id"),
+        "error": {
+            "code": -32602,
+            "message": f"read_only_dispatch_refused: tool={tool!r} {detail}",
+        },
+    }
+
+
+def _parse_tools_call_arguments(
+    message: dict[str, Any],
+    params: dict[str, Any],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Return ``(arguments, refusal)`` — one of the pair is non-``None``."""
+    tool = str(params.get("name", ""))
+    arguments = params.get("arguments")
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError:
+            return None, _read_only_refusal(
+                message, tool=tool, detail="arguments are not valid JSON"
+            )
+    if not isinstance(arguments, dict):
+        return None, _read_only_refusal(
+            message, tool=tool, detail="arguments must be a JSON object"
+        )
+    return arguments, None
+
+
+def _parse_json_string_field(value: Any) -> tuple[dict[str, Any] | None, bool]:
+    """Parse nested JSON ``arguments`` string; ``ok=False`` when unparseable."""
+    if isinstance(value, dict):
+        return value, True
+    if not isinstance(value, str):
+        return {}, True
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return None, False
+    if not isinstance(parsed, dict):
+        return None, False
+    return parsed, True
+
+
+def refuse_read_only_tools_call(
+    message: dict[str, Any],
+    *,
+    env: dict[str, str] | None = None,
+) -> dict[str, Any] | None:
+    """Refuse disallowed MCP ``tools/call`` before forwarding (read-only dispatches)."""
+    if not read_only_from_env(env):
+        return None
+    if message.get("method") != "tools/call":
+        return None
+    params = message.get("params")
+    if not isinstance(params, dict):
+        return _read_only_refusal(message, tool="", detail="params must be an object")
+    tool = params.get("name")
+    if not isinstance(tool, str):
+        return _read_only_refusal(message, tool="", detail="missing tool name")
+    if tool not in READ_ONLY_MCP_TOOL_NAMES:
+        return _read_only_refusal(
+            message, tool=tool, detail="not on read-only allow-list"
+        )
+    args, refusal = _parse_tools_call_arguments(message, params)
+    if refusal is not None:
+        return refusal
+    assert args is not None
+    if tool == "fs_read":
+        return None
+    if tool == "cortex_read":
+        sub = str(args.get("tool") or "").strip()
+        if sub in _READ_ONLY_REFUSED_CORTEX_TOOLS:
+            return _read_only_refusal(message, tool=tool, detail=f"op {sub!r} excluded")
+        inner, ok = _parse_json_string_field(args.get("arguments"))
+        if not ok:
+            return _read_only_refusal(
+                message, tool=tool, detail="nested arguments are not valid JSON"
+            )
+        return None
+    if tool == "agent_bus_read":
+        sub = str(args.get("tool") or "").strip()
+        if sub in _READ_ONLY_REFUSED_AGENT_BUS_TOOLS:
+            return _read_only_refusal(message, tool=tool, detail=f"op {sub!r} excluded")
+        inner, ok = _parse_json_string_field(args.get("arguments"))
+        if not ok:
+            return _read_only_refusal(
+                message, tool=tool, detail="nested arguments are not valid JSON"
+            )
+        inner = inner or {}
+        if "mark_read" in inner:
+            return _read_only_refusal(
+                message, tool=tool, detail="mark_read moves read pointers"
+            )
+        if "harvest" in inner and inner.get("harvest") is not False:
+            return _read_only_refusal(
+                message, tool=tool, detail="harvest must be JSON false when present"
+            )
+        return None
+    if tool == "grok_routing_read":
+        return None
+    if tool == "tool_search":
+        return None
+    if tool == "retrieve":
+        return None
+    if tool == "web_tab_read":
+        op = str(args.get("op") or "").strip()
+        if op != "status":
+            return _read_only_refusal(
+                message, tool=tool, detail="only op=status is allowed"
+            )
+        return None
+    if tool == "rag":
+        op = str(args.get("op") or "").strip()
+        inner, ok = _parse_json_string_field(args.get("arguments"))
+        if not ok:
+            return _read_only_refusal(
+                message, tool=tool, detail="arguments are not valid JSON"
+            )
+        if op != "search":
+            return _read_only_refusal(
+                message, tool=tool, detail="only op=search is allowed"
+            )
+        return None
+    if tool == "team_dispatch":
+        op = str(args.get("op") or "").strip()
+        if op not in _READ_ONLY_TEAM_DISPATCH_OPS:
+            return _read_only_refusal(
+                message, tool=tool, detail=f"op {op!r} not on read-only allow-list"
+            )
+        return None
+    return _read_only_refusal(message, tool=tool, detail="not classified")
 
 
 def caller_dispatch_id_stamp_enabled(env: dict[str, str] | None = None) -> bool:
@@ -440,6 +607,16 @@ def _copy_downstream(
                 with client_out_lock:
                     write_framed_message(client_out, descent_refusal)
             continue
+        read_only_refusal = refuse_read_only_tools_call(message)
+        if read_only_refusal is not None:
+            if client_out is None:
+                raise RuntimeError("read_only refusal requires client_out")
+            if client_out_lock is None:
+                write_framed_message(client_out, read_only_refusal)
+            else:
+                with client_out_lock:
+                    write_framed_message(client_out, read_only_refusal)
+            continue
         if review_gate and allow is not None:
             refusal = refuse_filtered_tools_call(
                 message, allow=allow, seat_thread=seat_thread
@@ -511,6 +688,10 @@ def run_filtered_stdio_proxy(
             except OSError:
                 pass
 
+    ro_gate = read_only_from_env(child_env)
+    contract_gate = (
+        allow is not None and not ro_gate and contract_from_env(child_env) in FILTERED_CONTRACTS
+    )
     thread = threading.Thread(target=_upstream_worker, name="mcp-bridge-upstream")
     thread.start()
     try:
@@ -518,7 +699,7 @@ def run_filtered_stdio_proxy(
             proc.stdin,
             sys.stdin.buffer,
             pending_methods=pending_methods,
-            review_gate=allow is not None,
+            review_gate=contract_gate,
             allow=allow,
             seat_thread=(child_env.get(ULG_DISPATCH_THREAD_ENV) or "").strip() or None,
             client_out=sys.stdout.buffer,

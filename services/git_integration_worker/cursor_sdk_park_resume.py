@@ -193,7 +193,9 @@ def build_park_resume_request(
         prompt_preamble=preamble,
         skills=record.get("skills"),
         model_knobs=record.get("model_knobs"),
-        read_only=bool(record.get("read_only", False)),
+        read_only=CursorDispatchLedger.instance().read_read_only(
+            dispatch_id=row.dispatch_id
+        ),
         lane=lane if lane in ("A", "B") else None,
         workspace=recorded_workspace(
             record=record,

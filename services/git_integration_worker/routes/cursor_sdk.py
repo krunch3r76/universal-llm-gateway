@@ -51,6 +51,7 @@ from services.git_integration_worker.cursor_home import (
     operator_real_home,
     prune_stale_dispatch_homes,  # noqa: F401 — route_mod monkeypatch surface
     resolve_repo_venv,
+    sanitize_read_only_dispatch_home,
     setup_cursor_dispatch_home,
     validate_repo_venv,
 )
@@ -1380,6 +1381,8 @@ def _run_sdk_sync(
                     contract=ctx.handoff_contract,
                 ),
             )
+        if ctx.read_only:
+            sanitize_read_only_dispatch_home(dispatch_home)
         parent = load_parent_row(
             CursorDispatchLedger.instance(), parent_id=resume_ctx.resume_of
         )
@@ -1418,6 +1421,8 @@ def _run_sdk_sync(
         CursorDispatchLedger.instance().record_state_root(
             dispatch_id=ctx.dispatch_id, state_root=str(bridge_state)
         )
+        if ctx.read_only:
+            sanitize_read_only_dispatch_home(dispatch_home)
     # Mount requested skills into the HOME user layer before the bridge launches:
     # cursor-agent discovers skills from the filesystem, so this is the only window
     # in which `skills=` can become real. Guidance, not transport — a mount failure
@@ -1512,6 +1517,7 @@ def _run_sdk_sync(
             handoff_contract=ctx.handoff_contract,
             api_key=key_res.api_key,
             sdk_mode=ctx.sdk_mode,
+            read_only=ctx.read_only,
         )
 
         client = launch_sdk_bridge(
@@ -2228,6 +2234,7 @@ async def _start_promoted_dispatch(
         dispatch_workspace=dispatch_workspace,
         capture_binding=binding,
         sdk_mode=promoted_mode,
+        read_only=ledger.read_read_only(dispatch_id=promoted.dispatch_id),
     )
     # Friction 23001: baseline capture deferred into _run_sdk_dispatch_gated
     # (post slot acquisition) — also fixes misattribution where a queued
@@ -4535,6 +4542,10 @@ async def admit_cursor_dispatch(
             invalid_fields=["sdk_mode", "handoff_contract"],
         )
     effective_read_only = enforce_plan_read_only(resolved_sdk_mode, effective_read_only)
+    if req.resume_of:
+        parent_id = str(req.resume_of).strip()
+        if parent_id and ledger.read_read_only(dispatch_id=parent_id):
+            effective_read_only = True
     if wire_lane_explicit(req) == "A":
         return _reject_pre_admission(
             req,
@@ -4928,6 +4939,7 @@ async def admit_cursor_dispatch(
         dispatch_workspace=dispatch_workspace,
         capture_binding=binding,
         sdk_mode=resolved_sdk_mode,
+        read_only=effective_read_only,
     )
     gate_lane = sdk_dispatch_lane(
         caller_agent=req.caller_agent,
@@ -5405,6 +5417,25 @@ async def admit_cursor_dispatch(
         dispatch_id=req.dispatch_id,
         patch={"sdk_mode": resolved_sdk_mode},
     )
+    if effective_read_only:
+        from services.git_integration_worker.cursor_sdk_context import (
+            cursor_sdk_disallowed_tools,
+        )
+
+        ledger.merge_record_json(
+            dispatch_id=req.dispatch_id,
+            patch={
+                "read_only_enforcement": {
+                    "sdk_tools": list(
+                        cursor_sdk_disallowed_tools(read_only=True)
+                    ),
+                    "mcp": "allow_list_v1",
+                    "mcp_home": "gateway_only",
+                    "shell": "unrestricted",
+                    "web": "unrestricted",
+                }
+            },
+        )
     run_limits_record = admitted_run_limits.to_record()
     ledger.merge_record_json(
         dispatch_id=req.dispatch_id,

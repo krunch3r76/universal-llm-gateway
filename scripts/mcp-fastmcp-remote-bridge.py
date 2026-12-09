@@ -23,6 +23,9 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from scripts.mcp_bridge_contract_filter import (  # noqa: E402
+    READ_ONLY_MCP_TOOL_NAMES,
+    contract_from_env,
+    read_only_from_env,
     resolve_contract_allow_list,
     run_filtered_stdio_proxy,
     should_filter_stdio,
@@ -150,8 +153,10 @@ def main() -> None:
 
     allow: frozenset[str] | None = None
     if should_filter_stdio(env):
-        contract = (env.get("ULG_MCP_CONTRACT") or "").strip().lower()
-        allow = resolve_contract_allow_list(contract)
+        if read_only_from_env(env):
+            allow = READ_ONLY_MCP_TOOL_NAMES
+        else:
+            allow = resolve_contract_allow_list(contract_from_env(env))
     _emit_startup(mcp_url=mcp_url, bridge_cmd=bridge_cmd, filtered=allow is not None)
     rc = run_filtered_stdio_proxy(
         child_cmd=bridge_cmd,

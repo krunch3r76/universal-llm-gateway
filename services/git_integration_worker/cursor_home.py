@@ -334,6 +334,59 @@ def _strip_copied_oauth_mcp_servers(mcp_json: Path) -> None:
     mcp_json.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
+def sanitize_read_only_dispatch_home(home: Path) -> list[str]:
+    """Remove MCP server definitions from a dispatch HOME (read_only dispatches).
+
+    Keeps ``plugins/``, the seat overlay, user rules, and ``mcp.yaml``. The
+    gateway ``vortex-code`` bridge is injected via ``AgentOptions``, not
+    ``mcp.json``. Idempotent.
+    """
+    actions: list[str] = []
+    cursor_dir = home / CURSOR_CONFIG_DIRNAME
+    if not cursor_dir.is_dir():
+        return actions
+    mcp_json = cursor_dir / CURSOR_MCP_FILENAME
+    if mcp_json.is_file():
+        try:
+            payload = json.loads(mcp_json.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            logger.warning(
+                "dispatch_home: read_only sanitize skip unreadable %s", mcp_json
+            )
+            payload = None
+        if isinstance(payload, dict):
+            servers = payload.get("mcpServers")
+            if not isinstance(servers, dict) or servers:
+                payload["mcpServers"] = {}
+                mcp_json.write_text(
+                    json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+                )
+                actions.append(str(mcp_json.relative_to(home)))
+    plugins = cursor_dir / CURSOR_PLUGINS_DIRNAME
+    if plugins.is_dir():
+        for path in plugins.rglob("*"):
+            if not path.is_file():
+                continue
+            if path.name in (CURSOR_MCP_FILENAME, ".mcp.json"):
+                rel = str(path.relative_to(home))
+                path.unlink()
+                actions.append(rel)
+                continue
+            if path.name == "plugin.json":
+                try:
+                    plug = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if isinstance(plug, dict) and "mcpServers" in plug:
+                    plug = dict(plug)
+                    del plug["mcpServers"]
+                    path.write_text(
+                        json.dumps(plug, indent=2) + "\n", encoding="utf-8"
+                    )
+                    actions.append(f"{path.relative_to(home)}:mcpServers")
+    return actions
+
+
 def _link_operator_venv(home: Path, real: Path) -> None:
     """Point dispatch ``$HOME/.venvs`` at the operator interpreter — never copy it.
 
