@@ -130,6 +130,18 @@ async def catalog(request: Request) -> JSONResponse:
     return response
 
 
+@router.get("/runs/{run_id}", operation_id="jobs_run_by_id")
+async def run_by_id(run_id: str, request: Request) -> dict[str, Any]:
+    """Return the journal fold for ``run_id`` without a job name in the path."""
+    surface = _surface(request)
+    fold = request.app.state.jobs_journal.fold(run_id)
+    if fold is None:
+        raise JobsError("run_not_found", "run not found", 404)
+    spec = _spec(request, fold.job)
+    _member(spec, surface, fold.job)
+    return _representation(request, fold)
+
+
 @router.get("/{job}", operation_id="jobs_spec")
 async def job_spec(job: str, request: Request) -> dict[str, Any]:
     """Return one job's argument schema, sunset, and graduation target."""

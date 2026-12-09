@@ -907,18 +907,41 @@ async def capability_first(
     return _canonical_redirect(request, capability_url(category.name, member))
 
 
+_HANDLE_READ_422: dict[str, object] = {
+    "description": "Handle segment is not a recognized job handle form.",
+    "content": {
+        "application/json": {
+            "schema": {
+                "type": "object",
+                "properties": {
+                    "error": {
+                        "type": "object",
+                        "properties": {
+                            "code": {"type": "string"},
+                            "message": {"type": "string"},
+                        },
+                        "required": ["code", "message"],
+                    }
+                },
+                "required": ["error"],
+            }
+        }
+    },
+}
+
 router.add_api_route(
     "/capabilities/handles/{handle}",
     read_job_handle,
     methods=["GET"],
     response_model=JobHandleReadResponse,
     operation_id="job_handle_read",
+    responses={422: _HANDLE_READ_422},
     openapi_extra=x_mcp("read", tool="pipeline", readonly=True),
     tags=["capabilities"],
     description=(
-        "Read a job handle (S1 stub). reason null with state unknown means no "
-        "adapter is wired for this kind; adapters must set a non-null §1.1 reason "
-        "on any unknown they emit."
+        "Read a job handle. Jobs 32-hex handles relay to the jobs satellite; "
+        "rag and pipeline_async remain S1 stubs (reason null, state unknown). "
+        "Adapters set a non-null §1.1 reason on any unknown they emit."
     ),
 )
 

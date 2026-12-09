@@ -45,7 +45,6 @@ def _client(tmp_path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     [
         ("rs-01234567-0123456789ab", "rag"),
         ("rs-0123456789ab", "rag"),
-        (_JOBS_RUN_ID, "jobs"),
         (_AC4_UUID, "pipeline_async"),
     ],
 )

@@ -1,4 +1,4 @@
-"""Parse capability job handles and serve the S1 read stub."""
+"""Parse capability job handles and serve read adapters (jobs journal on S2)."""
 
 from __future__ import annotations
 
@@ -7,12 +7,18 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
+import httpx
 from fastapi import Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
+from transport_utils import DEFAULT_JOBS_URL, make_async_client
+from universal_logging import get_logger
 
 from ...dependencies import get_auth_dependency
+from .capability_vocabulary import bearer_for
 from .pipelines_dispatch import _error_response
+
+logger = get_logger(__name__)
 
 _RAG_SEARCH_ID_RE = re.compile(r"^rs-[0-9a-f]{8}-[0-9a-f]{12}$")
 _RAG_LEGACY_SEARCH_ID_RE = re.compile(r"^rs-[0-9a-f]{12}$")
@@ -22,6 +28,18 @@ _EXECUTION_ID_RE = re.compile(
 )
 
 HandleKind = Literal["rag", "jobs", "pipeline_async"]
+HandleState = Literal["running", "done", "failed", "idle", "unknown", "lost"]
+
+_JOBS_RELAY_TIMEOUT = 60.0
+_JOBS_F3_MAP: dict[str, HandleState] = {
+    "admitted": "running",
+    "running": "running",
+    "cancelling": "running",
+    "completed": "done",
+    "failed": "failed",
+    "cancelled": "failed",
+    "lost": "lost",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,12 +63,22 @@ def parse_job_handle(handle: str) -> ParsedHandle | None:
     return None
 
 
+def map_jobs_native_status(native_status: object) -> tuple[HandleState, str | None, str | None]:
+    """Map satellite journal ``status`` to F3 ``state`` and optional §1.1 reason."""
+    if not isinstance(native_status, str):
+        return "unknown", None, "unmapped_native_state"
+    mapped = _JOBS_F3_MAP.get(native_status)
+    if mapped is None:
+        return "unknown", native_status, "unmapped_native_state"
+    return mapped, native_status, None
+
+
 class JobHandleReadResponse(BaseModel):
-    """S1 stub envelope before kind-specific adapters are wired."""
+    """Handle read envelope; jobs kind is journal-backed on S2."""
 
     handle: str
     kind: HandleKind
-    state: Literal["unknown"] = "unknown"
+    state: HandleState = "unknown"
     status: str | None = None
     source: str | None = None
     as_of: str
@@ -73,11 +101,107 @@ def job_handle_read_response(handle: str, kind: HandleKind) -> JobHandleReadResp
     )
 
 
+def _handler_as_of() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _jobs_unknown(
+    handle: str,
+    *,
+    reason: str,
+    status: str | None = None,
+    as_of: str | None = None,
+) -> JobHandleReadResponse:
+    return JobHandleReadResponse(
+        handle=handle,
+        kind="jobs",
+        state="unknown",
+        status=status,
+        source="jobs.journal",
+        as_of=as_of or _handler_as_of(),
+        reason=reason,
+        sources_consulted=[],
+    )
+
+
+async def _jobs_run_get(run_id: str, token: str) -> httpx.Response:
+    client = make_async_client(DEFAULT_JOBS_URL, timeout=_JOBS_RELAY_TIMEOUT)
+    try:
+        request = client.build_request(
+            "GET",
+            f"/api/v1/jobs/runs/{run_id}",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "X-ULG-Surface": "code",
+            },
+        )
+        return await client.send(request)
+    finally:
+        await client.aclose()
+
+
+async def _read_jobs_handle(handle: str) -> JobHandleReadResponse:
+    token = bearer_for("JOBS_TOKEN")
+    if token is None:
+        return _jobs_unknown(handle, reason="jobs_satellite_unreachable")
+
+    try:
+        upstream = await _jobs_run_get(handle, token)
+    except httpx.HTTPError as exc:
+        logger.warning("jobs handle read transport failure: %s", type(exc).__name__)
+        return _jobs_unknown(handle, reason="jobs_satellite_unreachable")
+
+    if upstream.status_code == 404:
+        try:
+            payload = upstream.json()
+        except Exception:
+            payload = None
+        if isinstance(payload, dict) and payload.get("code") == "run_not_found":
+            return _jobs_unknown(handle, reason="run_not_found")
+        logger.warning("jobs handle read upstream status: %s", upstream.status_code)
+        return _jobs_unknown(handle, reason="jobs_satellite_unreachable")
+
+    if upstream.status_code != 200:
+        logger.warning("jobs handle read upstream status: %s", upstream.status_code)
+        return _jobs_unknown(handle, reason="jobs_satellite_unreachable")
+
+    try:
+        body = upstream.json()
+    except Exception:
+        logger.warning("jobs handle read upstream status: %s", upstream.status_code)
+        return _jobs_unknown(handle, reason="jobs_satellite_unreachable")
+
+    if not isinstance(body, dict):
+        return _jobs_unknown(handle, reason="jobs_satellite_unreachable")
+
+    native_status = body.get("status")
+    state, status_echo, reason = map_jobs_native_status(native_status)
+    as_of = body.get("as_of")
+    if not isinstance(as_of, str):
+        updated = body.get("updated_at")
+        as_of = updated if isinstance(updated, str) else _handler_as_of()
+
+    source = body.get("source")
+    if source != "jobs.journal":
+        source = "jobs.journal"
+
+    return JobHandleReadResponse(
+        handle=handle,
+        kind="jobs",
+        state=state,
+        status=status_echo,
+        source=source,
+        as_of=as_of,
+        reason=reason,
+        sources_consulted=[],
+    )
+
+
 async def read_job_handle(
     handle: str,
     _user: dict[str, object] = Depends(get_auth_dependency),
 ) -> JobHandleReadResponse | JSONResponse:
-    """GET /capabilities/handles/{handle} — parse, stub, or reject."""
+    """GET /capabilities/handles/{handle} — parse, jobs relay, stub, or reject."""
     parsed = parse_job_handle(handle)
     if parsed is None:
         return _error_response(
@@ -85,4 +209,6 @@ async def read_job_handle(
             "handle_invalid",
             f"Handle '{handle}' is not a recognized job handle form.",
         )
+    if parsed.kind == "jobs":
+        return await _read_jobs_handle(parsed.handle)
     return job_handle_read_response(parsed.handle, parsed.kind)
