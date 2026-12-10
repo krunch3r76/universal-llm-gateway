@@ -10,7 +10,12 @@
         "VERDICT_LINE_RE": "VERDICT: APPROVE range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "unique_unfenced_verdict_line": "VERDICT: APPROVE range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "harvest_promoted_verdict": "VERDICT: APPROVE range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        "ts_parseVerdictTokenFromLine": "APPROVE"
+        "ts_parseVerdictTokenFromLine": "APPROVE",
+        "INDENTED_VERDICT_LINE_RE": "VERDICT: APPROVE range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "MERITS_RE": null,
+        "MERITS_SUBJECT_TOKEN_RE": null,
+        "GATE6_HEADING_VERDICT_RE": null,
+        "ts_parseCloseoutExcerpt": "VERDICT: APPROVE range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
@@ -18,14 +23,19 @@
       "text": "VERDICT: APPROVE range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "expect": {
         "CANONICAL_VERDICT_RE": null,
-        "VERDICT_LINE_RE": "VERDICT: APPROVE range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "VERDICT_LINE_RE": "VERDICT: APPROVE range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "MERITS_SUBJECT_TOKEN_RE": null,
+        "ts_parseCloseoutExcerpt": "VERDICT: APPROVE range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     },
     {
       "id": "lowercase-verdict-canonical",
       "text": "verdict: approve range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "expect": {
-        "CANONICAL_VERDICT_RE": "approve"
+        "CANONICAL_VERDICT_RE": "approve",
+        "VERDICT_LINE_RE": null,
+        "INDENTED_VERDICT_LINE_RE": null,
+        "VERDICT_TOKEN_RE": null
       }
     },
     {
@@ -33,7 +43,10 @@
       "text": "  VERDICT: APPROVE range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "expect": {
         "VERDICT_LINE_RE": null,
-        "INDENTED_VERDICT_LINE_RE": "VERDICT: APPROVE range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        "INDENTED_VERDICT_LINE_RE": "VERDICT: APPROVE range=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa..aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa head=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "STANDALONE_VERDICT_RE": null,
+        "ARCHIVE_VERDICT_RE": null,
+        "ts_parseCloseoutExcerpt": null
       }
     },
     {
@@ -67,14 +80,19 @@
       "id": "archive-verdict-ship",
       "text": "Verdict: ship\n",
       "expect": {
-        "ARCHIVE_VERDICT_RE": "ship"
+        "ARCHIVE_VERDICT_RE": "ship",
+        "INDENTED_VERDICT_LINE_RE": null,
+        "VERDICT_TOKEN_RE": null,
+        "ts_parseVerdictTokenFromLine": null
       }
     },
     {
       "id": "archive-r-verdict-pass",
       "text": "r_verdict: pass\n",
       "expect": {
-        "ARCHIVE_VERDICT_RE": "pass"
+        "ARCHIVE_VERDICT_RE": "pass",
+        "STANDALONE_VERDICT_RE": null,
+        "ts_parseCloseoutExcerpt": null
       }
     },
     {
@@ -98,14 +116,16 @@
       "id": "merits-admit-amendments",
       "text": "Merits: ADMIT_WITH_AMENDMENTS",
       "expect": {
-        "MERITS_RE": "ADMIT_WITH_AMENDMENTS"
+        "MERITS_RE": "ADMIT_WITH_AMENDMENTS",
+        "MERITS_SUBJECT_TOKEN_RE": "ADMIT_WITH_AMENDMENTS"
       }
     },
     {
       "id": "gate6-ratify-heading",
       "text": "## Verdict: **RATIFY**",
       "expect": {
-        "GATE6_HEADING_VERDICT_RE": "RATIFY"
+        "GATE6_HEADING_VERDICT_RE": "RATIFY",
+        "MERITS_SUBJECT_TOKEN_RE": "RATIFY"
       }
     },
     {
@@ -207,6 +227,27 @@
       "text": "VERDICT: APPROVE\n\nVERDICT: APPROVE",
       "expect": {
         "VERDICT_LINE_RE": "VERDICT: APPROVE"
+      }
+    },
+    {
+      "id": "merits-ratify-bold",
+      "text": "**Merits:** RATIFY",
+      "expect": {
+        "MERITS_RE": "RATIFY"
+      }
+    },
+    {
+      "id": "gate6-heading-reject",
+      "text": "## Verdict: **REJECT**",
+      "expect": {
+        "GATE6_HEADING_VERDICT_RE": "REJECT"
+      }
+    },
+    {
+      "id": "gate6-bold-ratify-with-conditions",
+      "text": "**Verdict:** **RATIFY_WITH_CONDITIONS**",
+      "expect": {
+        "GATE6_BOLD_VERDICT_RE": "RATIFY_WITH_CONDITIONS"
       }
     }
   ]
