@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -30,9 +29,6 @@ from services.git_integration_worker.cursor_dispatch_ledger import (
     CursorDispatchLedger,
 )
 from services.git_integration_worker.cursor_sdk_closeout import SdkRunOutcome
-from services.git_integration_worker.cursor_sdk_dispatch_context import (
-    SdkDispatchContext,
-)
 from services.git_integration_worker.models.cursor_api import (
     CursorDispatchRequest,
     CursorDispatchResponse,
