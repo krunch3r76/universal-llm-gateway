@@ -196,9 +196,15 @@ def _repro(v: object, field: str) -> Reproduction | None:
 def _target(v: object, field: str) -> CoverageTargetRow:
     o = _map(v, field)
     _keys(o, CoverageTargetRow, f"{field}.", skip=_TARGET_OPT)
+    target, pin = _strv(o["target"], f"{field}.target"), _strv(o["pin"], f"{field}.pin", pin=True)
+    req, reader = _strv(o["required_extent"], f"{field}.required_extent"), _strv(o["actual_reader"], f"{field}.actual_reader")
     extent = o["actual_extent"]
     if not isinstance(extent, str) or extent not in ACTUAL_EXTENTS:
         _rej("invalid_value", f"{field}.actual_extent")
+    uri = o["receipt_uri"]
+    if not isinstance(uri, str):
+        _rej("wrong_type", f"{field}.receipt_uri")
+    digest = _strv(o["receipt_digest"], f"{field}.receipt_digest", empty_ok=True, d64=True)
     fl, ttr = o.get("file_length"), o.get("tool_trace_ref")
     if "file_length" in o and fl is None:
         _rej("wrong_type", f"{field}.file_length")
@@ -208,28 +214,28 @@ def _target(v: object, field: str) -> CoverageTargetRow:
         _rej("wrong_type", f"{field}.tool_trace_ref")
     if ttr is not None:
         ttr = _strv(ttr, f"{field}.tool_trace_ref")
-    uri = o["receipt_uri"]
-    if not isinstance(uri, str):
-        _rej("wrong_type", f"{field}.receipt_uri")
-    return CoverageTargetRow(_strv(o["target"], f"{field}.target"), _strv(o["pin"], f"{field}.pin", pin=True), _strv(o["required_extent"], f"{field}.required_extent"), _strv(o["actual_reader"], f"{field}.actual_reader"), extent, uri, _strv(o["receipt_digest"], f"{field}.receipt_digest", empty_ok=True, d64=True), fl, ttr)  # type: ignore[arg-type]
+    return CoverageTargetRow(target, pin, req, reader, extent, uri, digest, fl, ttr)  # type: ignore[arg-type]
 
 def _coverage_from_dict(payload: Mapping[str, object], prefix: str) -> EvidenceCoverageManifest:
     root = prefix.rstrip(".") or ""
     o = _map(payload, root)
     _keys(o, EvidenceCoverageManifest, prefix)
+    review_id, route = _strv(o["review_id"], _p(prefix, "review_id")), _strv(o["policy_route"], _p(prefix, "policy_route"))
+    pin = _strv(o["reviewed_pin"], _p(prefix, "reviewed_pin"), pin=True)
     scope = tuple(_strv(x, f"{prefix}scope[{i}]") for i, x in enumerate(_arr(o["scope"], _p(prefix, "scope"))))
     targets = tuple(_target(x, f"{prefix}targets[{i}]") for i, x in enumerate(_arr(o["targets"], _p(prefix, "targets"))))
-    return EvidenceCoverageManifest(_strv(o["review_id"], _p(prefix, "review_id")), _strv(o["policy_route"], _p(prefix, "policy_route")), _strv(o["reviewed_pin"], _p(prefix, "reviewed_pin"), pin=True), scope, targets, _maybe_str(o["coverage_sidecar_uri"], _p(prefix, "coverage_sidecar_uri")), _d64n(o["coverage_sidecar_digest"], _p(prefix, "coverage_sidecar_digest")), _maybe_str(o["measurement_owner"], _p(prefix, "measurement_owner")))
+    return EvidenceCoverageManifest(review_id, route, pin, scope, targets, _maybe_str(o["coverage_sidecar_uri"], _p(prefix, "coverage_sidecar_uri")), _d64n(o["coverage_sidecar_digest"], _p(prefix, "coverage_sidecar_digest")), _maybe_str(o["measurement_owner"], _p(prefix, "measurement_owner")))
 
 def _finding(v: object, field: str) -> EvidenceFinding:
     o = _map(v, field)
     _keys(o, EvidenceFinding, f"{field}.")
+    fid, path = _strv(o["finding_id"], f"{field}.finding_id"), _strv(o["path"], f"{field}.path")
     line = _intv(o["line"], f"{field}.line", least=1)
     le = o["line_end"]
     line_end = None if le is None else _intv(le, f"{field}.line_end", least=1)
     if line_end is not None and line_end < line:
         _rej("invalid_value", f"{field}.line_end")
-    return EvidenceFinding(_strv(o["finding_id"], f"{field}.finding_id"), _strv(o["path"], f"{field}.path"), line, line_end, _strv(o["quote"], f"{field}.quote"), _strv(o["observed"], f"{field}.observed"), _repro(o["reproduction"], f"{field}.reproduction"))
+    return EvidenceFinding(fid, path, line, line_end, _strv(o["quote"], f"{field}.quote"), _strv(o["observed"], f"{field}.observed"), _repro(o["reproduction"], f"{field}.reproduction"))
 
 def _bug(v: object, field: str) -> BugHuntEvidence | None:
     if v is None:

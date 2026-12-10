@@ -151,7 +151,14 @@ def test_invalid_refusal(case: dict[str, Any]) -> None:
         (b"not json", "not_json"),
         (b"[]", "not_json"),
         ("{}".encode("utf-16"), "not_json"),
-        (("{}" + "\ufeff").encode("utf-8"), "not_json"),
+        pytest.param(
+            b"\xef\xbb\xbf"
+            + json.dumps(
+                _fixture()["valid"][0]["payload"], sort_keys=True, separators=(",", ":")
+            ).encode("utf-8"),
+            "not_json",
+            id="bom_prefixed_v1",
+        ),
     ],
 )
 def test_bytes_not_json(data: bytes, code: str) -> None:
@@ -192,6 +199,50 @@ def test_finding_missing_fields_report_d2_order() -> None:
         review_evidence_from_dict(payload)
     assert exc.value.code == "missing_field"
     assert exc.value.field == "findings[0].finding_id"
+
+
+def _edit(payload: dict[str, Any], path: tuple[Any, ...], value: object) -> None:
+    for key in path[:-1]:
+        payload = payload[key]
+    payload[path[-1]] = value
+
+
+_F0, _T0 = ("findings", 0), ("coverage", "targets", 0)
+
+
+@pytest.mark.parametrize(
+    "edits,field",
+    [
+        ([(_F0 + ("finding_id",), ""), (_F0 + ("line",), 0)], "findings[0].finding_id"),
+        ([(_F0 + ("path",), ""), (_F0 + ("line_end",), 0)], "findings[0].path"),
+        (
+            [(_T0 + ("pin",), "A" * 40), (_T0 + ("actual_extent",), "most")],
+            "coverage.targets[0].pin",
+        ),
+        (
+            [(_T0 + ("target",), ""), (_T0 + ("receipt_uri",), 5)],
+            "coverage.targets[0].target",
+        ),
+        (
+            [(("coverage", "review_id"), ""), (("coverage", "scope"), [1])],
+            "coverage.review_id",
+        ),
+        (
+            [(("coverage", "reviewed_pin"), "A" * 40), (_T0 + ("pin",), "x")],
+            "coverage.reviewed_pin",
+        ),
+    ],
+)
+def test_value_errors_follow_d2_order(
+    edits: list[tuple[tuple[Any, ...], object]], field: str
+) -> None:
+    """With two bad values, the first one in D2 table order is reported."""
+    payload = copy.deepcopy(_fixture()["valid"][0]["payload"])
+    for path, value in edits:
+        _edit(payload, path, value)
+    with pytest.raises(ReviewEvidenceError) as exc:
+        review_evidence_from_dict(payload)
+    assert exc.value.field == field
 
 
 def test_unknown_field_cases_cover_levels() -> None:
