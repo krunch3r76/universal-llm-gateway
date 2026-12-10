@@ -150,6 +150,7 @@ def test_invalid_refusal(case: dict[str, Any]) -> None:
     [
         (b"not json", "not_json"),
         (b"[]", "not_json"),
+        pytest.param(b"[" * 100000 + b"]" * 100000, "not_json", id="deep_nesting"),
         ("{}".encode("utf-16"), "not_json"),
         pytest.param(
             b"\xef\xbb\xbf"

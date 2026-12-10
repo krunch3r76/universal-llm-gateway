@@ -398,7 +398,7 @@ def review_evidence_from_bytes(
         _rej("digest_mismatch", "")
     try:
         loaded = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         _rej("not_json", "")
     if not isinstance(loaded, dict):
         _rej("not_json", "")
