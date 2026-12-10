@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from deploy_identity.mcp_health_probe_url import resolve_mcp_health_probe_url
+from deploy_identity.mcp_health_probe_url import (
+    resolve_mcp_health_probe_url,
+    resolve_mcp_public_origin,
+)
 
 
 def test_explicit_env_wins(monkeypatch):
@@ -40,6 +43,22 @@ def test_falls_back_to_gateway_yaml(monkeypatch, tmp_path):
     )
     monkeypatch.setenv("CHARTER_RUNNER_OPERATOR_HOME", str(tmp_path))
     assert resolve_mcp_health_probe_url() == "https://mcp.askapharmd.me/health"
+
+
+def test_derives_origin_from_mcp_public_url(monkeypatch):
+    monkeypatch.setenv("MCP_PUBLIC_URL", "https://h/mcp/code/")
+    assert resolve_mcp_public_origin() == "https://h"
+    monkeypatch.setenv("MCP_PUBLIC_URL", "")
+    assert resolve_mcp_public_origin() is None
+    monkeypatch.setenv("MCP_PUBLIC_URL", "mcp.example/mcp/code")
+    assert resolve_mcp_public_origin() is None
+    monkeypatch.setenv("MCP_PUBLIC_URL", "http://example.com/mcp/code/")
+    assert resolve_mcp_public_origin() is None
+    monkeypatch.setenv("MCP_PUBLIC_URL", "http://127.0.0.1/mcp/code/")
+    assert resolve_mcp_public_origin() == "http://127.0.0.1"
+    monkeypatch.delenv("MCP_PUBLIC_URL", raising=False)
+    monkeypatch.setenv("MCP_SERVER_URL", "https://ignored/mcp/code/")
+    assert resolve_mcp_public_origin() is None
 
 
 def test_local_default_when_unconfigured(monkeypatch, tmp_path):

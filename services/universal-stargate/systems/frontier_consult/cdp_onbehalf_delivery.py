@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,7 +13,8 @@ from bus_compact_pointer import (
     extract_verdict_line,
 )
 from claude_bundles.cdp_model_endpoint import CdpGenerateResult
-from services.git_integration_worker.cursor_sdk_closeout_harvest import _fenced_spans
+from markdown_fence import backtick_fence_spans
+from review_verdict.lines import CANONICAL_VERDICT_RE
 from universal_logging import get_logger
 
 from .cdp_onbehalf_route import OnbehalfDeliveryRoute
@@ -63,19 +63,11 @@ def _bounded_degraded_fallback(full_body: str) -> str:
     return full_body[: max(0, BUS_MAX_BODY_CHARS - 80)].rstrip() + note
 
 
-# Same shape as master_review_owed.CANONICAL_VERDICT_RE (binder contract).
-_CANONICAL_VERDICT_RE = re.compile(
-    r"(?im)^VERDICT:[ \t]+(APPROVE|REQUEST_CHANGES)[ \t]+"
-    r"range=([0-9a-f]{40})\.\.([0-9a-f]{40})[ \t]+head=\3"
-    r"(?:[ \t]+fixes=([0-9a-f]{40}))?[ \t]*$"
-)
-
-
 def collapse_identical_unfenced_canonical_verdicts(harvest: str) -> str:
     """Drop repeat unfenced canonical VERDICT lines; keep first; fences unchanged."""
     if not harvest:
         return harvest
-    spans = _fenced_spans(harvest)
+    spans = backtick_fence_spans(harvest)
     seen: set[str] = set()
     kept: list[str] = []
     offset = 0
@@ -84,12 +76,12 @@ def collapse_identical_unfenced_canonical_verdicts(harvest: str) -> str:
         stripped = line.rstrip("\r\n")
         if (
             not in_fence
-            and _CANONICAL_VERDICT_RE.fullmatch(stripped) is not None
+            and CANONICAL_VERDICT_RE.fullmatch(stripped) is not None
             and stripped in seen
         ):
             offset += len(line)
             continue
-        if not in_fence and _CANONICAL_VERDICT_RE.fullmatch(stripped) is not None:
+        if not in_fence and CANONICAL_VERDICT_RE.fullmatch(stripped) is not None:
             seen.add(stripped)
         kept.append(line)
         offset += len(line)

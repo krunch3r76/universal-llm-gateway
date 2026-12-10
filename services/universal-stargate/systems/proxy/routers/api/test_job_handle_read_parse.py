@@ -52,6 +52,8 @@ def test_parse_and_get_success(
 ) -> None:
     assert parse_job_handle(handle) is not None
     assert parse_job_handle(handle).kind == kind  # type: ignore[union-attr]
+    monkeypatch.delenv("MCP_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("MCP_AUTH_TOKEN", raising=False)
     client = _client(tmp_path, monkeypatch)
     resp = client.get(f"/api/v1/capabilities/handles/{handle}")
     assert resp.status_code == 200
@@ -60,8 +62,8 @@ def test_parse_and_get_success(
     assert body["kind"] == kind
     assert body["state"] == "unknown"
     assert body["status"] is None
-    assert body["source"] is None
-    assert body["reason"] is None
+    assert body["source"] == "mcp.rag.search"
+    assert body["reason"] == "rag_store_unreachable"
     assert body["sources_consulted"] == []
     datetime.fromisoformat(body["as_of"].replace("Z", "+00:00"))
 
@@ -136,7 +138,8 @@ def test_openapi_job_handle_read(tmp_path, monkeypatch: pytest.MonkeyPatch) -> N
     assert xmcp["readonly"] is True
     desc = op.get("description", "")
     assert "agent-bus dispatch links" in desc
-    assert "rag handles remain the S1 stub until S5" in desc
+    assert "jobs satellite" in desc
+    assert "S1 stub" not in desc
 
 
 @pytest.mark.parametrize(

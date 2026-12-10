@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from review_verdict.lines import G4_VERDICT_WITHHOLD_RE as _G4_VERDICT_WITHHOLD_RE
 
 from implement_admission.conductor_score_journal import G_ROWS
 from implement_admission.conductor_witness import (
@@ -25,7 +26,6 @@ from implement_admission.conductor_witness_g5 import (
 from implement_admission.conductor_witness_table import (
     _G2_ARTIFACT_IDS,
     _G3_ARTIFACT_IDS,
-    _G4_VERDICT_WITHHOLD_RE,
     _artifact_map,
     _conductor_dispatch_id,
     _first_resolving_artifact,

@@ -11,6 +11,13 @@ from __future__ import annotations
 import json
 import re
 
+from markdown_fence import backtick_fence_spans, unfenced_line_starts
+from review_verdict.lines import (
+    VERDICT_LINE_RE,
+    unique_distinct_line,
+    unique_unfenced_verdict_line,
+)
+
 # Maestro step 2 reads the ``## executive_envelope`` section before its next ATX
 # heading, capped at 4000 characters (step-2 budget ~4500 chars; envelope ≤4000;
 # falls through to a line-start VERDICT/status search and skips
@@ -24,7 +31,6 @@ _DEMOTE_WORKER_H2_RE = re.compile(r"(?m)^## ")
 _UNSTATED_STATUS_LINE = "status: unstated"
 _EMPTY_RESIDUE_LINE = "residue: none"
 _STATUS_LINE_RE = re.compile(r"(?m)^(status:[^\n]*)$")
-_VERDICT_LINE_RE = re.compile(r"(?m)^(VERDICT:[^\n]*)$")
 _COVERAGE_REF_LINE_RE = re.compile(r"(?m)^(coverage_ref:[^\n]*)$")
 _RESIDUE_LINE_RE = re.compile(r"(?m)^(residue:[^\n]*)$")
 _ATX_HEADING_RE = re.compile(r"(?m)^#{1,6} ")
@@ -35,36 +41,9 @@ def _first_atx_offset(text: str) -> int | None:
     return None if match is None else match.start()
 
 
-_FENCE_MARK_RE = re.compile(r"(?m)^```")
 _STATUS_TOKENS = frozenset(
     {"complete", "partial", "failed", "gated", "degraded", "blocked"}
 )
-
-
-def _fenced_spans(text: str) -> tuple[tuple[int, int], ...]:
-    marks = [match.start() for match in _FENCE_MARK_RE.finditer(text)]
-    spans: list[tuple[int, int]] = []
-    for index in range(0, len(marks), 2):
-        end = marks[index + 1] if index + 1 < len(marks) else len(text)
-        spans.append((marks[index], end))
-    return tuple(spans)
-
-
-def _unfenced_line_starts(pattern: re.Pattern[str], text: str) -> list[str]:
-    spans = _fenced_spans(text)
-    hits: list[str] = []
-    for match in pattern.finditer(text):
-        if any(start <= match.start() < end for start, end in spans):
-            continue
-        hits.append(match.group(1))
-    return hits
-
-
-def _unique_line(hits: list[str]) -> str | None:
-    distinct = list(dict.fromkeys(hits))
-    if len(distinct) == 1:
-        return distinct[0]
-    return None
 
 
 def _accepted_status_line(line: str) -> bool:
@@ -98,22 +77,22 @@ def _harvest_field_lines(content: str) -> tuple[str, str | None, str]:
         leading = content.split("\n", 1)[0]
         status = leading if _accepted_status_line(leading) else _UNSTATED_STATUS_LINE
     else:
-        candidate = _unique_line(_unfenced_line_starts(_STATUS_LINE_RE, content))
+        candidate = unique_distinct_line(unfenced_line_starts(_STATUS_LINE_RE, content))
         status = (
             candidate
             if candidate and _accepted_status_line(candidate)
             else _UNSTATED_STATUS_LINE
         )
-    verdict = _unique_line(_unfenced_line_starts(_VERDICT_LINE_RE, content))
+    verdict = unique_unfenced_verdict_line(content)
     residue = (
-        _unique_line(_unfenced_line_starts(_RESIDUE_LINE_RE, content))
+        unique_distinct_line(unfenced_line_starts(_RESIDUE_LINE_RE, content))
         or _EMPTY_RESIDUE_LINE
     )
     return status, verdict, residue
 
 
 def _unique_coverage_ref(content: str) -> str | None:
-    hits = _unfenced_line_starts(_COVERAGE_REF_LINE_RE, content)
+    hits = unfenced_line_starts(_COVERAGE_REF_LINE_RE, content)
     distinct = list(dict.fromkeys(hits))
     if len(distinct) == 1:
         return distinct[0]
@@ -134,7 +113,7 @@ def _missing_harvest_lines(section: str, content: str) -> list[str]:
     missing: list[str] = []
     if _STATUS_LINE_RE.search(section) is None:
         missing.append(status)
-    if verdict and _VERDICT_LINE_RE.search(section) is None:
+    if verdict and VERDICT_LINE_RE.search(section) is None:
         missing.append(verdict)
     if coverage and _COVERAGE_REF_LINE_RE.search(section) is None:
         missing.append(coverage)
@@ -251,7 +230,7 @@ def strip_worker_executive_envelope_headings(content: str) -> str:
     for line in lines:
         offsets.append(pos)
         pos += len(line)
-    spans = _fenced_spans(content)
+    spans = backtick_fence_spans(content)
 
     def in_fence(offset: int) -> bool:
         return any(start <= offset < end for start, end in spans)
@@ -287,7 +266,7 @@ def strip_worker_executive_envelope_headings(content: str) -> str:
 
 def demote_worker_level2_headings(body: str) -> str:
     """Rewrite unfenced worker ``## `` ATX headings to ``### ``."""
-    spans = _fenced_spans(body)
+    spans = backtick_fence_spans(body)
     pieces: list[str] = []
     last_end = 0
     for match in _DEMOTE_WORKER_H2_RE.finditer(body):
@@ -372,7 +351,7 @@ def _non_fenced_summary_lines(body: str, *, max_lines: int) -> list[str]:
         stripped = line.strip()
         if _ATX_HEADING_RE.match(line):
             continue
-        if _STATUS_LINE_RE.match(line) or _VERDICT_LINE_RE.match(line):
+        if _STATUS_LINE_RE.match(line) or VERDICT_LINE_RE.match(line):
             continue
         if _COVERAGE_REF_LINE_RE.match(line):
             continue

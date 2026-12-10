@@ -31,17 +31,46 @@ def _operator_home() -> Path:
     return current
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _strip_mcp_mount_path(path: str) -> str:
+    """Drop a trailing MCP mount segment from a URL path."""
+    path = path.rstrip("/")
+    for suffix in _MOUNT_SUFFIXES:
+        if path.endswith(suffix):
+            return path[: -len(suffix)]
+    return path
+
+
+def resolve_mcp_public_origin() -> str | None:
+    """Origin (scheme + netloc) from ``MCP_PUBLIC_URL`` for Stargate ticket clients."""
+    public = os.environ.get("MCP_PUBLIC_URL", "").strip()
+    if not public:
+        return None
+    try:
+        parsed = urlparse(public)
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https"):
+        return None
+    if parsed.scheme == "http":
+        host = (parsed.hostname or "").lower()
+        if host not in _LOOPBACK_HOSTS:
+            return None
+    if not parsed.netloc:
+        return None
+    _strip_mcp_mount_path(parsed.path)
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
 def _health_url_from_public_base(url: str) -> str:
     """Map an MCP public/server URL to the service-root ``/health`` endpoint."""
     stripped = url.strip().rstrip("/")
     if not stripped:
         return _LOCAL_DEFAULT
     parsed = urlparse(stripped)
-    path = parsed.path.rstrip("/")
-    for suffix in _MOUNT_SUFFIXES:
-        if path.endswith(suffix):
-            path = path[: -len(suffix)]
-            break
+    path = _strip_mcp_mount_path(parsed.path)
     return urlunparse((parsed.scheme, parsed.netloc, "/health", "", "", ""))
 
 
@@ -77,4 +106,4 @@ def resolve_mcp_health_probe_url() -> str:
     return _LOCAL_DEFAULT
 
 
-__all__ = ["resolve_mcp_health_probe_url"]
+__all__ = ["resolve_mcp_health_probe_url", "resolve_mcp_public_origin"]

@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from implement_admission.closeout_helpers import cortex_files_root
+from review_verdict.lines import unique_unfenced_verdict_line
 
 from tools._line_range import DEFAULT_UNWINDOWED_MAX_BYTES
 from tools._unwindowed_read_projection import sidecar_section_listing
@@ -23,34 +24,10 @@ _JSON_SUMMARY_BYTE_CAP = 700
 
 _EXEC_ID_RE = re.compile(r"execution_id:\s*(\S+)", re.IGNORECASE)
 _ARCHIVE_URI_RE = re.compile(r"archive_uri:\s*(\S+)", re.IGNORECASE)
-_FENCE_MARK_RE = re.compile(r"(?m)^```")
-_VERDICT_LINE_RE = re.compile(r"(?m)^(VERDICT:[^\n]*)$")
 
 
 def _body_bytes(raw: str) -> int:
     return len(raw.encode("utf-8"))
-
-
-def _fenced_spans(text: str) -> tuple[tuple[int, int], ...]:
-    marks = [match.start() for match in _FENCE_MARK_RE.finditer(text)]
-    spans: list[tuple[int, int]] = []
-    for index in range(0, len(marks), 2):
-        end = marks[index + 1] if index + 1 < len(marks) else len(text)
-        spans.append((marks[index], end))
-    return tuple(spans)
-
-
-def _unfenced_verdict_line(body: str) -> str | None:
-    spans = _fenced_spans(body)
-    hits: list[str] = []
-    for match in _VERDICT_LINE_RE.finditer(body):
-        if any(start <= match.start() < end for start, end in spans):
-            continue
-        hits.append(match.group(1))
-    distinct = list(dict.fromkeys(hits))
-    if len(distinct) == 1:
-        return distinct[0]
-    return None
 
 
 def _is_json_closeout(subject: str, body: str) -> bool:
@@ -208,7 +185,7 @@ def _compact_json_closeout(body: str) -> str:
 def _compact_cdp_markdown(body: str) -> str:
     lines = body.splitlines()
     header: list[str] = []
-    verdict = _unfenced_verdict_line(body)
+    verdict = unique_unfenced_verdict_line(body)
     if verdict:
         header.append(verdict)
     for line in lines:

@@ -798,6 +798,17 @@ def main() -> None:
 
     stamped_app = SurfaceStampMiddleware(asgi_app)
 
+    from rag_search_ticket_route import get_search_ticket  # noqa: PLC0415
+    from starlette.routing import Route  # noqa: PLC0415
+
+    asgi_app.router.routes.append(
+        Route(
+            "/internal/v1/rag/search-tickets/{search_id}",
+            get_search_ticket,
+            methods=["GET"],
+        )
+    )
+
     if oauth_service is not None:
         for route in build_oauth_routes(oauth_service):
             asgi_app.router.routes.append(route)

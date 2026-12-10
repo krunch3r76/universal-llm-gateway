@@ -8,6 +8,9 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
+from markdown_fence import unfenced_line_starts
+from review_verdict.lines import VERDICT_LINE_RE
+
 REVIEW_CONTRACTS = frozenset({"code-review", "check-review", "delivery-review"})
 
 FREEFORM_LADDER_REVIEW_ROUTE = "freeform-ladder"
@@ -82,7 +85,6 @@ _LADDER_FREEform_REVIEW_RE = re.compile(
     r"PRE-LAND REVIEW|pre-land review|Leg\s*4\s*[-—].*review)\b"
 )
 
-_VERDICT_LINE_RE = re.compile(r"(?m)^(VERDICT:[^\n]*)$")
 _COVERAGE_REF_LINE_RE = re.compile(r"(?m)^(coverage_ref:[^\n]*)$")
 
 
@@ -380,32 +382,11 @@ def blocking_survives_incomplete_coverage(
 
 def unfenced_verdict_lines(text: str) -> list[str]:
     """Return unfenced column-0 VERDICT lines (for harvest promotion checks)."""
-    spans: list[tuple[int, int]] = []
-    marks = [m.start() for m in re.finditer(r"(?m)^```", text)]
-    for index in range(0, len(marks), 2):
-        end = marks[index + 1] if index + 1 < len(marks) else len(text)
-        spans.append((marks[index], end))
-
-    hits: list[str] = []
-    for match in _VERDICT_LINE_RE.finditer(text):
-        if any(start <= match.start() < end for start, end in spans):
-            continue
-        hits.append(match.group(1))
-    return hits
+    return unfenced_line_starts(VERDICT_LINE_RE, text)
 
 
 def unfenced_coverage_ref_lines(text: str) -> list[str]:
-    spans: list[tuple[int, int]] = []
-    marks = [m.start() for m in re.finditer(r"(?m)^```", text)]
-    for index in range(0, len(marks), 2):
-        end = marks[index + 1] if index + 1 < len(marks) else len(text)
-        spans.append((marks[index], end))
-    hits: list[str] = []
-    for match in _COVERAGE_REF_LINE_RE.finditer(text):
-        if any(start <= match.start() < end for start, end in spans):
-            continue
-        hits.append(match.group(1))
-    return hits
+    return unfenced_line_starts(_COVERAGE_REF_LINE_RE, text)
 
 
 def harvest_promoted_verdict_with_coverage(

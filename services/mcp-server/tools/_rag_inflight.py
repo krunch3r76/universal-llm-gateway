@@ -469,6 +469,92 @@ def _unknown_no_record_envelope(search_id: str) -> dict[str, str]:
     }
 
 
+def _ticket_snapshot_envelope(
+    search_id: str, envelope: dict[str, str]
+) -> dict[str, str]:
+    out: dict[str, str] = {"search_id": search_id, "status": envelope["status"]}
+    if "error" in envelope:
+        out["error"] = envelope["error"]
+    return out
+
+
+def _miss_envelope_readonly_locked(search_id: str, now: float) -> dict[str, str]:
+    rec = _evicted.get(search_id)
+    if rec is not None and now - rec.evicted_at > _EVICTED_MAX_AGE_S:
+        rec = None
+    if rec is not None:
+        return _ticket_snapshot_envelope(search_id, _evicted_envelope(search_id, rec))
+    gen_match = _SEARCH_ID_RE.match(search_id)
+    if gen_match is not None and gen_match.group(1) != _PROCESS_GENERATION:
+        return _ticket_snapshot_envelope(
+            search_id,
+            {
+                "status": "unknown",
+                "error": (
+                    f"search_id {search_id!r}: outcome is unknown after a server "
+                    "restart; this handle was issued by an earlier server process. "
+                    "Re-issuing the identical query starts a new search."
+                ),
+            },
+        )
+    if _LEGACY_SEARCH_ID_RE.match(search_id) is not None:
+        return _ticket_snapshot_envelope(
+            search_id,
+            {
+                "status": "unknown",
+                "error": (
+                    f"search_id {search_id!r}: outcome is unknown; this handle "
+                    "uses the legacy format and was issued by an earlier server "
+                    "process. Re-issuing the identical query starts a new search."
+                ),
+            },
+        )
+    if gen_match is not None and gen_match.group(1) == _PROCESS_GENERATION:
+        return _ticket_snapshot_envelope(search_id, _unknown_no_record_envelope(search_id))
+    return _ticket_snapshot_envelope(
+        search_id,
+        {
+            "status": "invalid",
+            "error": (
+                f"search_id {search_id!r} was never issued: not a valid "
+                "rag search handle."
+            ),
+        },
+    )
+
+
+def snapshot_search_ticket(search_id: str) -> dict[str, str]:
+    """Read-only ticket status at ``now`` without registry mutation."""
+    now = time.monotonic()
+    with _lock:
+        entry = _by_id.get(search_id)
+        if entry is not None and entry.finished_at is not None:
+            ttl = FAILED_RESULT_TTL_S if entry.failed() else RESULT_TTL_S
+            if now - entry.finished_at > ttl:
+                rec = _EvictedRecord(
+                    failed=entry.failed(), evicted_at=now, early=False
+                )
+                return _ticket_snapshot_envelope(
+                    search_id, _evicted_envelope(search_id, rec)
+                )
+        if entry is not None:
+            if not entry.future.done():
+                if now - entry.admitted_at >= MAX_WALL_S:
+                    return {"search_id": search_id, "status": "timeout"}
+                return {"search_id": search_id, "status": "in_flight"}
+            if entry.future.exception() is not None:
+                return {"search_id": search_id, "status": "error"}
+            result = entry.future.result()
+            if isinstance(result, dict):
+                native = result.get("status")
+                if native in ("ok", "error", "timeout"):
+                    return {"search_id": search_id, "status": native}
+                if "status" not in result and "error" in result:
+                    return {"search_id": search_id, "status": "error"}
+            return {"search_id": search_id, "status": "unknown"}
+        return _miss_envelope_readonly_locked(search_id, now)
+
+
 def _miss_envelope_locked(search_id: str) -> dict[str, str]:
     rec = _evicted.get(search_id)
     if rec is not None:
