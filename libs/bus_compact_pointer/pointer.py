@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 import hashlib
-import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from markdown_sections import list_sections as md_list_sections
+from review_verdict.lines import INDENTED_VERDICT_LINE_RE
 
 BodyMode = Literal["compact", "inline", "pointer_only"]
 
 MAX_BODY_CHARS = 2000
 TARGET_BODY_CHARS = 1500
 MAX_SECTION_ROWS = 12
-
-_VERDICT_LINE_RE = re.compile(r"(?m)^\s*(VERDICT:[^\n]*)$")
 
 
 def extract_verdict_line(text: str) -> str | None:
@@ -43,7 +41,7 @@ def extract_verdict_line(text: str) -> str | None:
             continue
         if in_fence:
             continue
-        match = _VERDICT_LINE_RE.match(line)
+        match = INDENTED_VERDICT_LINE_RE.match(line)
         if match:
             return match.group(1).strip()
     return None

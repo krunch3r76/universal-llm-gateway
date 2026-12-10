@@ -9,11 +9,15 @@ from pathlib import Path
 from typing import Any
 
 from review_verdict.grammar import (
-    _MERITS_RE,
     ParsedVerdict,
     VerdictAction,
     _parse_token_from_raw,
     parse_gate6_markdown,
+)
+from review_verdict.lines import (
+    G4_VERDICT_WITHHOLD_RE,
+    MERITS_RE,
+    STANDALONE_VERDICT_RE,
 )
 
 from implement_admission.closeout_helpers import cortex_files_root
@@ -48,10 +52,6 @@ _G4_BLOCKS_DONE_RE = re.compile(
     r"(?is)does not clear G5|withhold G5|withhold(?:s)? completeness"
     r"|AC-\d+\s*\|\s*\*\*FAIL\*\*"
 )
-_G4_VERDICT_WITHHOLD_RE = re.compile(
-    r"(?m)^##\s*(?:\d+\.\s*)?(?i:verdict)\s*$[^*]{0,400}?\*\*\s*"
-    r"(?:VERDICT:\s*)?(AMEND|REVISE|REJECT|BLOCK|WITHHOLD|FAIL)\b"
-)
 _CITED_SHA_RE = re.compile(
     r"(?:`(?:sha256:)?([0-9a-f]{7,64})`|read_sha256[=:]([0-9a-f]{7,64}))",
     re.IGNORECASE,
@@ -65,10 +65,6 @@ _WITNESS_KIND_LAND = "LAND"
 _G2_ARTIFACT_IDS = ("F1", "S7")
 _G3_ARTIFACT_IDS = ("S4b", "S9")
 _G6_REVIEW_ARTIFACT_IDS = ("R1",)
-_G6_STANDALONE_VERDICT_RE = re.compile(
-    r"(?m)^VERDICT:\s*(?P<raw>.+?)\s*$",
-    re.IGNORECASE,
-)
 # Skill cdp_fail_route vocabulary. U3 stamps hop_reason=cdp_probe_indeterminate
 # (a different fact) and does not name which verdict governs.
 _CDP_FAIL_ROUTE_RE = re.compile(
@@ -231,7 +227,7 @@ def _g4_body_clears(uri: str, *, files_root: Path) -> bool:
         return uri.startswith("cortex://") is False
     if _G4_BLOCKS_DONE_RE.search(text):
         return False
-    return _G4_VERDICT_WITHHOLD_RE.search(text) is None
+    return G4_VERDICT_WITHHOLD_RE.search(text) is None
 
 
 def _g6_review_body_witnesses(
@@ -272,7 +268,7 @@ def _g6_collect_standalone_verdict_lines(text: str) -> list[ParsedVerdict]:
     body = text or ""
     for line in body.splitlines():
         stripped = line.strip()
-        match = _MERITS_RE.search(stripped)
+        match = MERITS_RE.search(stripped)
         if match is None or match.start() != 0:
             continue
         parsed = _parse_token_from_raw(match.group(1))
@@ -281,7 +277,7 @@ def _g6_collect_standalone_verdict_lines(text: str) -> list[ParsedVerdict]:
     gate6 = parse_gate6_markdown(body)
     if gate6.token is not None:
         collected.append(gate6)
-    for match in _G6_STANDALONE_VERDICT_RE.finditer(body):
+    for match in STANDALONE_VERDICT_RE.finditer(body):
         parsed = _parse_token_from_raw(match.group("raw"))
         if parsed.token is not None:
             collected.append(parsed)

@@ -9,7 +9,6 @@ body that parsed on master 371aa856 parses to the same token here.
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -19,22 +18,13 @@ from review_verdict.grammar import (
     normalize_verdict_token,
     parse_any_review_body,
 )
+from review_verdict.lines import ARCHIVE_VERDICT_RE, STANDALONE_VERDICT_RE
 
 from claude_bundles.cdp_model_endpoint import CdpGenerateResult
 
 logger = logging.getLogger(__name__)
 
 _SKILL_RECEIPT = "skill_receipt_unverified"
-_CANONICAL_VERDICT_LINE_RE = re.compile(
-    r"(?m)^VERDICT:\s*(?P<raw>.+?)\s*$",
-    re.IGNORECASE,
-)
-# Legacy archive spellings (``Verdict: approve``, ``r_verdict: ship``) kept for
-# bodies the shared grammar does not tokenize; parity with master 371aa856.
-_ARCHIVE_VERDICT_RE = re.compile(
-    r"(?im)^(?:verdict|r[_-]?verdict|merits)\s*[:=]\s*"
-    r"(approve|request_changes|pass|fail|ship|ratify)\b"
-)
 
 
 def _is_receipt_only_error(error: str | None) -> bool:
@@ -62,7 +52,7 @@ def _token_from_verdict_line_raw(raw: str) -> str | None:
 
 def parse_canonical_verdict_line(body: str) -> str | None:
     """Return the first ``^VERDICT:`` line token, or None (template echoes refused)."""
-    match = _CANONICAL_VERDICT_LINE_RE.search(body)
+    match = STANDALONE_VERDICT_RE.search(body)
     if not match:
         return None
     return _token_from_verdict_line_raw(match.group("raw"))
@@ -83,7 +73,7 @@ def parse_archive_verdict(body: str) -> str | None:
         if parsed.token:
             head = str(parsed.token).strip().split()[0]
             return normalize_verdict_token(head)
-    match = _ARCHIVE_VERDICT_RE.search(body)
+    match = ARCHIVE_VERDICT_RE.search(body)
     if match:
         return match.group(1).upper().replace("-", "_")
     return None

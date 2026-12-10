@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 
 from agent_seat.dispatch_review_contract import harvest_promoted_verdict_with_coverage
+from review_verdict.lines import VERDICT_TOKEN_RE
 
 from implement_admission.routing import normalize_author_family
 from implement_admission.spec import (
@@ -14,7 +15,6 @@ from implement_admission.spec import (
     implement_spec_hash,
 )
 
-_VERDICT_TOKEN_RE = re.compile(r"^VERDICT:\s*(\S+)")
 _HEAD_HASH_RE = re.compile(r"\bhead=([0-9a-f]{40})\b", re.IGNORECASE)
 _READ_SHA_RE = re.compile(
     r"\b(?:read_sha256|sha256)=([0-9a-f]{64})\b", re.IGNORECASE
@@ -112,7 +112,7 @@ def apply_review_attestation_evidence(
     if verdict_line is None:
         return spec
 
-    token_match = _VERDICT_TOKEN_RE.match(verdict_line.strip())
+    token_match = VERDICT_TOKEN_RE.match(verdict_line.strip())
     if token_match is None:
         return spec
     base_disposition = _disposition_from_verdict_token(token_match.group(1))

@@ -31,19 +31,14 @@ from pathlib import Path
 from typing import Any
 
 from anthropic_credit.ledger import LedgerUnavailable, validate_ledger_path
+from markdown_fence import backtick_fence_spans
+from review_verdict.lines import CANONICAL_VERDICT_RE
 
 from services.git_integration_worker.cursor_dispatch_ledger import (
     resolve_cursor_sdk_dispatch_ledger_path,
 )
-from services.git_integration_worker.cursor_sdk_closeout_harvest import _fenced_spans
 
 logger = logging.getLogger(__name__)
-
-CANONICAL_VERDICT_RE = re.compile(
-    r"(?im)^VERDICT:[ \t]+(APPROVE|REQUEST_CHANGES)[ \t]+"
-    r"range=([0-9a-f]{40})\.\.([0-9a-f]{40})[ \t]+head=\3"
-    r"(?:[ \t]+fixes=([0-9a-f]{40}))?[ \t]*$"
-)
 SCAN_CAP = 64
 MAX_RANGES_PER_RUN = 3
 _GIT_TIMEOUT_S = 10.0
@@ -181,7 +176,7 @@ def _merge_tree(repo: Path, parent_a: str, parent_b: str) -> str | None:
 
 
 def _unfenced_matches(body: str) -> list[re.Match[str]]:
-    spans = _fenced_spans(body)
+    spans = backtick_fence_spans(body)
     found: list[re.Match[str]] = []
     for match in CANONICAL_VERDICT_RE.finditer(body):
         if any(start <= match.start() < end for start, end in spans):

@@ -6,39 +6,21 @@ import re
 from dataclasses import dataclass
 from enum import StrEnum
 
-# Merits verdict tokens (closed set). Hyphen spellings normalize before classify.
-# RETURN_TO_DESIGN precedes RETURN so the longer prompt-vocab token wins (a:37226).
-_TOKEN_PATTERN = (
-    r"ADMIT_WITH_AMENDMENTS|ADMIT|"
-    r"RATIFY_WITH_CONDITIONS|RATIFY-WITH-CONDITIONS|RATIFY|"
-    r"REJECT|RETURN_TO_DESIGN|RETURN-TO-DESIGN|RETURN|SCOPE-DRIFT|SCOPE_DRIFT"
+from review_verdict.lines import (
+    GATE6_BOLD_VERDICT_RE,
+    GATE6_HEADING_VERDICT_RE,
+    MERITS_ADVANCE_ALIASES,
+    MERITS_ADVANCE_TOKENS,
+    MERITS_AMEND_TOKENS,
+    MERITS_BLOCK_TOKENS,
+    MERITS_RE,
+    MERITS_SUBJECT_TOKEN_RE,
+    STANDALONE_VERDICT_RE,
 )
-_MERITS_RE = re.compile(
-    rf"\*{{0,2}}\b(?:Merits(?:\s+(?:verdict|disposition))?|merits)\b\*{{0,2}}"
-    rf"\s*[:\-—]\s*\*{{0,2}}\s*({_TOKEN_PATTERN})\b",
-    re.IGNORECASE,
-)
-_SUBJECT_TOKEN_RE = re.compile(rf"\b({_TOKEN_PATTERN})\b")
-_SCOPE_CHECK_PREFIX_RE = re.compile(r"(?i)scope\s*check")
-_GATE6_HEADING_VERDICT_RE = re.compile(
-    r"^##\s*Verdict:\s*\*\*(?P<token>[^*]+)\*\*",
-    re.IGNORECASE | re.MULTILINE,
-)
-_GATE6_BOLD_VERDICT_RE = re.compile(
-    r"^\*\*Verdict:\*\*\s*\*\*(?P<token>[^*]+)\*\*",
-    re.IGNORECASE | re.MULTILINE,
-)
-_ADVANCE = frozenset({"ADMIT", "RATIFY"})
-_AMEND = frozenset({"ADMIT_WITH_AMENDMENTS", "RATIFY_WITH_CONDITIONS"})
-_BLOCK = frozenset({"RETURN", "SCOPE-DRIFT", "SCOPE_DRIFT", "REJECT"})
+
 # Trailing prose after a block token (space/tab/em-dash/hyphen/paren/colon).
 _BLOCK_TRAILING_SEP = " \t—-(:"
-# First-word aliases only. ADMIT and RATIFY stay whole-string members of _ADVANCE.
-_CLOSED_ADVANCE_ALIASES = frozenset({"PASS", "APPROVE", "SHIP"})
-_STANDALONE_VERDICT_RE = re.compile(
-    r"(?m)^VERDICT:\s*(?P<raw>.+?)\s*$",
-    re.IGNORECASE,
-)
+_SCOPE_CHECK_PREFIX_RE = re.compile(r"(?i)scope\s*check")
 
 
 class VerdictAction(StrEnum):
@@ -78,15 +60,15 @@ def normalize_verdict_token(raw: str) -> str:
 
 
 def _classify(normalized: str) -> ParsedVerdict:
-    if normalized in _ADVANCE:
+    if normalized in MERITS_ADVANCE_TOKENS:
         return ParsedVerdict(normalized, VerdictAction.ADVANCE, "advance_ok")
-    if normalized in _AMEND:
+    if normalized in MERITS_AMEND_TOKENS:
         return ParsedVerdict(
             normalized,
             VerdictAction.AMENDMENTS_REQUIRED,
             "amendments_must_fold_before_implement",
         )
-    if normalized in _BLOCK:
+    if normalized in MERITS_BLOCK_TOKENS:
         return ParsedVerdict(normalized, VerdictAction.BLOCKED, "r_verdict_blocked")
     return ParsedVerdict(normalized, VerdictAction.BLOCKED, "unknown_verdict")
 
@@ -122,7 +104,7 @@ def _closed_advance_alias(raw: str) -> ParsedVerdict | None:
     ended_with_period = first.endswith(".")
     word = first[:-1] if ended_with_period else first
     normalized = word.upper()
-    if normalized not in _CLOSED_ADVANCE_ALIASES:
+    if normalized not in MERITS_ADVANCE_ALIASES:
         return None
     if len(parts) > 1 and not ended_with_period:
         return None
@@ -146,10 +128,10 @@ def _parse_token_from_raw(raw: str) -> ParsedVerdict:
 def parse_merits_line(text: str) -> ParsedVerdict:
     """Extract the merits verdict from R sidecar/harvest text; fail closed."""
     body = text or ""
-    match = _MERITS_RE.search(body)
+    match = MERITS_RE.search(body)
     if match is not None:
         return _parse_token_from_raw(match.group(1))
-    for m in _SUBJECT_TOKEN_RE.finditer(body):
+    for m in MERITS_SUBJECT_TOKEN_RE.finditer(body):
         if _token_in_scope_check_context(body, m.start()):
             continue
         parsed = _parse_token_from_raw(m.group(1))
@@ -170,7 +152,7 @@ def parse_gate6_markdown(text: str) -> ParsedVerdict:
     """Parse gate-6 ``## Verdict:`` / ``**Verdict:**`` markdown blocks."""
     body = text or ""
     parsed_lines: list[ParsedVerdict] = []
-    for pattern in (_GATE6_HEADING_VERDICT_RE, _GATE6_BOLD_VERDICT_RE):
+    for pattern in (GATE6_HEADING_VERDICT_RE, GATE6_BOLD_VERDICT_RE):
         for match in pattern.finditer(body):
             parsed_lines.append(_parse_token_from_raw(match.group("token")))
     if not parsed_lines:
@@ -187,7 +169,7 @@ def parse_any_review_body(text: str) -> ParsedVerdict:
     if gate6.token is not None:
         return gate6
     body = text or ""
-    for match in _STANDALONE_VERDICT_RE.finditer(body):
+    for match in STANDALONE_VERDICT_RE.finditer(body):
         parsed = _parse_token_from_raw(match.group("raw"))
         if parsed.token is not None:
             return parsed

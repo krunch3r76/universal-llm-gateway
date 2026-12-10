@@ -10,15 +10,11 @@ from pathlib import Path
 from typing import Any
 
 from event_store.dispatch_economics_pricing import _price_row, wire_usd_present
+from review_verdict.lines import unique_unfenced_verdict_line
 
 from services.git_integration_worker.cursor_dispatch_ledger import CursorDispatchLedger
 from services.git_integration_worker.cursor_sdk_closeout.conductor_park_harvest import (
     consult_pending_continue_owed,
-)
-from services.git_integration_worker.cursor_sdk_closeout_harvest import (
-    _VERDICT_LINE_RE,
-    _unfenced_line_starts,
-    _unique_line,
 )
 from services.git_integration_worker.cursor_sdk_deliverables import (
     _SIDECAR_DIR,
@@ -230,7 +226,7 @@ def _verdict_from_closeout(
     if sidecar:
         candidates.append(sidecar)
     for content in candidates:
-        line = _unique_line(_unfenced_line_starts(_VERDICT_LINE_RE, content))
+        line = unique_unfenced_verdict_line(content)
         if not line:
             continue
         encoded = line.encode("utf-8")
