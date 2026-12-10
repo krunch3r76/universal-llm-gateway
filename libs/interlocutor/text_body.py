@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 STEER_INLINE_MAX_BYTES = 4096
@@ -26,6 +27,91 @@ def pointer_body_for_large_text(*, source_uri: str, body_bytes: int) -> str:
         f"Full commission text ({body_bytes} bytes) is at {uri}. "
         "Read that URI with fs or cortex read before acting."
     )
+
+
+def read_interlocutor_uri(uri: str) -> str:
+    """Read a share URI body (spawn validation reads full commission before pointer paste)."""
+    return _read_share_uri(uri).strip()
+
+
+def resolve_spawn_commission_text(
+    *,
+    text: str | None,
+    text_uri: str | None,
+    packet_kind: str | None,
+) -> dict[str, Any]:
+    """Validate startup packets before spawn; then resolve steer/spawn delivery body."""
+    from cursor_bridge.grok_boot_packet import (
+        is_commission_pointer_text,
+        validate_startup_packet,
+    )
+
+    inline = (text or "").strip()
+    uri = (text_uri or "").strip()
+    if uri and inline:
+        return {
+            "ok": False,
+            "code": "text_uri_conflict",
+            "reason": "pass either text or text_uri, not both",
+        }
+
+    pk = (packet_kind or "").strip().lower() or None
+    if pk is None:
+        if uri or inline:
+            pk = "startup"
+        else:
+            pk = None
+    if pk is not None and pk not in {"startup", "none"}:
+        return {
+            "ok": False,
+            "code": "packet_kind_invalid",
+            "reason": f"packet_kind must be startup or none (got {packet_kind!r})",
+        }
+
+    if pk == "none" or pk is None:
+        return resolve_interlocutor_text(text=text, text_uri=text_uri)
+
+    if uri:
+        try:
+            full_body = read_interlocutor_uri(uri)
+        except (OSError, ValueError, FileNotFoundError) as exc:
+            return {
+                "ok": False,
+                "code": "text_uri_unreadable",
+                "reason": type(exc).__name__,
+                "text_uri": uri,
+            }
+        verdict = validate_startup_packet(full_body)
+        if verdict.get("ok") is not True:
+            return {
+                "ok": False,
+                "code": str(verdict.get("code") or "startup_packet_invalid"),
+                "reason": str(verdict.get("reason") or "startup packet validation failed"),
+            }
+        resolved = resolve_interlocutor_text(text=None, text_uri=uri)
+        if resolved.get("ok") is True:
+            resolved["validated_full_body_sha256"] = hashlib.sha256(
+                full_body.encode("utf-8")
+            ).hexdigest()
+        return resolved
+
+    if is_commission_pointer_text(inline):
+        return {
+            "ok": False,
+            "code": "commission_use_text_uri",
+            "reason": "pass the full startup packet via text_uri; pointer-only text is not a packet",
+        }
+    verdict = validate_startup_packet(inline)
+    if verdict.get("ok") is not True:
+        return {
+            "ok": False,
+            "code": str(verdict.get("code") or "startup_packet_invalid"),
+            "reason": str(verdict.get("reason") or "startup packet validation failed"),
+        }
+    nbytes = len(inline.encode("utf-8"))
+    if nbytes > STEER_INLINE_MAX_BYTES:
+        return {"ok": True, "body": inline, "validated_startup_inline": True}
+    return resolve_interlocutor_text(text=text, text_uri=None)
 
 
 def resolve_interlocutor_text(
@@ -84,5 +170,7 @@ def resolve_interlocutor_text(
 __all__ = [
     "STEER_INLINE_MAX_BYTES",
     "pointer_body_for_large_text",
+    "read_interlocutor_uri",
     "resolve_interlocutor_text",
+    "resolve_spawn_commission_text",
 ]

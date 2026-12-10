@@ -3,6 +3,10 @@
 With initial text: select → subscribe → steer → sidebar+delivery confirm → hide.
 Without text: create → hide readback → select. Prior ``currentAgentId`` restores
 on every exit path after a successful select. Process-local idempotency unchanged.
+
+Startup packet validation runs in ``interlocutor.facade.execute_spawn`` (and
+``grok_counting_spawn``) before text reaches this layer; this module pastes the
+resolved body or large-body pointer as-is (no rewrite).
 """
 
 from __future__ import annotations

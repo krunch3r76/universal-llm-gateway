@@ -492,6 +492,93 @@ class _FakeMCP:
         return deco
 
 
+def test_spawn_refuses_incomplete_startup_packet() -> None:
+    from interlocutor.facade import execute_spawn
+
+    with patch("interlocutor.facade.display_adapter.spawn_grok_window_sync") as spawn:
+        out = execute_spawn(
+            target="display:9/grok",
+            name="bot",
+            text="too short for a packet",
+            packet_kind="startup",
+        )
+    assert out["ok"] is False
+    assert out.get("code") in {
+        "startup_packet_invalid",
+        "first_look_incomplete",
+        "readiness_block_missing",
+    }
+    assert out.get("pasted") is False
+    spawn.assert_not_called()
+
+
+def test_spawn_accepts_valid_startup_packet() -> None:
+    from pathlib import Path
+
+    from cursor_bridge.grok_boot_packet import assemble_startup_packet
+    from interlocutor.facade import execute_spawn
+
+    tpl_path = Path(
+        "/mnt/torus/mcp-data/files/notes/system/runbooks/grok-bot-boot-templates.md"
+    )
+    text = tpl_path.read_text(encoding="utf-8")
+    start = text.index("```\n") + 4
+    end = text.index("\n```", start)
+    packet = assemble_startup_packet(
+        template_text=text[start:end],
+        first_seat=True,
+        work_fields={
+            "work_key": "todo:t",
+            "ask": "ask",
+            "acceptance": "ac",
+        },
+    )
+    with patch("interlocutor.facade.display_adapter.spawn_grok_window_sync") as spawn:
+        spawn.return_value = {"ok": True, "agent_id": "x"}
+        out = execute_spawn(
+            target="display:9/grok",
+            name="bot",
+            text=packet,
+            packet_kind="startup",
+        )
+    assert out["ok"] is True
+    spawn.assert_called_once()
+
+
+def test_spawn_refuses_commission_pointer_in_text() -> None:
+    from interlocutor.facade import execute_spawn
+    from interlocutor.text_body import pointer_body_for_large_text
+
+    pointer = pointer_body_for_large_text(
+        source_uri="cortex://notes/tmp/x.md", body_bytes=5000
+    )
+    with patch("interlocutor.facade.display_adapter.spawn_grok_window_sync") as spawn:
+        out = execute_spawn(
+            target="display:9/grok",
+            name="bot",
+            text=pointer,
+            packet_kind="startup",
+        )
+    assert out["ok"] is False
+    assert out["code"] == "commission_use_text_uri"
+    spawn.assert_not_called()
+
+
+def test_spawn_packet_kind_none_skips_validation() -> None:
+    from interlocutor.facade import execute_spawn
+
+    with patch("interlocutor.facade.display_adapter.spawn_grok_window_sync") as spawn:
+        spawn.return_value = {"ok": True}
+        out = execute_spawn(
+            target="display:9/grok",
+            name="bot",
+            text="plain steer",
+            packet_kind="none",
+        )
+    assert out["ok"] is True
+    spawn.assert_called_once()
+
+
 def test_mcp_spawn_refused_records_envelope_scalars() -> None:
     from interlocutor.mcp_tool import register_interlocutor_tool
 

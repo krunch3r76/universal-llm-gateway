@@ -30,6 +30,7 @@ _CODE_ONLY_OVERFLOW_TOOLS: frozenset[str] = frozenset(
         "google_imagine",
         "grok_imagine",
         "openai_imagine",
+        "grok_boot_packet",
     }
 )
 

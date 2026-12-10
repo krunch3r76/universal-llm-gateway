@@ -50,6 +50,7 @@ def register_interlocutor_tool(mcp: FastMCP) -> None:
         hidden: bool | None = None,
         mailbox: str | None = None,
         thread_scope: str | None = None,
+        packet_kind: Literal["startup", "none"] | None = None,
         include_hidden: bool = True,
         include_retired: bool = False,
     ) -> dict[str, Any]:
@@ -89,6 +90,13 @@ def register_interlocutor_tool(mcp: FastMCP) -> None:
         ``:14``/9344). ``retire`` requires ``display:<n>/<agent_id>``.
         Default ``list`` includes hidden agents; omits names ending with the
         retire suffix unless ``include_retired=true``.
+
+        ``spawn`` ``packet_kind`` (optional): ``startup`` validates the full
+        commission body before paste (default when ``text`` or ``text_uri`` is
+        set); ``none`` skips packet validation. Refusal codes include
+        ``startup_packet_invalid``, ``first_look_incomplete``,
+        ``readiness_block_missing``, ``commission_use_text_uri``,
+        ``packet_kind_invalid``.
         """
         if op == "select":
             result = execute_select(target=target)
@@ -142,6 +150,7 @@ def register_interlocutor_tool(mcp: FastMCP) -> None:
                 grant=grant,
                 authorization_source=authorization_source,
                 idempotency_key=idempotency_key,
+                packet_kind=packet_kind,
             )
             outcome = "refused" if result.get("ok") is False else "completed"
             if result.get("ok") is False:

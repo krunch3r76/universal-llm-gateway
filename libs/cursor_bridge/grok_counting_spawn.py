@@ -16,6 +16,8 @@ def spawn_counting_grok_agent(
     description: str = "",
     hidden: bool = True,
     text: str | None = None,
+    text_uri: str | None = None,
+    packet_kind: str | None = None,
     voice: str = "self",
     grant: str | None = None,
     authorization_source: str | None = None,
@@ -38,12 +40,27 @@ def spawn_counting_grok_agent(
                 "display": effective,
                 "op": "counting_spawn",
             }
+    from interlocutor.text_body import resolve_spawn_commission_text
+
+    steer_text = text
+    if text_uri or (text or "").strip():
+        body_res = resolve_spawn_commission_text(
+            text=text, text_uri=text_uri, packet_kind=packet_kind
+        )
+        if body_res.get("ok") is not True:
+            return {
+                "ok": False,
+                "code": str(body_res.get("code") or "startup_packet_invalid"),
+                "reason": str(body_res.get("reason") or "validation failed"),
+                "op": "counting_spawn",
+            }
+        steer_text = str(body_res.get("body") or "")
     out = spawn_grok_agent(
         effective,
         name,
         description=description,
         hidden=hidden,
-        text=text,
+        text=steer_text,
         voice=voice,
         grant=grant,
         authorization_source=authorization_source,

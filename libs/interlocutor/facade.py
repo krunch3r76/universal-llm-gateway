@@ -288,21 +288,27 @@ def execute_spawn(
     authorization_source: str | None = None,
     idempotency_key: str | None = None,
     text_uri: str | None = None,
+    packet_kind: str | None = None,
 ) -> dict[str, Any]:
     """Spawn on a configured Grok window. Voice uses the existing steer contract."""
-    from interlocutor.text_body import resolve_interlocutor_text
+    from interlocutor.text_body import resolve_spawn_commission_text
 
     resolved = resolve_grok_window_target(target)
     if isinstance(resolved, ClassifyRefuse):
         return _refuse(resolved)
     steer_text = (text or "").strip()
+    body_res: dict[str, Any] | None = None
     if text_uri or steer_text:
-        body_res = resolve_interlocutor_text(text=text, text_uri=text_uri)
+        body_res = resolve_spawn_commission_text(
+            text=text, text_uri=text_uri, packet_kind=packet_kind
+        )
         if body_res.get("ok") is not True:
             return {
                 "ok": False,
                 "code": str(body_res.get("code") or "text_required"),
                 "reason": str(body_res.get("reason") or body_res.get("code")),
+                "delivered": False,
+                "pasted": False,
             }
         steer_text = str(body_res.get("body") or "")
     out = display_adapter.spawn_grok_window_sync(
@@ -318,7 +324,13 @@ def execute_spawn(
         authorization_source=authorization_source,
         idempotency_key=idempotency_key,
     )
-    if text_uri and steer_text:
+    if body_res and body_res.get("large_delivered_via_pointer"):
+        out = {
+            **out,
+            "text_uri": text_uri,
+            "large_delivered_via_pointer": True,
+        }
+    elif text_uri and steer_text:
         out = {**out, "text_uri": text_uri}
     return out
 
