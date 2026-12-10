@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from implement_admission.closeout_helpers import cortex_files_root
+from review_verdict.lines import unique_unfenced_verdict_line
 
 from tools._line_range import DEFAULT_UNWINDOWED_MAX_BYTES
 from tools._unwindowed_read_projection import sidecar_section_listing
@@ -20,8 +21,6 @@ _CDP_LINE_CAP = 45
 _CDP_BYTE_CAP = 1200
 _JSON_SUMMARY_LINE_CAP = 40
 _JSON_SUMMARY_BYTE_CAP = 700
-
-from review_verdict.lines import unique_unfenced_verdict_line
 
 _EXEC_ID_RE = re.compile(r"execution_id:\s*(\S+)", re.IGNORECASE)
 _ARCHIVE_URI_RE = re.compile(r"archive_uri:\s*(\S+)", re.IGNORECASE)
