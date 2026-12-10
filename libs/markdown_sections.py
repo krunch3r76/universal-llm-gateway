@@ -455,8 +455,68 @@ def _build_dict_recursive(
         i = c1
 
 
+def _escape_field_path_segment(segment: str) -> str:
+    return segment.replace("\\", "\\\\").replace(".", "\\.")
+
+
+def _field_path_join(prefix: str, segment: str) -> str:
+    escaped = _escape_field_path_segment(segment)
+    return f"{prefix}.{escaped}" if prefix else escaped
+
+
+def validate_heading_tree(
+    data: dict[str, Any],
+    *,
+    base_level: int = 1,
+    path: str = "",
+    depth: int = 0,
+) -> None:
+    """Reject unsupported heading-tree shapes before ``dict_to_markdown`` emits text."""
+    for key, value in data.items():
+        if key == "_content":
+            if depth == 0:
+                raise SectionError(
+                    "Reserved key _content is not allowed at document root"
+                )
+            if not isinstance(value, str):
+                fp = _field_path_join(path, key)
+                raise SectionError(f"Unsupported {type(value).__name__} at {fp}")
+            continue
+        if key == "_preamble":
+            if depth > 0:
+                fp = _field_path_join(path, key)
+                raise SectionError(f"Reserved key _preamble is not allowed at {fp}")
+            if not isinstance(value, str):
+                raise SectionError(f"Unsupported {type(value).__name__} at _preamble")
+            continue
+
+        field_path = _field_path_join(path, key)
+        level = base_level + depth
+        if level > 6:
+            raise SectionError(
+                f"Heading level {level} exceeds maximum 6 at {field_path}"
+            )
+
+        if isinstance(value, str):
+            continue
+        if isinstance(value, dict):
+            validate_heading_tree(
+                value,
+                base_level=base_level,
+                path=field_path,
+                depth=depth + 1,
+            )
+            continue
+        raise SectionError(f"Unsupported {type(value).__name__} at {field_path}")
+
+
 def dict_to_markdown(data: dict[str, Any], *, base_level: int = 1) -> str:
     """`_preamble` before headings; `_content` is parent body before children."""
+    if not isinstance(data, dict):
+        raise SectionError(
+            f"dict_to_markdown expects a dict, got {type(data).__name__}"
+        )
+    validate_heading_tree(data, base_level=base_level)
     parts: list[str] = []
     pre = data.get("_preamble", "")
     if pre:
@@ -489,6 +549,9 @@ def _render_key(parts: list[str], key: str, value: Any, level: int) -> None:
         for ck, cv in value.items():
             if ck not in ("_preamble", "_content"):
                 _render_key(parts, ck, cv, level + 1)
+    else:
+        fp = _escape_field_path_segment(str(key))
+        raise SectionError(f"Unsupported {type(value).__name__} at {fp}")
 
 
 def dict_from_json(json_str: str) -> dict[str, Any]:

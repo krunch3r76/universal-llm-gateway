@@ -14,6 +14,7 @@ from markdown_sections import (
     SectionError,
     append_section,
     delete_section,
+    dict_to_markdown,
     find_duplicate_section_headings,
     insert_section,
     list_sections,
@@ -24,6 +25,7 @@ from markdown_sections import (
     resolve_section,
     sections_to_dict,
     strip_redundant_leading_heading,
+    validate_heading_tree,
 )
 
 _DOC = """# Top
@@ -603,3 +605,77 @@ class TestFencePairing:
         headings = [s.heading for s in parse_sections(doc) if s.level > 0]
         assert headings == ["Doc"]
         assert "Heading After False Close" not in headings
+
+
+def _assert_heading_tree_equal(a: dict, b: dict) -> None:
+    assert set(a.keys()) == set(b.keys())
+    for key in a:
+        va, vb = a[key], b[key]
+        if isinstance(va, str):
+            assert isinstance(vb, str)
+            assert va.strip() == vb.strip()
+        else:
+            assert isinstance(vb, dict)
+            _assert_heading_tree_equal(va, vb)
+
+
+class TestValidateHeadingTree:
+    def test_root_content_rejected(self) -> None:
+        with pytest.raises(SectionError, match="_content"):
+            validate_heading_tree({"_content": "x", "A": "a"})
+
+    def test_nested_preamble_rejected(self) -> None:
+        with pytest.raises(SectionError, match=r"A\._preamble"):
+            validate_heading_tree({"A": {"_preamble": "x", "B": "b"}})
+
+    def test_seven_deep_map_rejected(self) -> None:
+        tree = {"L1": {"L2": {"L3": {"L4": {"L5": {"L6": {"L7": "leaf"}}}}}}}
+        with pytest.raises(SectionError, match=r"L1\.L2\.L3\.L4\.L5\.L6\.L7"):
+            validate_heading_tree(tree)
+
+    def test_truthy_non_string_reserved_raises_section_error(self) -> None:
+        with pytest.raises(SectionError, match="_preamble"):
+            validate_heading_tree({"_preamble": True, "A": "a"})
+
+    def test_dotted_key_path_with_array(self) -> None:
+        with pytest.raises(SectionError, match=r"a\\.b\.c"):
+            validate_heading_tree({"a.b": {"c": []}})
+
+    def test_nested_array_path(self) -> None:
+        with pytest.raises(SectionError, match="A.B"):
+            validate_heading_tree({"A": {"B": []}})
+
+    def test_sections_list_at_root(self) -> None:
+        with pytest.raises(SectionError, match="sections"):
+            validate_heading_tree(
+                {
+                    "title": "Boot catalog verification 27311",
+                    "sections": [{"heading": "x"}],
+                }
+            )
+
+
+class TestDictToMarkdownRoundTrip:
+    @pytest.mark.parametrize(
+        "tree",
+        [
+            {"Leaf": "body text"},
+            {"Parent": {"Child": "nested body"}},
+            {"Parent": {"_content": "intro", "Child": "child body"}},
+            {"_preamble": "top intro", "Heading": "under preamble"},
+            {"Empty": ""},
+            {
+                "H1": {
+                    "H2": {
+                        "H3": {
+                            "H4": {"H5": {"H6": "deepest"}},
+                        }
+                    }
+                }
+            },
+        ],
+    )
+    def test_dict_markdown_sections_round_trip(self, tree: dict) -> None:
+        md = dict_to_markdown(tree)
+        back = sections_to_dict(md)
+        _assert_heading_tree_equal(tree, back)
