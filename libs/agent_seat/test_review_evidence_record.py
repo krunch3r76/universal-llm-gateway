@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import hashlib
 import json
@@ -179,6 +180,18 @@ def test_schema_forbidden_names_and_pinned_fields() -> None:
     for cls, expected in _PINNED.items():
         got = frozenset(f.name for f in dataclasses.fields(cls))  # type: ignore[arg-type]
         assert got == expected
+
+
+def test_finding_missing_fields_report_d2_order() -> None:
+    """Two absent finding keys must error on the first missing in dataclass order."""
+    payload = copy.deepcopy(_fixture()["valid"][0]["payload"])
+    row = payload["findings"][0]
+    del row["finding_id"]
+    del row["path"]
+    with pytest.raises(ReviewEvidenceError) as exc:
+        review_evidence_from_dict(payload)
+    assert exc.value.code == "missing_field"
+    assert exc.value.field == "findings[0].finding_id"
 
 
 def test_unknown_field_cases_cover_levels() -> None:
