@@ -127,7 +127,7 @@ class TeamDispatchGenerateBody(_DispatchCommon):
     lane: Literal["A", "B"] | None = None
     # Allowlisted satellite name; omit = hub ULG git identity.
     workspace: str | None = None
-    read_only: bool | None = None
+    read_only: bool = False
     refuse_if_lease_held: bool = False
     prompt_turn_number: int | None = None
     prompt_bind_mode: str | None = None
@@ -437,7 +437,7 @@ class TeamDispatchToThreadBody(_DispatchCommon):
     prompt: str | None = None
     sidecar_ref: str | None = None
     auto_review_child: bool | None = None
-    read_only: bool | None = None
+    read_only: bool = False
     spawn_review_provenance: Literal["generate_review_child"] | None = None
     cost_intent: Literal["deliberate_high_cost"] | None = None
     suppress_cost_warning: bool = False

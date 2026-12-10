@@ -279,7 +279,7 @@ async def dispatch_cursor_sdk_worker(
     caller_agent: str | None = None,
     prompt_preamble: str | None = None,
     model_knobs: dict[str, str] | None = None,
-    read_only: bool | None = None,
+    read_only: bool = False,
     close_contract: CloseContract = "auto",
     dispatch_id: str | None = None,
     nest_under: str | None = None,
@@ -332,8 +332,7 @@ async def dispatch_cursor_sdk_worker(
         payload["caller_agent"] = caller_agent
     if model_knobs:
         payload["model_knobs"] = model_knobs
-    if read_only is not None:
-        payload["read_only"] = read_only
+    payload["read_only"] = read_only
     if close_contract != "auto":
         payload["close_contract"] = close_contract
     if nest_under:
@@ -429,7 +428,7 @@ async def dispatch_cursor_sdk_worker_message(
     handoff_contract: str,
     caller_agent: str | None = None,
     model_knobs: dict[str, str] | None = None,
-    read_only: bool | None = None,
+    read_only: bool = False,
     dispatch_id: str | None = None,
     nest_under: str | None = None,
     lane: Literal["A", "B"] | None = None,
@@ -472,8 +471,7 @@ async def dispatch_cursor_sdk_worker_message(
         payload["caller_agent"] = caller_agent
     if model_knobs:
         payload["model_knobs"] = model_knobs
-    if read_only is not None:
-        payload["read_only"] = read_only
+    payload["read_only"] = read_only
     if nest_under:
         payload["nest_under"] = nest_under
     if lane:

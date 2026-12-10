@@ -1,40 +1,22 @@
-"""cursor-sdk worker dispatch read_only forwarding (tri-state / omission)."""
+"""cursor-sdk worker dispatch read_only (F1: forward false default)."""
 
 from __future__ import annotations
 
-import inspect
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from systems.frontier_consult.route_models import TeamDispatchGenerateBody
 from systems.frontier_consult.cursor_sdk_worker_dispatch import (
     dispatch_cursor_sdk_worker,
     dispatch_cursor_sdk_worker_message,
 )
 
 
-def test_body_accepts_null_read_only() -> None:
-    body = TeamDispatchGenerateBody(
-        op="generate",
-        job="freeform",
-        dispatch_thread_id="5777",
-        seat="cursor-sdk",
-        lane="B",
-    )
-    assert body.read_only is None
-
-
-def test_generate_wrap_passes_none_through() -> None:
-    from systems.frontier_consult import generate_wrap as gw_mod
-
-    assert 'read_only=getattr(body, "read_only", None)' in inspect.getsource(gw_mod)
-
-
 @pytest.mark.asyncio
-async def test_payload_omits_read_only_when_none(
+async def test_stargate_omitted_still_forwards_false(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Regression pin: default read_only=False must still appear on the GIW payload."""
     captured: list[dict[str, object]] = []
 
     async def _post(_url: str, *, json: dict[str, object]) -> MagicMock:
@@ -60,17 +42,17 @@ async def test_payload_omits_read_only_when_none(
     )
 
     ok, _detail = await dispatch_cursor_sdk_worker(
-        request_id="req-omit-ro",
+        request_id="req-default-false",
         thread_id="thread-1",
         model="composer-2.5",
         execution_id="exec-1",
         packet_path="tmp/packet.md",
         handoff_contract="consult",
-        dispatch_id="disp-omit",
+        dispatch_id="disp-default",
         lane="B",
     )
     assert ok is True
-    assert "read_only" not in captured[0]
+    assert captured[0]["read_only"] is False
 
 
 @pytest.mark.parametrize("read_only", [True, False])
