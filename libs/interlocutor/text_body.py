@@ -8,6 +8,18 @@ from typing import Any
 STEER_INLINE_MAX_BYTES = 4096
 
 
+def _startup_packet_refusal(verdict: dict[str, Any]) -> dict[str, Any]:
+    base = str(verdict.get("reason") or "startup packet validation failed")
+    return {
+        "ok": False,
+        "code": str(verdict.get("code") or "startup_packet_invalid"),
+        "reason": (
+            f"{base}; for non-startup steer/spawn text pass packet_kind=none "
+            "(interlocutor op=spawn or spawn_counting_grok_agent)"
+        ),
+    }
+
+
 def _read_share_uri(uri: str) -> str:
     from implement_admission.scheme_resolve import resolve_fs_ingress
 
@@ -83,31 +95,27 @@ def resolve_spawn_commission_text(
             }
         verdict = validate_startup_packet(full_body)
         if verdict.get("ok") is not True:
-            return {
-                "ok": False,
-                "code": str(verdict.get("code") or "startup_packet_invalid"),
-                "reason": str(verdict.get("reason") or "startup packet validation failed"),
-            }
+            return _startup_packet_refusal(verdict)
         resolved = resolve_interlocutor_text(text=None, text_uri=uri)
         if resolved.get("ok") is True:
             resolved["validated_full_body_sha256"] = hashlib.sha256(
                 full_body.encode("utf-8")
             ).hexdigest()
+            resolved["full_body"] = full_body
         return resolved
 
     if is_commission_pointer_text(inline):
         return {
             "ok": False,
             "code": "commission_use_text_uri",
-            "reason": "pass the full startup packet via text_uri; pointer-only text is not a packet",
+            "reason": (
+                "pass the full startup packet via interlocutor spawn text_uri "
+                "(or grok_counting_spawn text_uri); pointer-only text is not a packet"
+            ),
         }
     verdict = validate_startup_packet(inline)
     if verdict.get("ok") is not True:
-        return {
-            "ok": False,
-            "code": str(verdict.get("code") or "startup_packet_invalid"),
-            "reason": str(verdict.get("reason") or "startup packet validation failed"),
-        }
+        return _startup_packet_refusal(verdict)
     nbytes = len(inline.encode("utf-8"))
     if nbytes > STEER_INLINE_MAX_BYTES:
         return {"ok": True, "body": inline, "validated_startup_inline": True}
@@ -160,6 +168,7 @@ def resolve_interlocutor_text(
         return {
             "ok": True,
             "body": pointer,
+            "full_body": body,
             "large_delivered_via_pointer": True,
             "text_uri": uri,
             "source_bytes": nbytes,

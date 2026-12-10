@@ -23,7 +23,11 @@ def spawn_counting_grok_agent(
     authorization_source: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Spawn for lean-ladder counting paths (omit or explicit display)."""
+    """Spawn for lean-ladder counting paths (omit or explicit display).
+
+    Accepts the same ``text`` / ``text_uri`` / ``packet_kind`` contract as
+    ``interlocutor`` spawn (validate full commission body before paste).
+    """
     pref = preferred_spawn_for()
     pref_display = str(pref.get("display") or "") if pref.get("ok") else None
     if display is None:

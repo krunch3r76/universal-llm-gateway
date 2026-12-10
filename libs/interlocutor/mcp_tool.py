@@ -93,7 +93,8 @@ def register_interlocutor_tool(mcp: FastMCP) -> None:
 
         ``spawn`` ``packet_kind`` (optional): ``startup`` validates the full
         commission body before paste (default when ``text`` or ``text_uri`` is
-        set); ``none`` skips packet validation. Refusal codes include
+        set); pass ``none`` for one-line steer or non-packet spawn text (legacy
+        default-startup would otherwise refuse). Refusal codes include
         ``startup_packet_invalid``, ``first_look_incomplete``,
         ``readiness_block_missing``, ``commission_use_text_uri``,
         ``packet_kind_invalid``.

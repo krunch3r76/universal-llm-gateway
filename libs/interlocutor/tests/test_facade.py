@@ -509,7 +509,82 @@ def test_spawn_refuses_incomplete_startup_packet() -> None:
         "readiness_block_missing",
     }
     assert out.get("pasted") is False
+    assert "packet_kind=none" in str(out.get("reason") or "")
     spawn.assert_not_called()
+
+
+def test_resolve_spawn_commission_text_uri_includes_full_body() -> None:
+    from pathlib import Path
+
+    from cursor_bridge.grok_boot_packet import assemble_startup_packet
+    from interlocutor.text_body import (
+        STEER_INLINE_MAX_BYTES,
+        resolve_spawn_commission_text,
+    )
+
+    tpl_path = Path(
+        "/mnt/torus/mcp-data/files/notes/system/runbooks/grok-bot-boot-templates.md"
+    )
+    raw = tpl_path.read_text(encoding="utf-8")
+    start = raw.index("```\n") + 4
+    end = raw.index("\n```", start)
+    packet = assemble_startup_packet(
+        template_text=raw[start:end],
+        first_seat=True,
+        work_fields={"work_key": "todo:t", "ask": "a", "acceptance": "c"},
+    )
+    assert len(packet.encode("utf-8")) > STEER_INLINE_MAX_BYTES
+    with patch("interlocutor.text_body._read_share_uri", return_value=packet):
+        out = resolve_spawn_commission_text(
+            text=None,
+            text_uri="cortex://notes/tmp/x.md",
+            packet_kind="startup",
+        )
+    assert out["ok"] is True
+    assert out.get("full_body") == packet.strip()
+    assert out.get("large_delivered_via_pointer") is True
+
+
+def test_spawn_large_text_uri_validates_full_body(tmp_path) -> None:
+    from pathlib import Path
+
+    from cursor_bridge.grok_boot_packet import assemble_startup_packet
+    from interlocutor.facade import execute_spawn
+    from interlocutor.text_body import STEER_INLINE_MAX_BYTES
+
+    tpl_path = Path(
+        "/mnt/torus/mcp-data/files/notes/system/runbooks/grok-bot-boot-templates.md"
+    )
+    text = tpl_path.read_text(encoding="utf-8")
+    start = text.index("```\n") + 4
+    end = text.index("\n```", start)
+    packet = assemble_startup_packet(
+        template_text=text[start:end],
+        first_seat=True,
+        work_fields={
+            "work_key": "todo:large-uri",
+            "ask": "ask",
+            "acceptance": "ac",
+        },
+    )
+    assert len(packet.encode("utf-8")) > STEER_INLINE_MAX_BYTES
+    uri_path = tmp_path / "large-packet.md"
+    uri_path.write_text(packet, encoding="utf-8")
+    text_uri = f"cortex://notes/tmp/grok-bot/test-fixtures/{uri_path.name}"
+    with patch(
+        "interlocutor.text_body._read_share_uri", return_value=packet
+    ), patch("interlocutor.facade.display_adapter.spawn_grok_window_sync") as spawn:
+        spawn.return_value = {"ok": True, "agent_id": "x"}
+        out = execute_spawn(
+            target="display:9/grok",
+            name="bot",
+            text_uri=text_uri,
+            packet_kind="startup",
+        )
+    assert out["ok"] is True
+    pasted = spawn.call_args.kwargs["text"]
+    assert "Full commission text (" in str(pasted)
+    spawn.assert_called_once()
 
 
 def test_spawn_accepts_valid_startup_packet() -> None:

@@ -62,6 +62,23 @@ def test_counting_spawn_passes_valid_packet() -> None:
     spawn.assert_called_once()
 
 
+def test_counting_spawn_text_uri_valid_packet(tmp_path) -> None:
+    packet = _valid_packet()
+    with patch("cursor_bridge.grok_counting_spawn.preferred_spawn_for") as pref:
+        pref.return_value = {"ok": True, "display": "9"}
+        with patch(
+            "interlocutor.text_body._read_share_uri", return_value=packet
+        ), patch("cursor_bridge.grok_counting_spawn.spawn_grok_agent") as spawn:
+            spawn.return_value = {"ok": True}
+            out = spawn_counting_grok_agent(
+                "bot",
+                text_uri="cortex://notes/tmp/grok-bot/test-fixtures/packet.md",
+                packet_kind="startup",
+            )
+    assert out["ok"] is True
+    spawn.assert_called_once()
+
+
 def test_counting_spawn_packet_kind_none_skips_validate() -> None:
     with patch("cursor_bridge.grok_counting_spawn.preferred_spawn_for") as pref:
         pref.return_value = {"ok": True, "display": "9"}
