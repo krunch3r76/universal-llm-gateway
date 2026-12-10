@@ -322,6 +322,89 @@ def test_bridge_read_only_tape_harvest_false_allowed() -> None:
         os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)
 
 
+def test_copy_downstream_read_only_uses_child_env_not_os_environ() -> None:
+    """Refusal must read child_env when os.environ lacks ULG_MCP_READ_ONLY."""
+    import os
+
+    prev = os.environ.get(ULG_MCP_READ_ONLY_ENV)
+    os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)
+    msg = {
+        "jsonrpc": "2.0",
+        "id": 20,
+        "method": "tools/call",
+        "params": {
+            "name": "fs",
+            "arguments": {"op": "write", "path": "cortex://notes/x"},
+        },
+    }
+    client_in = io.BytesIO()
+    write_framed_message(client_in, msg)
+    client_in.seek(0)
+    child_in = io.BytesIO()
+    client_out = io.BytesIO()
+    child_env = {ULG_MCP_READ_ONLY_ENV: "1"}
+    try:
+        _copy_downstream(
+            child_in,
+            client_in,
+            pending_methods={},
+            review_gate=False,
+            allow=READ_ONLY_MCP_TOOL_NAMES,
+            client_out=client_out,
+            child_env=child_env,
+        )
+        client_out.seek(0)
+        refusal_line = client_out.readline()
+        assert refusal_line.strip()
+        refusal = json.loads(refusal_line)
+        assert "read_only_dispatch_refused" in refusal["error"]["message"]
+        assert child_in.getvalue() == b""
+    finally:
+        if prev is None:
+            os.environ.pop(ULG_MCP_READ_ONLY_ENV, None)
+        else:
+            os.environ[ULG_MCP_READ_ONLY_ENV] = prev
+
+
+def _load_bridge_module():
+    import importlib.util
+
+    path = REPO_ROOT / "scripts" / "mcp-fastmcp-remote-bridge.py"
+    spec = importlib.util.spec_from_file_location("mcp_fastmcp_remote_bridge_test", path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_main_ulg_mcp_read_only_sets_allow_to_read_only_tool_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge = _load_bridge_module()
+    captured: dict[str, object] = {}
+
+    def _fake_proxy(
+        *,
+        child_cmd: str,
+        child_args: list[str],
+        child_env: dict[str, str],
+        allow: frozenset[str] | None,
+    ) -> int:
+        captured["allow"] = allow
+        return 0
+
+    monkeypatch.setattr(bridge, "run_filtered_stdio_proxy", _fake_proxy)
+    monkeypatch.setattr(bridge, "resolve_mcp_bridge", lambda _repo: "scripts/x.py")
+    monkeypatch.setattr(bridge, "resolve_mcp_token", lambda **_k: ("tok", "test"))
+    monkeypatch.setattr(bridge, "resolve_fastmcp_remote_cmd", lambda: "/bin/false")
+    monkeypatch.setattr(bridge, "_emit_startup", lambda **_k: None)
+    monkeypatch.setenv(ULG_MCP_READ_ONLY_ENV, "1")
+    with pytest.raises(SystemExit) as exc:
+        bridge.main()
+    assert exc.value.code == 0
+    assert captured["allow"] == READ_ONLY_MCP_TOOL_NAMES
+
+
 def test_bridge_read_only_refuses_agent_bus_read_mark_read() -> None:
     import os
 

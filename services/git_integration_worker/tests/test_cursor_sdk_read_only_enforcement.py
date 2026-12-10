@@ -18,6 +18,7 @@ from services.git_integration_worker.cursor_dispatch_ledger import (
 from services.git_integration_worker.cursor_home import (
     sanitize_read_only_dispatch_home,
 )
+from services.git_integration_worker.cursor_sdk_closeout import SdkRunOutcome
 from services.git_integration_worker.cursor_sdk_context import (
     CURSOR_SDK_READ_ONLY_DISALLOWED_TOOLS,
     ULG_MCP_READ_ONLY_ENV,
@@ -33,6 +34,8 @@ from services.git_integration_worker.models.cursor_api import (
 from services.git_integration_worker.tests.conftest import _ctx
 from services.git_integration_worker.tests.test_cursor_sdk_route import (
     _dispatch_body,
+    _make_controller,
+    _sdk_outcome,
 )
 
 
@@ -773,6 +776,7 @@ def _minimal_run_sdk_sync_patches(
     *,
     dispatch_home: Path,
     repo_venv: Path,
+    agent_options_calls: list[dict[str, Any]] | None = None,
 ) -> None:
     from services.git_integration_worker.cursor_sdk_stream_capture import StreamCapture
 
@@ -817,15 +821,17 @@ def _minimal_run_sdk_sync_patches(
     monkeypatch.setattr(
         route_mod, "build_model_selection", lambda *_a, **_k: MagicMock(params=[])
     )
-    monkeypatch.setattr(
-        route_mod,
-        "build_agent_options",
-        lambda *_a, **_k: AgentOptions(
+    calls = agent_options_calls if agent_options_calls is not None else []
+
+    def _record_build_agent_options(*_a: object, **kwargs: object) -> AgentOptions:
+        calls.append(dict(kwargs))
+        return AgentOptions(
             agent_id="agent-test",
             model=ModelSelection(id="composer-2.5"),
             local=True,
-        ),
-    )
+        )
+
+    monkeypatch.setattr(route_mod, "build_agent_options", _record_build_agent_options)
     monkeypatch.setattr(route_mod, "launch_sdk_bridge", _fake_launch)
     monkeypatch.setattr(
         route_mod, "_start_heartbeat", lambda **_kw: (MagicMock(), MagicMock())
@@ -899,12 +905,14 @@ def test_run_sdk_sync_fresh_read_only_sanitizes_home(
         json.dumps({"mcpServers": {"extra": {"url": "http://x"}}}),
         encoding="utf-8",
     )
+    agent_calls: list[dict[str, Any]] = []
     monkeypatch.setattr(route_mod, "load_resume_run_context", lambda **_k: None)
     _minimal_run_sdk_sync_patches(
         monkeypatch,
         route_mod,
         dispatch_home=dispatch_home,
         repo_venv=_fake_repo_venv(tmp_path),
+        agent_options_calls=agent_calls,
     )
     hub = tmp_path / "hub"
     hub.mkdir()
@@ -921,6 +929,7 @@ def test_run_sdk_sync_fresh_read_only_sanitizes_home(
         gate_loop=MagicMock(),
     )
     assert json.loads(mcp_json.read_text())["mcpServers"] == {}
+    assert agent_calls and agent_calls[-1]["read_only"] is True
 
 
 def test_run_sdk_sync_resume_reuses_parent_home_sanitized(
@@ -1011,12 +1020,14 @@ def test_run_sdk_sync_resume_reuses_parent_home_sanitized(
     def _resume_only(**_kw: object) -> tuple[_ResumeAgent, _ResumeRun]:
         return _ResumeAgent(), _ResumeRun()
 
+    agent_calls: list[dict[str, Any]] = []
     monkeypatch.setattr(route_mod, "start_or_resume_agent", _resume_only)
     _minimal_run_sdk_sync_patches(
         monkeypatch,
         route_mod,
         dispatch_home=parent_home,
         repo_venv=_fake_repo_venv(tmp_path),
+        agent_options_calls=agent_calls,
     )
     hub = tmp_path / "hub"
     hub.mkdir()
@@ -1033,6 +1044,7 @@ def test_run_sdk_sync_resume_reuses_parent_home_sanitized(
         gate_loop=MagicMock(),
     )
     assert json.loads(mcp_json.read_text())["mcpServers"] == {}
+    assert agent_calls and agent_calls[-1]["read_only"] is True
 
 
 def test_run_sdk_sync_read_only_false_leaves_home(
@@ -1050,12 +1062,14 @@ def test_run_sdk_sync_read_only_false_leaves_home(
     payload = {"mcpServers": {"keep": {"url": "http://y"}}}
     mcp_json = cursor / "mcp.json"
     mcp_json.write_text(json.dumps(payload), encoding="utf-8")
+    agent_calls: list[dict[str, Any]] = []
     monkeypatch.setattr(route_mod, "load_resume_run_context", lambda **_k: None)
     _minimal_run_sdk_sync_patches(
         monkeypatch,
         route_mod,
         dispatch_home=dispatch_home,
         repo_venv=_fake_repo_venv(tmp_path),
+        agent_options_calls=agent_calls,
     )
     hub = tmp_path / "hub"
     hub.mkdir()
@@ -1072,3 +1086,174 @@ def test_run_sdk_sync_read_only_false_leaves_home(
         gate_loop=MagicMock(),
     )
     assert json.loads(mcp_json.read_text()) == payload
+    assert agent_calls and agent_calls[-1]["read_only"] is False
+
+
+@patch(
+    "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
+    return_value=MagicMock(done=lambda: False),
+)
+def test_admit_builds_ctx_read_only_from_wire(
+    _mock_task: MagicMock,
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.git_integration_worker.cursor_sdk_dispatch_context import (
+        SdkDispatchContext,
+    )
+    from services.git_integration_worker.routes import cursor_sdk as route_mod
+
+    captured: list[bool] = []
+    real_ctx = SdkDispatchContext
+
+    def _ctx_spy(**kwargs: object) -> SdkDispatchContext:
+        ro = kwargs.get("read_only")
+        if isinstance(ro, bool):
+            captured.append(ro)
+        return real_ctx(**kwargs)
+
+    monkeypatch.setattr(route_mod, "SdkDispatchContext", _ctx_spy)
+    resp = client.post(
+        "/api/v1/cursor/dispatch",
+        json=_dispatch_body(
+            dispatch_id="disp-ctx-wire-ro",
+            execution_id="exec-disp-ctx-wire-ro",
+            read_only=True,
+            handoff_contract="consult",
+            message="ctx read_only wire",
+        ),
+    )
+    assert resp.status_code == 200
+    assert captured == [True]
+
+
+@patch(
+    "services.git_integration_worker.admission.WorkAdmissionController.create_tracked_task",
+    return_value=MagicMock(done=lambda: False),
+)
+def test_admit_builds_ctx_read_only_from_resume_inherit(
+    _mock_task: MagicMock,
+    client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.git_integration_worker.cursor_sdk_dispatch_context import (
+        SdkDispatchContext,
+    )
+    from services.git_integration_worker.routes import cursor_sdk as route_mod
+
+    ledger = CursorDispatchLedger.instance()
+    parent = "parent-ctx-inherit"
+    _make_resume_eligible_parent(
+        tmp_path, ledger, dispatch_id=parent, read_only=True
+    )
+    captured: list[bool] = []
+    real_ctx = SdkDispatchContext
+
+    def _ctx_spy(**kwargs: object) -> SdkDispatchContext:
+        ro = kwargs.get("read_only")
+        if isinstance(ro, bool):
+            captured.append(ro)
+        return real_ctx(**kwargs)
+
+    monkeypatch.setattr(route_mod, "SdkDispatchContext", _ctx_spy)
+    resp = client.post(
+        "/api/v1/cursor/dispatch",
+        json=_dispatch_body(
+            dispatch_id="child-ctx-inherit",
+            execution_id="exec-child-ctx-inherit",
+            resume_of=parent,
+            handoff_contract="consult",
+            message="inherit ctx read_only",
+        ),
+    )
+    assert resp.status_code == 200
+    assert captured == [True]
+
+
+@pytest.mark.asyncio
+async def test_start_promoted_dispatch_ctx_read_only_from_ledger(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.git_integration_worker.admission import WorkAdmissionController
+    from services.git_integration_worker.cursor_dispatch_ledger import PromotedDispatch
+    from services.git_integration_worker.cursor_sdk_dispatch_context import (
+        SdkDispatchContext,
+    )
+    from services.git_integration_worker.routes import cursor_sdk as route_mod
+
+    captured: list[bool] = []
+    real_ctx = SdkDispatchContext
+
+    def _ctx_spy(**kwargs: object) -> SdkDispatchContext:
+        ro = kwargs.get("read_only")
+        if isinstance(ro, bool):
+            captured.append(ro)
+        return real_ctx(**kwargs)
+
+    monkeypatch.setattr(route_mod, "SdkDispatchContext", _ctx_spy)
+    monkeypatch.setattr(
+        WorkAdmissionController,
+        "create_tracked_task",
+        lambda *_a, **_k: MagicMock(),
+    )
+
+    async def _noop_gated(**_kwargs: object) -> SdkRunOutcome:
+        return _sdk_outcome()
+
+    monkeypatch.setattr(route_mod, "_run_sdk_dispatch_gated", _noop_gated)
+    monkeypatch.setattr(route_mod, "_close_ticket_after", lambda coro, **_: coro)
+
+    ledger = CursorDispatchLedger.instance()
+    req = CursorDispatchRequest(
+        thread_id="promo-ro",
+        model="cursor/composer-2.5",
+        dispatch_id="promo-ro-disp",
+        execution_id="exec-promo-ro",
+        handoff_contract="consult",
+        message="promoted read_only",
+        read_only=True,
+    )
+    source_repo = _giw_source_repo()
+    ledger.admit(
+        req=req,
+        fingerprint=ledger.fingerprint(req),
+        execution_id=req.execution_id,
+        caller_agent="cursor",
+        resolved_model="composer-2.5",
+        admission=CursorDispatchResponse(
+            admitted=True,
+            dispatch_id=req.dispatch_id,
+            thread_id=req.thread_id,
+            model_id="m",
+        ),
+        source_repo=source_repo,
+        contract="consult",
+        read_only=True,
+    )
+    promoted = PromotedDispatch(
+        dispatch_id=req.dispatch_id,
+        thread_id=req.thread_id,
+        execution_id=req.execution_id,
+        caller_agent="cursor",
+        resolved_model="composer-2.5",
+        source_repo=source_repo,
+        contract="consult",
+        read_only=True,
+        record_json=json.dumps(
+            {
+                "model": "cursor/composer-2.5",
+                "message": "promoted read_only",
+                "handoff_contract": "consult",
+                "read_only": False,
+            }
+        ),
+        lease_key=source_repo,
+    )
+
+    await route_mod._start_promoted_dispatch(
+        promoted=promoted,
+        controller=_make_controller(),
+        request=None,
+    )
+    assert captured == [True]

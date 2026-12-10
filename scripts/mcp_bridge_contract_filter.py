@@ -588,6 +588,7 @@ def _copy_downstream(
     observer: GenerateObserver | None = None,
     conductor_dispatch_id: str = "",
     conductor_lookup: Any | None = None,
+    child_env: dict[str, str] | None = None,
 ) -> None:
     while True:
         message = read_framed_message(upstream)
@@ -607,7 +608,7 @@ def _copy_downstream(
                 with client_out_lock:
                     write_framed_message(client_out, descent_refusal)
             continue
-        read_only_refusal = refuse_read_only_tools_call(message)
+        read_only_refusal = refuse_read_only_tools_call(message, env=child_env)
         if read_only_refusal is not None:
             if client_out is None:
                 raise RuntimeError("read_only refusal requires client_out")
@@ -708,6 +709,7 @@ def run_filtered_stdio_proxy(
             conductor_dispatch_id=(
                 child_env.get(CURSOR_SDK_DISPATCH_ID_ENV) or ""
             ).strip(),
+            child_env=child_env,
         )
     finally:
         try:
