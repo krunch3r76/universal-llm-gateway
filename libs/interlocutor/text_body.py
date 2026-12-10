@@ -96,13 +96,25 @@ def resolve_spawn_commission_text(
         verdict = validate_startup_packet(full_body)
         if verdict.get("ok") is not True:
             return _startup_packet_refusal(verdict)
-        resolved = resolve_interlocutor_text(text=None, text_uri=uri)
-        if resolved.get("ok") is True:
-            resolved["validated_full_body_sha256"] = hashlib.sha256(
-                full_body.encode("utf-8")
-            ).hexdigest()
-            resolved["full_body"] = full_body
-        return resolved
+        digest = hashlib.sha256(full_body.encode("utf-8")).hexdigest()
+        nbytes = len(full_body.encode("utf-8"))
+        if nbytes > STEER_INLINE_MAX_BYTES:
+            return {
+                "ok": True,
+                "body": pointer_body_for_large_text(source_uri=uri, body_bytes=nbytes),
+                "full_body": full_body,
+                "large_delivered_via_pointer": True,
+                "text_uri": uri,
+                "source_bytes": nbytes,
+                "validated_full_body_sha256": digest,
+            }
+        return {
+            "ok": True,
+            "body": full_body,
+            "text_uri": uri,
+            "validated_full_body_sha256": digest,
+            "full_body": full_body,
+        }
 
     if is_commission_pointer_text(inline):
         return {
@@ -118,7 +130,16 @@ def resolve_spawn_commission_text(
         return _startup_packet_refusal(verdict)
     nbytes = len(inline.encode("utf-8"))
     if nbytes > STEER_INLINE_MAX_BYTES:
-        return {"ok": True, "body": inline, "validated_startup_inline": True}
+        return {
+            "ok": False,
+            "code": "text_too_large",
+            "reason": (
+                f"validated startup packet is {nbytes} bytes; pass "
+                f"interlocutor spawn text_uri for bodies over "
+                f"{STEER_INLINE_MAX_BYTES} bytes"
+            ),
+            "bytes": nbytes,
+        }
     return resolve_interlocutor_text(text=text, text_uri=None)
 
 

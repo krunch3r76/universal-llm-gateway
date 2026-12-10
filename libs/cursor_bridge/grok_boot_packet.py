@@ -18,31 +18,30 @@ URI_FIRST_LOOK_PREFIX = "cortex://notes/tmp/grok-bot/first-look/"
 
 PIN_CORE_SHA = "10ce69dc13d5c848e1fc20f563bf04edef2123dd008abd313bd97d7bffe56752"
 PIN_DESIGN_SHA = "4b09a82cda5740001155fc0888a2902fef03a602c52a296493efddcdf6202885"
-PIN_BOOT_SHA = "f5e4bbb3b65eb78b1af7ffd8e36fdd4a928ed2952fee30ecadd672d70a8afc20"
-PIN_TEMPLATES_SHA = "842926fbe280514f72672c7a996ca8d888a9badb3c71daa36362e7231e629029"
-PIN_SKILLS_SHA = "237d6abb9c2caba833c830fbd2a4f24658e40fb0a6d6e2390355ad9fcb3b6a5a"
+RECEIPT_BOOT_SHA = "f5e4bbb3b65eb78b1af7ffd8e36fdd4a928ed2952fee30ecadd672d70a8afc20"
+PIN_BOOT_SHA = "1e8c50bc112f3a2ca53be766220f2c25bb0667240212167e46ab338b8477c756"
+PIN_TEMPLATES_SHA = "f4b8187bd3343052a6b950b47795c2c60844d9c51a75dbce7385d2237694648f"
+PIN_SKILLS_SHA = "edac0f816027bb5790010b6f61b7bededd2c62657c8d1bb2c8a4c19b958afcc6"
+PIN_TEMPLATES_ARCHIVE_SHA = "842926fbe280514f72672c7a996ca8d888a9badb3c71daa36362e7231e629029"
+PIN_BOOT_ARCHIVE_SHA = "f5e4bbb3b65eb78b1af7ffd8e36fdd4a928ed2952fee30ecadd672d70a8afc20"
 SKILLS_DIGEST_FIXTURE = (
     "67f3309b8989ecaddb92dc7be60adb505db6458e030463b95fad830b1f47f35c"
 )
 
-_RE_CORE_S4 = re.compile(
-    r'§\s*4\b.*workflow|"The workflow"',
-    re.IGNORECASE | re.DOTALL,
-)
-_RE_CORE_S9 = re.compile(
-    r'§\s*9\b.*[Rr]ecords|"Records and reports"',
-    re.IGNORECASE | re.DOTALL,
-)
-_RE_CORE_S10 = re.compile(r"§\s*10\b.*[Hh]ops", re.IGNORECASE | re.DOTALL)
+_RE_CORE_S4 = re.compile(r'§\s*4\b.*workflow|"The workflow"', re.IGNORECASE)
+_RE_CORE_S9 = re.compile(r'§\s*9\b.*[Rr]ecords|"Records and reports"', re.IGNORECASE)
+_RE_CORE_S10 = re.compile(r"§\s*10\b.*[Hh]ops", re.IGNORECASE)
 _RE_DESIGN_DO = re.compile(r"Do this", re.IGNORECASE)
-_RE_DESIGN_ITEM10 = re.compile(
-    r"item\s*10\b.*[Ll]and each increment",
-    re.IGNORECASE | re.DOTALL,
-)
+_RE_DESIGN_ITEM10 = re.compile(r"item\s*10\b.*[Ll]and each increment", re.IGNORECASE)
 _RE_BOOT_57 = re.compile(
-    r"5\.7\b|Hop@contextUsagePercent|Lean window hop",
+    r"§\s*5\.7\b|Hop@contextUsagePercent|Lean window",
     re.IGNORECASE,
 )
+_RE_POINTER_LINE = re.compile(
+    r"^Full commission text \(\d+ bytes\) is at (?:cortex|workspaces)://",
+    re.MULTILINE,
+)
+_RE_NEXT_PACKET_HEADING = re.compile(r"^\d+[a-z]?\.\s", re.MULTILINE | re.IGNORECASE)
 
 _RE_OUTCOME = re.compile(r"^\s*[-*]\s*outcome:\s*(\S+)", re.IGNORECASE | re.MULTILINE)
 _RE_BOOT_SHA = re.compile(
@@ -64,14 +63,10 @@ _ROUTE_4A = re.compile(r"^4a\.\s", re.MULTILINE | re.IGNORECASE)
 _ROUTE_4B = re.compile(r"^4b\.\s", re.MULTILINE | re.IGNORECASE)
 _ROUTE_4C = re.compile(r"^4c\.\s", re.MULTILINE | re.IGNORECASE)
 _ROUTE_READINESS_CITE = re.compile(
-    r"^4c\.\s+READINESS CITE:|" + re.escape(URI_READINESS_PREFIX),
+    r"^4c\.\s+(?:READINESS CITE:|.*" + re.escape(URI_READINESS_PREFIX) + r")",
     re.MULTILINE | re.IGNORECASE,
 )
 _ROUTE_WORK = re.compile(r"^5\.\s*WORK:", re.MULTILINE | re.IGNORECASE)
-
-_RE_4A_HEADING = re.compile(r"4a\.|FIRST LOOK", re.IGNORECASE)
-_RE_COMPUTER_CHECK_HEADING = re.compile(r"COMPUTER CHECK|4c\.", re.IGNORECASE)
-
 
 class PacketError(Exception):
     """Validation or assemble failure with a stable code."""
@@ -91,14 +86,41 @@ def _ok(**extra: Any) -> dict[str, Any]:
 
 
 def is_commission_pointer_text(text: str) -> bool:
-    """True when ``text`` matches the large-body pointer steer shape."""
-    needle = "Full commission text ("
-    if needle not in (text or ""):
-        return False
-    line = (text or "").strip()
-    if not line.startswith(needle):
-        return False
-    return "is at cortex://" in line or "is at workspaces://" in line
+    """True when any line matches the large-body pointer steer shape."""
+    return _RE_POINTER_LINE.search(text or "") is not None
+
+
+def _section_between(body: str, start_heading: str, end_heading: str) -> str | None:
+    """Slice packet body from ``start_heading`` line through line before ``end_heading``."""
+    m_start = re.search(
+        rf"^{re.escape(start_heading)}\s",
+        body,
+        re.MULTILINE | re.IGNORECASE,
+    )
+    m_end = re.search(
+        rf"^{re.escape(end_heading)}\s",
+        body,
+        re.MULTILINE | re.IGNORECASE,
+    )
+    if not m_start or not m_end or m_end.start() <= m_start.start():
+        return None
+    return body[m_start.start() : m_end.start()]
+
+
+def _section_from_heading(body: str, heading_prefix: str) -> str | None:
+    """Slice from ``heading_prefix`` through the line before the next packet heading."""
+    m = re.search(rf"^{re.escape(heading_prefix)}\s", body, re.MULTILINE | re.IGNORECASE)
+    if not m:
+        return None
+    rest = body[m.start() :]
+    m_next = _RE_NEXT_PACKET_HEADING.search(rest, pos=1)
+    if m_next:
+        return rest[: m_next.start()]
+    return rest
+
+
+def _lines_containing(block: str, uri: str) -> str:
+    return "\n".join(line for line in block.splitlines() if uri in line)
 
 
 def skills_digest(skill_bodies: Mapping[str, str]) -> str:
@@ -168,56 +190,58 @@ def stale_receipt(
 
 
 def _first_look_markers_ok(body: str) -> tuple[bool, str | None]:
-    if URI_CORE not in body:
+    block = _section_between(body, "4a.", "4b.")
+    if not block:
         return False, "first_look_incomplete"
-    if URI_DESIGN not in body:
+    core_blob = _lines_containing(block, URI_CORE)
+    if not core_blob:
         return False, "first_look_incomplete"
-    if URI_BOOT not in body:
+    if not _RE_CORE_S4.search(core_blob):
         return False, "first_look_incomplete"
-    if not _RE_CORE_S4.search(body):
+    if not _RE_CORE_S9.search(core_blob):
         return False, "first_look_incomplete"
-    if not _RE_CORE_S9.search(body):
+    if not _RE_CORE_S10.search(core_blob):
         return False, "first_look_incomplete"
-    if not _RE_CORE_S10.search(body):
+    design_blob = _lines_containing(block, URI_DESIGN)
+    if not design_blob or not _RE_DESIGN_DO.search(design_blob):
         return False, "first_look_incomplete"
-    if not _RE_DESIGN_DO.search(body):
+    if not _RE_DESIGN_ITEM10.search(design_blob):
         return False, "first_look_incomplete"
-    if not _RE_DESIGN_ITEM10.search(body):
-        return False, "first_look_incomplete"
-    if not _RE_BOOT_57.search(body):
+    boot_blob = _lines_containing(block, URI_BOOT)
+    if not boot_blob or not _RE_BOOT_57.search(boot_blob):
         return False, "first_look_incomplete"
     return True, None
 
 
 def _readiness_block_ok(body: str) -> bool:
-    if re.search(r"^4c\.\s+READINESS CITE:", body, re.MULTILINE | re.IGNORECASE):
+    block = _section_from_heading(body, "4c.")
+    if not block:
+        return False
+    if re.search(r"^4c\.\s+READINESS CITE:", block, re.MULTILINE | re.IGNORECASE):
         return True
     if re.search(
         rf"^4c\.\s+.*{re.escape(URI_READINESS_PREFIX)}",
-        body,
+        block,
         re.MULTILINE | re.IGNORECASE,
     ):
         return True
-    m = re.search(r"^4c\.\s+COMPUTER CHECK", body, re.MULTILINE | re.IGNORECASE)
-    if not m:
-        m = _RE_COMPUTER_CHECK_HEADING.search(body)
-    if not m:
+    lines = block.splitlines()
+    if not lines:
         return False
-    line_end = body.find("\n", m.start())
-    first_line = body[m.start() : (line_end if line_end >= 0 else len(body))]
-    if ":" in first_line:
-        tail = first_line.split(":", 1)[1].strip()
-        if len(tail) >= 20:
-            return True
-    if line_end >= 0:
-        continuation: list[str] = []
-        for line in body[line_end + 1 :].splitlines():
-            if re.match(r"^5\.\s", line):
-                break
-            if line.strip():
-                continuation.append(line)
-        return bool("\n".join(continuation).strip())
-    return False
+    first = lines[0]
+    if not re.match(r"^4c\.\s+COMPUTER CHECK", first, re.IGNORECASE):
+        return False
+    body_parts: list[str] = []
+    if ":" in first:
+        tail = first.split(":", 1)[1].strip()
+        if tail:
+            body_parts.append(tail)
+    for line in lines[1:]:
+        if _RE_NEXT_PACKET_HEADING.match(line):
+            break
+        if line.strip():
+            body_parts.append(line)
+    return len(" ".join(body_parts).strip()) >= 20
 
 
 def probe_startup_packet_route(body: str) -> bool:
@@ -394,11 +418,16 @@ def startup_packet_pin_catalog() -> dict[str, str]:
         "boot": PIN_BOOT_SHA,
         "templates": PIN_TEMPLATES_SHA,
         "skills": PIN_SKILLS_SHA,
+        "boot_archive": PIN_BOOT_ARCHIVE_SHA,
+        "templates_archive": PIN_TEMPLATES_ARCHIVE_SHA,
     }
 
 
 __all__ = [
+    "PIN_BOOT_ARCHIVE_SHA",
     "PIN_BOOT_SHA",
+    "RECEIPT_BOOT_SHA",
+    "PIN_TEMPLATES_ARCHIVE_SHA",
     "PIN_CORE_SHA",
     "PIN_DESIGN_SHA",
     "PIN_SKILLS_SHA",

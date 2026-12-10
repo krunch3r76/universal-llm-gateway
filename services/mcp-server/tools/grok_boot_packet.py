@@ -47,6 +47,14 @@ def _handle_assemble(arguments: dict[str, Any]) -> dict[str, Any]:
         )
     except PacketError as exc:
         return {"ok": False, "code": exc.code, "reason": exc.reason}
+    verdict = validate_startup_packet(body)
+    if verdict.get("ok") is not True:
+        return {
+            "ok": False,
+            "code": "assemble_validate_mismatch",
+            "reason": str(verdict.get("reason") or "assembled body failed validate"),
+            "validate_code": verdict.get("code"),
+        }
     return {"ok": True, "body": body}
 
 

@@ -7,11 +7,10 @@ import re
 from pathlib import Path
 
 import pytest
-
 from cursor_bridge.grok_boot_packet import (
-    PIN_BOOT_SHA,
     PIN_CORE_SHA,
     PIN_TEMPLATES_SHA,
+    RECEIPT_BOOT_SHA,
     SKILLS_DIGEST_FIXTURE,
     URI_BOOT,
     URI_CORE,
@@ -107,7 +106,7 @@ def test_ac3_parse_receipt_and_stale_table() -> None:
     assert hashlib.sha256(raw.encode()).hexdigest().startswith("f65d778f")
     parsed = parse_receipt(raw)
     assert parsed["outcome"] == "pass"
-    assert parsed["boot_sha256"] == PIN_BOOT_SHA
+    assert parsed["boot_sha256"] == RECEIPT_BOOT_SHA
     assert parsed["skills_digest"] == SKILLS_DIGEST_FIXTURE
     stale, reasons = stale_receipt(
         parsed, boot_sha256="dead" * 16, skills_digest_hex=SKILLS_DIGEST_FIXTURE
@@ -115,7 +114,7 @@ def test_ac3_parse_receipt_and_stale_table() -> None:
     assert stale is True
     assert "boot_sha_mismatch" in reasons
     fresh, reasons2 = stale_receipt(
-        parsed, boot_sha256=PIN_BOOT_SHA, skills_digest_hex=SKILLS_DIGEST_FIXTURE
+        parsed, boot_sha256=RECEIPT_BOOT_SHA, skills_digest_hex=SKILLS_DIGEST_FIXTURE
     )
     assert fresh is False
     assert reasons2 == []
@@ -166,6 +165,72 @@ def test_ac15_near_miss_empty_4a_pins() -> None:
     out = validate_startup_packet(bad)
     assert out["ok"] is False
     assert out["code"] == "first_look_incomplete"
+
+
+def test_m1_first_look_markers_only_in_work_fail(valid_packet: str) -> None:
+    lines: list[str] = []
+    in_4a = False
+    marker_blob = (
+        f"{URI_CORE} §4 workflow §9 Records and reports §10 Hops; "
+        f"{URI_DESIGN} Do this item 10 Land each increment; "
+        f"{URI_BOOT} §5.7 Lean window"
+    )
+    for line in valid_packet.splitlines():
+        if re.match(r"^4a\.\s", line, re.IGNORECASE):
+            in_4a = True
+            lines.append("4a. FIRST LOOK:")
+            continue
+        if re.match(r"^4b\.\s", line, re.IGNORECASE):
+            in_4a = False
+        if in_4a:
+            continue
+        if re.match(r"^5\.\s*WORK:", line):
+            line = f"{line} {marker_blob}"
+        lines.append(line)
+    body = "\n".join(lines) + "\n"
+    out = validate_startup_packet(body)
+    assert out["ok"] is False
+    assert out["code"] == "first_look_incomplete"
+
+
+def test_m2_readiness_uri_in_4b_prose_fails(valid_packet: str) -> None:
+    body = re.sub(
+        r"^4c\..*\n",
+        "",
+        valid_packet,
+        count=1,
+        flags=re.MULTILINE,
+    )
+    body = body.replace(
+        "4b. MAILBOX",
+        f"4b. MAILBOX (note: COMPUTER CHECK see {URI_READINESS_PREFIX}later)",
+        1,
+    )
+    out = validate_startup_packet(body)
+    assert out["ok"] is False
+    assert out["code"] == "readiness_block_missing"
+
+
+def test_m2_empty_4c_followed_by_extra_heading_fails(valid_packet: str) -> None:
+    body = valid_packet.replace(
+        "4c. COMPUTER CHECK",
+        "4c. COMPUTER CHECK:\n4d. EXTRA: filler line",
+        1,
+    )
+    out = validate_startup_packet(body)
+    assert out["ok"] is False
+    assert out["code"] == "readiness_block_missing"
+
+
+def test_l2_pointer_line_not_first_is_commission_pointer() -> None:
+    from cursor_bridge.grok_boot_packet import is_commission_pointer_text
+    from interlocutor.text_body import pointer_body_for_large_text
+
+    pointer = pointer_body_for_large_text(
+        source_uri="cortex://notes/tmp/x.md", body_bytes=9000
+    )
+    text = f"BOOT: preamble line\n{pointer}"
+    assert is_commission_pointer_text(text) is True
 
 
 def test_ac15_empty_computer_check_without_cite() -> None:

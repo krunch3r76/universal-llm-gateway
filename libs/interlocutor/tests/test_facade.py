@@ -534,12 +534,15 @@ def test_resolve_spawn_commission_text_uri_includes_full_body() -> None:
         work_fields={"work_key": "todo:t", "ask": "a", "acceptance": "c"},
     )
     assert len(packet.encode("utf-8")) > STEER_INLINE_MAX_BYTES
-    with patch("interlocutor.text_body._read_share_uri", return_value=packet):
+    with patch(
+        "interlocutor.text_body._read_share_uri", return_value=packet
+    ) as read_uri:
         out = resolve_spawn_commission_text(
             text=None,
             text_uri="cortex://notes/tmp/x.md",
             packet_kind="startup",
         )
+    assert read_uri.call_count == 1
     assert out["ok"] is True
     assert out.get("full_body") == packet.strip()
     assert out.get("large_delivered_via_pointer") is True
@@ -608,16 +611,68 @@ def test_spawn_accepts_valid_startup_packet() -> None:
             "acceptance": "ac",
         },
     )
-    with patch("interlocutor.facade.display_adapter.spawn_grok_window_sync") as spawn:
+    with patch(
+        "interlocutor.text_body._read_share_uri", return_value=packet
+    ), patch("interlocutor.facade.display_adapter.spawn_grok_window_sync") as spawn:
         spawn.return_value = {"ok": True, "agent_id": "x"}
+        out = execute_spawn(
+            target="display:9/grok",
+            name="bot",
+            text_uri="cortex://notes/tmp/valid-packet.md",
+            packet_kind="startup",
+        )
+    assert out["ok"] is True
+    spawn.assert_called_once()
+
+
+def test_spawn_inline_valid_packet_over_4096_refuses() -> None:
+    from pathlib import Path
+
+    from cursor_bridge.grok_boot_packet import assemble_startup_packet
+    from interlocutor.facade import execute_spawn
+    from interlocutor.text_body import STEER_INLINE_MAX_BYTES
+
+    tpl_path = Path(
+        "/mnt/torus/mcp-data/files/notes/system/runbooks/grok-bot-boot-templates.md"
+    )
+    raw = tpl_path.read_text(encoding="utf-8")
+    start = raw.index("```\n") + 4
+    end = raw.index("\n```", start)
+    packet = assemble_startup_packet(
+        template_text=raw[start:end],
+        first_seat=True,
+        work_fields={"work_key": "todo:t", "ask": "a", "acceptance": "c"},
+    )
+    assert len(packet.encode("utf-8")) > STEER_INLINE_MAX_BYTES
+    with patch("interlocutor.facade.display_adapter.spawn_grok_window_sync") as spawn:
         out = execute_spawn(
             target="display:9/grok",
             name="bot",
             text=packet,
             packet_kind="startup",
         )
-    assert out["ok"] is True
-    spawn.assert_called_once()
+    assert out["ok"] is False
+    assert out["code"] == "text_too_large"
+    spawn.assert_not_called()
+
+
+def test_spawn_pointer_not_first_line_refuses_commission_use_text_uri() -> None:
+    from interlocutor.facade import execute_spawn
+    from interlocutor.text_body import pointer_body_for_large_text
+
+    pointer = pointer_body_for_large_text(
+        source_uri="cortex://notes/tmp/x.md", body_bytes=5000
+    )
+    with patch("interlocutor.facade.display_adapter.spawn_grok_window_sync") as spawn:
+        out = execute_spawn(
+            target="display:9/grok",
+            name="bot",
+            text=f"Preamble\n{pointer}",
+            packet_kind="startup",
+        )
+    assert out["ok"] is False
+    assert out["code"] == "commission_use_text_uri"
+    spawn.assert_not_called()
 
 
 def test_spawn_refuses_commission_pointer_in_text() -> None:
