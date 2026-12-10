@@ -5,15 +5,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from cursor_sdk.types import AgentOptions, ModelSelection
 from fastapi.testclient import TestClient
 
+from services.git_integration_worker.app import create_app
+from services.git_integration_worker.cursor_dispatch_ledger import (
+    CursorDispatchLedger,
+)
 from services.git_integration_worker.cursor_home import (
-    CURSOR_MCP_FILENAME,
-    CURSOR_PLUGINS_DIRNAME,
     sanitize_read_only_dispatch_home,
 )
 from services.git_integration_worker.cursor_sdk_context import (
@@ -24,11 +26,6 @@ from services.git_integration_worker.cursor_sdk_context import (
     cursor_sdk_disallowed_tools,
     read_only_from_env,
 )
-from services.git_integration_worker.app import create_app
-from services.git_integration_worker.cursor_dispatch_ledger import (
-    CursorDispatchLedger,
-)
-from services.git_integration_worker.cursor_sdk_closeout import SdkRunOutcome
 from services.git_integration_worker.models.cursor_api import (
     CursorDispatchRequest,
     CursorDispatchResponse,
@@ -36,8 +33,6 @@ from services.git_integration_worker.models.cursor_api import (
 from services.git_integration_worker.tests.conftest import _ctx
 from services.git_integration_worker.tests.test_cursor_sdk_route import (
     _dispatch_body,
-    _make_controller,
-    _sdk_outcome,
 )
 
 
@@ -51,11 +46,11 @@ def _isolated_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _route_admit_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
-    from services.git_integration_worker.cursor_sdk_context import (
-        CursorApiKeyResolution,
-    )
     from services.git_integration_worker.cursor_sdk_closeout import (
         worktree_baseline as wb_mod,
+    )
+    from services.git_integration_worker.cursor_sdk_context import (
+        CursorApiKeyResolution,
     )
     from services.git_integration_worker.routes import cursor_sdk as route_mod
 
