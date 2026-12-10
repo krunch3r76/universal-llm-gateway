@@ -573,6 +573,24 @@ def register_frontier_tools(mcp: FastMCP) -> None:
                 description="Audit reason when ban_override=true.",
             ),
         ] = None,
+        read_only: Annotated[
+            bool | None,
+            Field(
+                description=(
+                    "Request a read-only dispatch (read_only=true): exempt from the "
+                    "write lease, the SDK file-mutation tools are removed from the "
+                    "agent's toolset and gateway MCP tools outside the read-only "
+                    "allow-list are refused before they run, with no other MCP servers "
+                    "declared in the dispatch HOME (tool-level enforcement, "
+                    "todo:dispatch-read-only-mutation-prevention-verify). Shell is not "
+                    "restricted (shell access is unresolved), web fetch and search are "
+                    "not restricted, and there is no sandbox or filesystem isolation. "
+                    "Omitted is forwarded as false (unchanged default). true is refused "
+                    "for contract=implement (422 CURSOR_READONLY_IMPLEMENT_CONFLICT). "
+                    "Not a conversation mode; sdk_mode is not exposed."
+                ),
+            ),
+        ] = None,
         force: Annotated[
             bool,
             Field(
@@ -699,7 +717,7 @@ def register_frontier_tools(mcp: FastMCP) -> None:
 
         **Required shapes:** generate/to_thread — exactly one of `role`|`seat`, `contract` required, `dispatch_thread_id` required (wrap exempt), at most one of `packet_path`|`prompt`|`sidecar_ref`. claim — `work_key`+`thread` (+`caller_agent`). claim_release — `claim_id`+`outcome`∈{completed,failed,withdrawn}. claim_update — `claim_id`+`caller_agent`. steer — `dispatch_id`+`steer`∈{park_for_restart,cancel_discard,inject}+`reason` (`directive` iff inject). handoff — `subject`+(`seat`|`role`)+(`packet_path`|`source_ref`). occupancy/ledger — `work_key`. registry — optional `state`/`window_hours`/`work_key_prefix`.
 
-        **Errors callers must handle:** 409 WORK_KEY_HELD / CLAIM_NOT_HELD; 404 CLAIM_NOT_FOUND; 422 INVALID_WORK_KEY, ADDRESS_UNREACHABLE_SHAPE, lane_required, CURSOR_LANE_A_REFUSED, nest_under_sdk_only, CURSOR_NEST_DEPTH_EXCEEDED, handoff_contract_ambiguous, source_ref_unparseable, inline_prompt_not_supported, web_seat_not_generate_target, job_unknown, reasoning_effort_not_supported; 503 GIT_WORKER_DRAINING (refused not queued — resubmit after retry_after_s).
+        **Errors callers must handle:** 409 WORK_KEY_HELD / CLAIM_NOT_HELD; 404 CLAIM_NOT_FOUND; 422 INVALID_WORK_KEY, ADDRESS_UNREACHABLE_SHAPE, lane_required, CURSOR_LANE_A_REFUSED, nest_under_sdk_only, resume_of_sdk_only, lane_sdk_only, workspace_sdk_only, read_only_sdk_only, CURSOR_NEST_DEPTH_EXCEEDED, handoff_contract_ambiguous, source_ref_unparseable, inline_prompt_not_supported, web_seat_not_generate_target, job_unknown, reasoning_effort_not_supported; 503 GIT_WORKER_DRAINING (refused not queued — resubmit after retry_after_s).
 
         «verb-orientation:team_dispatch»
         Depth: `agent_skill:dispatch-shape` · `agent_skill:lean-dispatch` · `agent_skill:handoff-packet-authoring` · `agent_skill:conductor`.
@@ -710,6 +728,17 @@ def register_frontier_tools(mcp: FastMCP) -> None:
         )
         if prompt_input_err is not None:
             return prompt_input_err
+
+        if read_only is not None and op not in ("generate", "to_thread"):
+            return {
+                "error": {
+                    "code": "validation_error",
+                    "message": (
+                        "read_only is only valid when op='generate' or op='to_thread'"
+                    ),
+                },
+                "field": "read_only",
+            }
 
         if op == "steer":
             if steer not in ("park_for_restart", "cancel_discard", "inject"):
@@ -1047,6 +1076,18 @@ def register_frontier_tools(mcp: FastMCP) -> None:
                 },
                 "field": "workspace",
             }
+        if read_only is not None and seat != "cursor-sdk":
+            return {
+                "error": {
+                    "code": "read_only_sdk_only",
+                    "message": (
+                        "read_only is only valid for seat='cursor-sdk' generate/"
+                        "to_thread dispatches (write-lease exemption plus "
+                        "tool-level read-only)"
+                    ),
+                },
+                "field": "read_only",
+            }
         lane_required_err = require_cursor_sdk_checkout_lane(
             op=op,
             seat=seat,
@@ -1226,6 +1267,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
                 body["force"] = True
             if force_reason is not None:
                 body["force_reason"] = force_reason
+            if read_only is not None:
+                body["read_only"] = read_only
         else:
             if contract in ("implement", "wrap"):
                 return {
@@ -1257,6 +1300,8 @@ def register_frontier_tools(mcp: FastMCP) -> None:
                 body["auto_review_child"] = auto_review_child
             if spawn_review_provenance is not None:
                 body["spawn_review_provenance"] = spawn_review_provenance
+            if read_only is not None:
+                body["read_only"] = read_only
 
         # Empty string ≡ absent (BIND_B); do not relay "" to Stargate.
         effort_for_relay = (reasoning_effort or "").strip() or None
