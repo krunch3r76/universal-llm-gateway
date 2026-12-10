@@ -16,11 +16,12 @@ sys.path.insert(0, str(MCP_SERVER_DIR))
 os.environ.setdefault("MCP_AUTH_TOKEN", "test-noop")
 os.environ.setdefault("MCP_OAUTH_DISABLED", "1")
 
-# Payload byte ceilings measured at 348fc4e0 (pre operation_help) via lane worktree probe.
+# Payload byte ceilings: db/web at 348fc4e0 (pre operation_help); markdown re-baselined
+# after c51535fc corrected markdown Operations rows (manifest wire includes required_args_by_op).
 _AC3A_PRECHANGE_PAYLOAD_BYTES = {
     "read only query database": 1290,
     "fetch web page": 1185,
-    "markdown": 1326,
+    "markdown": 1832,
 }
 
 # Pre-change inventory at 348fc4e0 on code surface (no operation_help projection yet).
@@ -105,8 +106,11 @@ def test_broad_queries_stay_compact(server_state: dict) -> None:
         for row in payload.get("results", []):
             assert "operation_help" not in row
             assert "properties" not in row
+        if query == "markdown":
+            markdown_row = next(r for r in payload["results"] if r["name"] == "markdown")
+            assert markdown_row.get("required_args_by_op")
         assert len(json.dumps(payload)) <= ceiling, (
-            f"{query}: {len(json.dumps(payload))} > pre-change {ceiling}"
+            f"{query}: {len(json.dumps(payload))} > ceiling {ceiling}"
         )
 
 

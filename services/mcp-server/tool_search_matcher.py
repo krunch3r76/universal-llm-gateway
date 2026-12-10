@@ -361,7 +361,8 @@ def _entry_to_response(e: ManifestEntry) -> dict[str, Any]:
     }
     if e.ops:
         out["ops"] = e.ops
-    # Per-op arg membership ships only on exact-selection operation_help (AC3 compact path).
+    if e.required_args_by_op:
+        out["required_args_by_op"] = e.required_args_by_op
     if e.example:
         out["example"] = e.example
     return out
