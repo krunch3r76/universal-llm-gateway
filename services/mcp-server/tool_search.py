@@ -52,6 +52,7 @@ from tool_search_matcher import (
     search_manifest,
     server_primary_empty_search_note,
 )
+from tool_search_operation_help import parse_exact_selection, project_operation_help
 from tool_search_primary_ops import (
     primary_op_to_response,
     search_primary_ops,
@@ -63,6 +64,7 @@ PRIMARY_TOOLS_FROZEN: frozenset[str] = frozenset(
 )
 
 _MANIFEST: dict[str, ManifestEntry] = {}
+_OVERFLOW_METADATA: dict[str, tuple[str, dict[str, Any]]] = {}
 
 
 def execute_tool_search(
@@ -147,7 +149,50 @@ def execute_tool_search(
             "Call dispatch with the template — do not re-search unless "
             "the result is clearly wrong."
         )
+    merged = _attach_exact_operation_help(
+        query, merged, active_manifest, manifest_meta_for(query)
+    )
+    payload["results"] = merged[:limit]
+    payload["total_matches"] = len(merged)
     return payload
+
+
+def manifest_meta_for(query: str) -> dict[str, tuple[str, dict[str, Any]]]:
+    del query
+    return _OVERFLOW_METADATA
+
+
+def _attach_exact_operation_help(
+    query: str,
+    merged: list[dict[str, Any]],
+    manifest: dict[str, ManifestEntry],
+    overflow_metadata: dict[str, tuple[str, dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    if not merged or not overflow_metadata:
+        return merged
+    entry_ops = {name: list(e.ops) for name, e in manifest.items()}
+    sel_tool, sel_op = parse_exact_selection(
+        query,
+        set(manifest),
+        entry_ops=entry_ops,
+        overflow_metadata=overflow_metadata,
+    )
+    if not sel_tool or merged[0].get("name") != sel_tool:
+        return merged
+    desc, schema = overflow_metadata.get(sel_tool, ("", {}))
+    entry = manifest.get(sel_tool)
+    help_doc = project_operation_help(
+        sel_tool,
+        sel_op,
+        desc,
+        schema,
+        manifest_ops=list(entry.ops) if entry else None,
+    )
+    if not help_doc:
+        return merged
+    top = dict(merged[0])
+    top["operation_help"] = help_doc
+    return [top, *merged[1:]]
 
 
 __all__ = [
@@ -173,8 +218,9 @@ def register_tool_search_tool(
     ``overflow_metadata`` MUST be captured before ``_prune_to_primary`` runs —
     the tools removed by pruning would otherwise return empty descriptions.
     """
-    global _MANIFEST
+    global _MANIFEST, _OVERFLOW_METADATA
     filtered = filter_overflow_metadata_for_surface(overflow_metadata, surface)
+    _OVERFLOW_METADATA = filtered
     manifest = build_manifest_from_metadata(filtered)
 
     @mcp.tool(

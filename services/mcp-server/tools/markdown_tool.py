@@ -869,7 +869,19 @@ def register_markdown_tools(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         """Section-level markdown: list/read/replace/append/insert/delete/to_dict/from_dict.
 
-        Sandboxes: context → tasks/; cortex → /data/files; workspaces → project root.
+        Operations:
+          from_dict (sandbox, path, content) — whole-file create/replace from JSON heading tree
+          read_section (path, sandbox?, section?, sections?, export?, chunk_cursor?, expected_read_sha256?)
+          list_sections (path, sandbox?, lean?, offset?, size_only?, max_depth?)
+          replace_section (path, section, target, content, sandbox?, all_occurrences?, idempotency_key?)
+          rewrite_section (path, section, content, sandbox?, idempotency_key?)
+          append_section (path, section, content, sandbox?, idempotency_key?)
+          insert_section (path, heading, level?, position?, section?, content, sandbox?, idempotency_key?)
+          delete_section (path, section, sandbox?, idempotency_key?)
+          to_dict (path, sandbox?, max_depth?)
+
+        Sandboxes: context default is rejected at runtime — use cortex or workspaces.
+        cortex → /data/files with relative notes/… paths; workspaces → project root.
         Section id from md_list (``id`` rows, preamble ``__preamble__``); read ops
         with empty/omitted section return a manifest (``selection=manifest``) without
         inline body text; use ``section``, ``sections``, or ``export=true`` to expand.

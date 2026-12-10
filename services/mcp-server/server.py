@@ -555,6 +555,7 @@ def _build_server(
         _desc, _schema = overflow_metadata.get(tool, ("", {}))
         from tools._overflow_dispatch import (  # noqa: PLC0415
             enrich_type_error_for_nested_op,
+            finalize_dispatch_envelope,
             preflight_nested_op_dispatch,
         )
 
@@ -566,6 +567,7 @@ def _build_server(
                 op=str(parsed.get("op") or ""),
             )
             return {"tool": tool, "result": preflight}
+
         try:
             result = await call_overflow_tool(fn, parsed)
         except Exception as exc:
@@ -575,11 +577,20 @@ def _build_server(
             hint_extra = enrich_type_error_for_nested_op(tool, parsed, exc, _schema)
             if hint_extra is not None:
                 envelope.update(hint_extra)
-            return {"tool": tool, "result": envelope}
+            return finalize_dispatch_envelope(
+                tool,
+                parsed,
+                {"tool": tool, "result": envelope},
+                overflow_metadata,
+                exc=exc,
+            )
         record("mcp.tool.dispatch.success", tool=tool)
         if hasattr(result, "model_dump"):
             return result
-        return {"tool": tool, "result": result}
+        response: dict[str, Any] = {"tool": tool, "result": result}
+        return finalize_dispatch_envelope(
+            tool, parsed, response, overflow_metadata, exc=None
+        )
 
     # Inline wrappers (rag) are defined after _prune_to_primary because they
     # close over overflow_registry. They leak into the advertised catalog

@@ -146,3 +146,25 @@ def coerce_nested_op_dispatch_call(
         return None
     op = str(parsed.get("op") or "list")
     return {"op": op, "arguments": json.dumps(flat, separators=(",", ":"))}
+
+
+def finalize_dispatch_envelope(
+    tool: str,
+    parsed: dict[str, Any] | None,
+    envelope: dict[str, Any],
+    overflow_metadata: dict[str, tuple[str, dict[str, Any]]],
+    *,
+    exc: BaseException | None,
+) -> dict[str, Any]:
+    """Attach sibling ``operation_help`` on dispatch error paths (never on success)."""
+    from tool_search_operation_help import (  # noqa: PLC0415
+        attach_operation_help_to_dispatch_envelope,
+        dispatch_error_needs_operation_help,
+    )
+
+    result = envelope.get("result")
+    if not dispatch_error_needs_operation_help(exc=exc, result=result):
+        return envelope
+    return attach_operation_help_to_dispatch_envelope(
+        envelope, tool, parsed, overflow_metadata
+    )

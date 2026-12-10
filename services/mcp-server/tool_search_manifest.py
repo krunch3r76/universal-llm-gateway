@@ -68,9 +68,12 @@ def build_manifest_from_metadata(
         props = (schema or {}).get("properties", {}) or {}
         if props:
             schema_req = (schema or {}).get("required", []) or []
-            req = {
-                op: [k for k in props if k in schema_req] for op in (ops or ["default"])
-            }
+            op_list = ops or ["default"]
+            for op in op_list:
+                if op not in req:
+                    req[op] = []
+                if not req[op]:
+                    req[op] = [k for k in schema_req if k in props]
         manifest[name] = apply_manifest_override(
             ManifestEntry(
                 name=name,

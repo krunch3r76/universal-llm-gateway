@@ -39,6 +39,7 @@ def register_outbound_write_tool(mcp: FastMCP) -> None:
         async_exec: bool = False,
         timeout: float | None = None,
     ) -> dict[str, Any]:
+        """Forward typed outbound write intake to the writer-specialist pipeline."""
         intake_body: dict[str, Any] = {
             "verbatim_notes": verbatim_notes,
             "recipient": recipient,
