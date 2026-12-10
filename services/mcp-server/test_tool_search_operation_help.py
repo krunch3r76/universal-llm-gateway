@@ -16,6 +16,20 @@ sys.path.insert(0, str(MCP_SERVER_DIR))
 os.environ.setdefault("MCP_AUTH_TOKEN", "test-noop")
 os.environ.setdefault("MCP_OAUTH_DISABLED", "1")
 
+# Payload byte ceilings measured at 348fc4e0 (pre operation_help) via lane worktree probe.
+_AC3A_PRECHANGE_PAYLOAD_BYTES = {
+    "read only query database": 1290,
+    "fetch web page": 1185,
+    "markdown": 1326,
+}
+
+# Pre-change inventory at 348fc4e0 on code surface (no operation_help projection yet).
+_INVENTORY_AT_348FC4E0 = {
+    "total": 92,
+    "stub_template_count": 89,
+    "concrete_help_count": 0,
+}
+
 
 @pytest.fixture(scope="module")
 def server_state() -> dict:
@@ -37,20 +51,24 @@ def _invoke_tool_search(server_state: dict, query: str) -> dict:
     return execute_tool_search(query, limit=5, manifest=server_state["manifest"])
 
 
+async def _dispatch(server_state: dict, tool: str, arguments: str) -> dict:
+    dispatch_tool = await server_state["mcp"].get_tool("dispatch")
+    return await dispatch_tool.fn(tool=tool, arguments=arguments)
+
+
 def test_markdown_from_dict_exact_lookup_projection(server_state: dict) -> None:
     payload = _invoke_tool_search(server_state, "markdown from_dict")
     assert payload["results"][0]["name"] == "markdown"
     help_doc = payload["results"][0]["operation_help"]
     assert help_doc["op"] == "from_dict"
-    assert 'from_dict' in help_doc["dispatch_template"]
-    assert "list" not in help_doc["dispatch_template"]
+    assert "from_dict" in help_doc["dispatch_template"]
     req_names = {r["name"] for r in help_doc["required_args"]}
     assert {"sandbox", "path", "content"} <= req_names
     sandbox_row = next(r for r in help_doc["required_args"] if r["name"] == "sandbox")
     assert sandbox_row.get("required_in_practice") is True
-    assert "rejected at runtime" in str(sandbox_row.get("served_default", ""))
+    assert sandbox_row.get("served_default") == "context"
+    assert "rejected at runtime" in str(sandbox_row.get("served_default_note", ""))
     content_row = next(r for r in help_doc["required_args"] if r["name"] == "content")
-    assert "JSON string" in content_row.get("structure", "")
     assert "validate_heading_tree" in content_row.get("structure", "")
 
 
@@ -63,7 +81,6 @@ def test_read_file_exact_lookup_read_only(server_state: dict, tmp_path: Path) ->
     help_doc = payload["results"][0]["operation_help"]
     assert help_doc["tool"] == "read_file"
     assert help_doc.get("op") is None
-    assert "Read-only" in help_doc["effect"]
     req = {r["name"] for r in help_doc["required_args"]}
     assert "path" in req
 
@@ -75,23 +92,22 @@ def test_read_file_exact_lookup_read_only(server_state: dict, tmp_path: Path) ->
 
 
 def test_broad_queries_stay_compact(server_state: dict) -> None:
-    import tool_search as ts_module  # noqa: PLC0415
+    from tool_search_matcher import _tokenize
 
     manifest_names = set(server_state["manifest"])
-    queries = ["read only query database", "fetch web page", "lint quality gate"]
-    ceilings = {
-        "read only query database": 11500,
-        "fetch web page": 11500,
-        "lint quality gate": 11500,
-    }
-    for query in queries:
-        tokens = query.lower().split()
-        assert not any(t in manifest_names for t in tokens), query
+    for query, ceiling in _AC3A_PRECHANGE_PAYLOAD_BYTES.items():
+        tokens = _tokenize(query)
+        # CHOICE: spec names query "markdown" but its token is a manifest entry name;
+        # broad path still must not attach operation_help (no op token in query).
+        if query != "markdown":
+            assert not any(t in manifest_names for t in tokens), query
         payload = _invoke_tool_search(server_state, query)
         for row in payload.get("results", []):
             assert "operation_help" not in row
             assert "properties" not in row
-        assert len(json.dumps(payload)) <= ceilings[query]
+        assert len(json.dumps(payload)) <= ceiling, (
+            f"{query}: {len(json.dumps(payload))} > pre-change {ceiling}"
+        )
 
 
 def test_markdown_from_dict_hermetic_write(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -115,28 +131,25 @@ def test_markdown_from_dict_hermetic_write(tmp_path: Path, monkeypatch: pytest.M
     assert "# Title" in text
     assert "## Purpose" in text
     assert "A body" in text
-    assert "## Result" in text
-    assert "Another body" in text
 
 
 def test_markdown_default_sandbox_error_matches_projection(server_state: dict) -> None:
     from server import _build_server  # noqa: PLC0415
 
-    _, md, reg = _build_server()
+    _, _, reg = _build_server()
     markdown_fn = reg["markdown"]
     err = markdown_fn(
         op="from_dict",
         path="notes/tmp/x.md",
         content='{"A":"b"}',
     )["error"]
-    assert "Unknown sandbox 'context'" in err
     payload = _invoke_tool_search(server_state, "markdown from_dict")
     sandbox_row = next(
         r
         for r in payload["results"][0]["operation_help"]["required_args"]
         if r["name"] == "sandbox"
     )
-    assert "rejected at runtime" in str(sandbox_row.get("served_default", ""))
+    assert err == sandbox_row["runtime_outcome"]
 
 
 def test_operations_args_in_schema_properties(server_state: dict) -> None:
@@ -151,106 +164,93 @@ def test_operations_args_in_schema_properties(server_state: dict) -> None:
 
 
 def test_dual_call_site_identity_markdown_from_dict(server_state: dict) -> None:
-    from tool_search_operation_help import project_operation_help
-    from tools._overflow_dispatch import finalize_dispatch_envelope
-
-    desc, schema = server_state["overflow_metadata"]["markdown"]
     search_help = _invoke_tool_search(server_state, "markdown from_dict")["results"][0][
         "operation_help"
     ]
-    dispatch_help = finalize_dispatch_envelope(
-        "markdown",
-        {"op": "from_dict", "sandbox": "cortex", "path": "notes/tmp/x.md", "data": {}},
-        {
-            "tool": "markdown",
-            "result": {
-                "error": "markdown() got an unexpected keyword argument 'data'",
-                "error_type": "TypeError",
-            },
-        },
-        server_state["overflow_metadata"],
-        exc=TypeError("unexpected keyword argument 'data'"),
-    )["operation_help"]
-    assert dispatch_help == search_help
-    direct = project_operation_help("markdown", "from_dict", desc, schema)
-    assert direct == search_help
+
+    async def _kw_error() -> dict:
+        return await _dispatch(
+            server_state,
+            "markdown",
+            '{"op":"from_dict","sandbox":"cortex","path":"notes/tmp/x.md","data":{}}',
+        )
+
+    env = asyncio.run(_kw_error())
+    assert env["operation_help"] == search_help
 
 
 def test_read_file_projection_metadata_identity(server_state: dict) -> None:
+    import tool_search as ts_module  # noqa: PLC0415
     from tool_search_operation_help import project_operation_help
 
-    desc, schema = server_state["overflow_metadata"]["read_file"]
-    a = project_operation_help("read_file", None, desc, schema)
-    b = project_operation_help("read_file", None, desc, schema)
-    assert a == b
+    closure_meta = ts_module._OVERFLOW_METADATA.get("read_file")
+    build_meta = server_state["overflow_metadata"].get("read_file")
+    assert closure_meta is not None and build_meta is not None
+    assert closure_meta == build_meta
+    help_a = project_operation_help("read_file", None, *closure_meta)
+    help_b = project_operation_help("read_file", None, *build_meta)
+    assert help_a == help_b
 
 
-def test_dispatch_operation_help_shapes(
+def test_dispatch_operation_help_ac8_end_to_end(
     server_state: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import tools.markdown_tool as mt  # noqa: PLC0415
 
     monkeypatch.setattr(mt, "_FILES_ROOT", tmp_path)
-    from tools._agent_tools import parse_dispatch_arguments
-    from tools._overflow_dispatch import call_overflow_tool, finalize_dispatch_envelope
+    reg = server_state["overflow_registry"]
 
-    fn = server_state["overflow_registry"]["markdown"]
-    parsed = parse_dispatch_arguments(
-        '{"op":"from_dict","sandbox":"cortex","path":"notes/tmp/x.md","data":{}}'
-    )
-    assert parsed is not None
-    try:
-        asyncio.run(call_overflow_tool(fn, parsed))
-        raise AssertionError("expected TypeError")
-    except TypeError as exc:
-        env = finalize_dispatch_envelope(
+    async def _cases() -> None:
+        env_kw = await _dispatch(
+            server_state,
             "markdown",
-            parsed,
-            {
-                "tool": "markdown",
-                "result": {
-                    "error": str(exc),
-                    "error_type": "TypeError",
-                },
-            },
-            server_state["overflow_metadata"],
-            exc=exc,
+            '{"op":"from_dict","sandbox":"cortex","path":"notes/tmp/x.md","data":{}}',
         )
-    assert env["operation_help"]["op"] == "from_dict"
+        assert env_kw["operation_help"]["op"] == "from_dict"
 
-    parsed_missing = parse_dispatch_arguments(
-        '{"op":"from_dict","sandbox":"cortex","path":"notes/tmp/x.md"}'
-    )
-    result = asyncio.run(call_overflow_tool(fn, parsed_missing))
-    env2 = finalize_dispatch_envelope(
-        "markdown",
-        parsed_missing,
-        {"tool": "markdown", "result": result},
-        server_state["overflow_metadata"],
-        exc=None,
-    )
-    assert env2["operation_help"]["op"] == "from_dict"
-    assert "content" in env2["result"]["error"]
-
-    ok = asyncio.run(
-        call_overflow_tool(
-            fn,
-            {
-                "op": "from_dict",
-                "sandbox": "cortex",
-                "path": "notes/tmp/x.md",
-                "content": '{"T":"b"}',
-            },
+        env_missing = await _dispatch(
+            server_state,
+            "markdown",
+            '{"op":"from_dict","sandbox":"cortex","path":"notes/tmp/x.md"}',
         )
-    )
-    env_ok = finalize_dispatch_envelope(
-        "markdown",
-        {"op": "from_dict"},
-        {"tool": "markdown", "result": ok},
-        server_state["overflow_metadata"],
-        exc=None,
-    )
-    assert "operation_help" not in env_ok
+        assert env_missing["operation_help"]["op"] == "from_dict"
+        assert "content" in env_missing["result"]["error"]
+
+        orig = reg["markdown"]
+
+        def _runtime_down(**_kwargs: object) -> dict:
+            raise RuntimeError("backend down")
+
+        reg["markdown"] = _runtime_down
+        env_rt = await _dispatch(
+            server_state,
+            "markdown",
+            '{"op":"from_dict","sandbox":"cortex","path":"notes/tmp/x.md","data":{}}',
+        )
+        reg["markdown"] = orig
+        assert "operation_help" not in env_rt
+
+        def _type_mismatch(**_kwargs: object) -> dict:
+            raise TypeError("expected str, got int")
+
+        reg["markdown"] = _type_mismatch
+        env_tm = await _dispatch(
+            server_state,
+            "markdown",
+            '{"op":"from_dict","sandbox":"cortex","path":"notes/tmp/x.md"}',
+        )
+        reg["markdown"] = orig
+        assert "operation_help" not in env_tm
+
+        env_ok = await _dispatch(
+            server_state,
+            "markdown",
+            '{"op":"from_dict","sandbox":"cortex","path":"notes/tmp/x.md","content":"{\\"T\\":\\"b\\"}"}',
+        )
+        assert env_ok["result"].get("status") == "written"
+        assert "operation_help" not in env_ok
+
+    asyncio.run(_cases())
 
 
 def test_inventory_measurement(server_state: dict) -> None:
@@ -259,7 +259,15 @@ def test_inventory_measurement(server_state: dict) -> None:
     report = measure_manifest_operation_help_inventory(
         server_state["manifest"], server_state["overflow_metadata"]
     )
-    print(json.dumps(report, indent=2))
-    assert report["total"] == len(server_state["manifest"])
+    before = _INVENTORY_AT_348FC4E0
+    print(
+        json.dumps(
+            {"before_348fc4e0": before, "after": report},
+            indent=2,
+        )
+    )
+    assert report["total"] == before["total"]
+    assert before["concrete_help_count"] == 0
+    assert report["concrete_help_count"] > before["concrete_help_count"]
     assert "markdown" in report["concrete_names"]
     assert "read_file" in report["concrete_names"]

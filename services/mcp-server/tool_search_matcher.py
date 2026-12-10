@@ -263,7 +263,7 @@ def _extract_ops_and_required_args(
             req[op_name] = required
     if not ops:
         props = (schema or {}).get("properties", {}) or {}
-        for selector in ("op", "tool", "action", "operation"):
+        for selector in ("op", "operation"):
             enum = (props.get(selector) or {}).get("enum")
             if enum:
                 ops = list(enum)
@@ -361,8 +361,7 @@ def _entry_to_response(e: ManifestEntry) -> dict[str, Any]:
     }
     if e.ops:
         out["ops"] = e.ops
-    if e.required_args_by_op:
-        out["required_args_by_op"] = e.required_args_by_op
+    # Per-op arg membership ships only on exact-selection operation_help (AC3 compact path).
     if e.example:
         out["example"] = e.example
     return out

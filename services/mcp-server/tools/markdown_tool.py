@@ -888,7 +888,7 @@ def register_markdown_tools(mcp: FastMCP) -> None:
         Write ops reject an empty ``section``; only ``delete_section`` refuses
         ``__preamble__``.
         from_dict: content is JSON.
-        Prefer over whole-file context/cortex/workspaces for long structured docs.
+        Prefer for long structured docs (cortex or workspaces sandbox, not default context).
         Use workspaces sandbox for tmp/ files (debrief log, phase docs, handoff docs).
 
         PDF, DOCX, ODT, EML, and HTML files are auto-converted to markdown for

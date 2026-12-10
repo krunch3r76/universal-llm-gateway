@@ -21,6 +21,14 @@ CONSUMERS: tuple[str, ...] = ("mcp", "rag")
 
 PREAMBLE_ID = "__preamble__"
 
+# Wire note for markdown ``from_dict`` / ``dict_from_json`` — keep beside validate_heading_tree.
+HEADING_TREE_JSON_WIRE_NOTE = (
+    "JSON string object: keys are headings; values are strings (leaf bodies) or "
+    "nested objects (child headings). Reserved _preamble (document root only) and "
+    "_content (parent body before children). Unsupported value types are rejected "
+    "before write by validate_heading_tree with a field-path error."
+)
+
 _HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
 
 

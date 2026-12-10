@@ -149,17 +149,10 @@ def execute_tool_search(
             "Call dispatch with the template — do not re-search unless "
             "the result is clearly wrong."
         )
-    merged = _attach_exact_operation_help(
-        query, merged, active_manifest, manifest_meta_for(query)
-    )
+    merged = _attach_exact_operation_help(query, merged, active_manifest, _OVERFLOW_METADATA)
     payload["results"] = merged[:limit]
     payload["total_matches"] = len(merged)
     return payload
-
-
-def manifest_meta_for(query: str) -> dict[str, tuple[str, dict[str, Any]]]:
-    del query
-    return _OVERFLOW_METADATA
 
 
 def _attach_exact_operation_help(

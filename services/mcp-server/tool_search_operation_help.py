@@ -10,46 +10,54 @@ import json
 import re
 from typing import Any
 
+from markdown_sections import HEADING_TREE_JSON_WIRE_NOTE
 from tool_search_matcher import (
     _OPS_LINE_RE,
     _extract_ops_and_required_args,
+    _first_sentence,
     _render_dispatch_template,
     _tokenize,
 )
 
-_MARKDOWN_FROM_DICT_EXAMPLE = (
-    'dispatch(tool="markdown", arguments=\'{"op":"from_dict",'
-    '"sandbox":"cortex","path":"notes/tmp/<disposable>/structured-note.md",'
-    '"content":"{\\"Title\\":{\\"Purpose\\":\\"A body\\",\\"Result\\":\\"Another body\\"}}"}\')'
+_OP_SELECTORS = ("op", "operation")
+_UNKNOWN_SANDBOX_SUFFIX = (
+    "Use 'cortex' or 'workspaces' with Share URI paths (cortex:// / workspaces://)."
 )
-
-_MARKDOWN_CONTENT_NOTE = (
-    "JSON string encoding a heading tree: top-level keys become # headings; "
-    "nested dicts become deeper headings. Optional string _content holds parent "
-    "body before child headings; optional _preamble only at document root. "
-    "Unsupported value types (arrays, numbers, booleans, null) are rejected "
-    "before write with a field-path error (validate_heading_tree)."
-)
-
-_SANDBOX_PRACTICE_NOTE = {
-    "required_in_practice": True,
-    "accepted_values": ["cortex", "workspaces"],
-    "served_default": 'context (rejected at runtime — use cortex or workspaces)',
-}
 
 
 def schema_has_op_selector(schema: dict[str, Any] | None) -> bool:
     props = (schema or {}).get("properties", {}) or {}
-    return any(k in props for k in ("op", "tool", "action", "operation"))
+    return any(k in props for k in _OP_SELECTORS)
 
 
 def _op_enum_from_schema(schema: dict[str, Any] | None) -> list[str]:
     props = (schema or {}).get("properties", {}) or {}
-    for selector in ("op", "tool", "action", "operation"):
+    for selector in _OP_SELECTORS:
         enum = (props.get(selector) or {}).get("enum")
         if enum:
             return list(enum)
     return []
+
+
+def _operations_block_lines(description: str) -> list[str]:
+    """Lines under an Operations: heading, stopping at the first section break."""
+    lines: list[str] = []
+    in_ops = False
+    for raw in (description or "").splitlines():
+        low = raw.strip().lower()
+        if low.startswith(("operations:", "standard ops:", "ops:")):
+            in_ops = True
+            continue
+        if not in_ops:
+            continue
+        if not raw.strip():
+            if lines:
+                break
+            continue
+        if raw and not raw[0].isspace() and re.match(r"^[A-Z][a-zA-Z ]+:", raw):
+            break
+        lines.append(raw)
+    return lines
 
 
 def parse_exact_selection(
@@ -87,6 +95,21 @@ def _wire_type(prop: dict[str, Any]) -> str:
     return str(t or "any")
 
 
+def _unknown_sandbox_runtime_outcome(sandbox_value: str) -> str:
+    """Observed reject string for an invalid sandbox (ingress path, then fallback copy)."""
+    try:
+        from implement_admission.scheme_resolve import resolve_fs_ingress  # noqa: PLC0415
+
+        resolve_fs_ingress(
+            "notes/tmp/probe.md",
+            sandbox=sandbox_value,
+            for_write=True,
+        )
+    except ValueError as exc:
+        return str(exc)
+    return f"Unknown sandbox {sandbox_value!r}. {_UNKNOWN_SANDBOX_SUFFIX}"
+
+
 def _arg_projection(
     name: str,
     prop: dict[str, Any] | None,
@@ -98,10 +121,19 @@ def _arg_projection(
     row: dict[str, Any] = {"name": name, "required": required, "type": _wire_type(prop or {})}
     if prop and "default" in prop:
         row["schema_default"] = prop["default"]
-    if tool_name == "markdown" and name == "sandbox":
-        row.update(_SANDBOX_PRACTICE_NOTE)
+    if tool_name == "markdown" and name == "sandbox" and prop is not None:
+        default = prop.get("default")
+        row["required_in_practice"] = True
+        row["accepted_values"] = ["cortex", "workspaces"]
+        if default is not None:
+            row["served_default"] = default
+            row["served_default_note"] = f"{json.dumps(default)} (rejected at runtime)"
+            row["runtime_outcome"] = _unknown_sandbox_runtime_outcome(str(default))
     if tool_name == "markdown" and op == "from_dict" and name == "content":
-        row["structure"] = _MARKDOWN_CONTENT_NOTE
+        ctype = (prop or {}).get("type")
+        row["structure"] = HEADING_TREE_JSON_WIRE_NOTE
+        if ctype:
+            row["wire_type"] = ctype
     if prop and prop.get("enum"):
         row["enum"] = prop["enum"]
     return row
@@ -113,16 +145,7 @@ def _ops_row_membership(
     """Return required/optional arg names from an Operations docstring row."""
     if not op:
         return None
-    in_ops = False
-    for raw in (description or "").splitlines():
-        low = raw.strip().lower()
-        if low.startswith(("operations:", "standard ops:", "ops:")):
-            in_ops = True
-            continue
-        if not in_ops:
-            continue
-        if not raw.strip():
-            continue
+    for raw in _operations_block_lines(description):
         m = _OPS_LINE_RE.match(raw)
         if not m or m.group(1) != op:
             continue
@@ -140,22 +163,45 @@ def _ops_row_membership(
     return None
 
 
+def _op_row_purpose(description: str, op: str | None) -> str:
+    if not op:
+        return ""
+    for raw in _operations_block_lines(description):
+        m = _OPS_LINE_RE.match(raw)
+        if not m or m.group(1) != op:
+            continue
+        if "—" in raw:
+            return raw.split("—", 1)[1].strip()
+        if " - " in raw:
+            return raw.split(" - ", 1)[1].strip()
+    return ""
+
+
 def _destination_and_effect(
-    tool_name: str, op: str | None, *, schema: dict[str, Any]
+    tool_name: str,
+    op: str | None,
+    *,
+    description: str,
+    schema: dict[str, Any],
 ) -> tuple[str, str]:
+    purpose_bits = _op_row_purpose(description, op) or _first_sentence(description)
+    props = (schema or {}).get("properties", {}) or {}
     if tool_name == "markdown" and op == "from_dict":
-        return (
-            "cortex:// or workspaces:// relative path via sandbox + path",
-            "Creates or replaces the whole markdown file from the heading-tree JSON",
-        )
+        path_prop = props.get("path") or {}
+        dest = "sandbox + path"
+        if path_prop.get("description"):
+            dest = str(path_prop["description"])
+        return (dest, purpose_bits)
     if tool_name == "read_file":
-        return (
-            "Sandboxed project/files mount (relative path under tool root)",
-            "Read-only: returns file text or base64 payload; does not mutate",
-        )
-    if tool_name == "markdown":
-        return ("sandbox + path", "Section-level markdown read/write per op")
-    return ("per tool sandbox rules", "see tool docstring")
+        path_prop = props.get("path") or {}
+        dest = str(path_prop.get("description") or "relative path under sandbox root")
+        return (dest, purpose_bits)
+    return ("per tool sandbox rules", purpose_bits)
+
+
+def _dispatch_arguments_json(tool_name: str, payload: dict[str, Any]) -> str:
+    args_json = json.dumps(payload, separators=(",", ":"))
+    return f'dispatch(tool="{tool_name}", arguments=\'{args_json}\')'
 
 
 def render_dispatch_template_for_op(
@@ -165,9 +211,19 @@ def render_dispatch_template_for_op(
     op: str | None,
 ) -> str:
     if tool_name == "markdown" and op == "from_dict":
-        return _MARKDOWN_FROM_DICT_EXAMPLE
+        tree = {"Title": {"Purpose": "A body", "Result": "Another body"}}
+        content_str = json.dumps(tree, separators=(",", ":"))
+        return _dispatch_arguments_json(
+            tool_name,
+            {
+                "op": "from_dict",
+                "sandbox": "cortex",
+                "path": "notes/tmp/<disposable>/structured-note.md",
+                "content": content_str,
+            },
+        )
     if tool_name == "read_file":
-        return 'dispatch(tool="read_file", arguments=\'{"path":"documents/notes.md"}\')'
+        return _dispatch_arguments_json(tool_name, {"path": "documents/notes.md"})
     sample = op or (ops[0] if ops else "list")
     return _render_dispatch_template(tool_name, schema, [sample] if sample else ops)
 
@@ -190,7 +246,7 @@ def project_operation_help(
     props = (schema or {}).get("properties", {}) or {}
     schema_required = set((schema or {}).get("required", []) or [])
     ops_row = _ops_row_membership(description, op)
-    authority = "operations_row+served_schema" if ops_row else "served_schema"
+    authority = "served_schema"
     required_names: list[str]
     optional_names: list[str]
     if ops_row:
@@ -212,7 +268,9 @@ def project_operation_help(
         for n in optional_names
         if n in props and n not in required_names
     ]
-    dest, effect = _destination_and_effect(tool_name, op, schema=schema)
+    dest, effect = _destination_and_effect(
+        tool_name, op, description=description, schema=schema
+    )
     template = render_dispatch_template_for_op(tool_name, schema, ops, op)
     out: dict[str, Any] = {
         "tool": tool_name,
@@ -251,9 +309,6 @@ def attach_operation_help_to_dispatch_envelope(
     op = parsed.get("op")
     if not isinstance(op, str) or not op:
         return envelope
-    result = envelope.get("result")
-    if not isinstance(result, dict) or "error" not in result:
-        return envelope
     desc, schema = overflow_metadata.get(tool, ("", {}))
     help_doc = project_operation_help(tool, op, desc, schema)
     if help_doc is None:
@@ -266,29 +321,18 @@ def dispatch_error_needs_operation_help(
     exc: BaseException | None,
     result: Any,
 ) -> bool:
-    if isinstance(result, dict) and "error" in result:
-        return True
-    if isinstance(exc, TypeError) and "unexpected keyword argument" in str(exc):
-        return True
-    return False
+    if exc is not None:
+        return isinstance(exc, TypeError) and "unexpected keyword argument" in str(exc)
+    return isinstance(result, dict) and "error" in result
 
 
-def operations_args_subset_of_schema_properties(description: str, schema: dict[str, Any]) -> list[str]:
+def operations_args_subset_of_schema_properties(
+    description: str, schema: dict[str, Any]
+) -> list[str]:
     """Return Operations arg names that are missing from schema properties (drift)."""
     props = set(((schema or {}).get("properties", {}) or {}).keys())
     missing: list[str] = []
-    in_ops = False
-    for raw in (description or "").splitlines():
-        low = raw.strip().lower()
-        if low.startswith(("operations:", "standard ops:", "ops:")):
-            in_ops = True
-            continue
-        if not in_ops:
-            continue
-        if not raw.strip():
-            if missing:
-                break
-            continue
+    for raw in _operations_block_lines(description):
         m = _OPS_LINE_RE.match(raw)
         if not m:
             continue
