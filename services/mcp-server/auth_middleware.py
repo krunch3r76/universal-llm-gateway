@@ -10,6 +10,7 @@ can include the admission path in telemetry.
 
 from __future__ import annotations
 
+import hmac
 import os
 from typing import TYPE_CHECKING
 
@@ -257,6 +258,23 @@ class AuthMiddleware:
             return
 
         if _is_public_path(path):
+            await self._app(scope, receive, send)
+            return
+
+        if path.startswith("/internal/"):
+            auth = request.headers.get("authorization", "")
+            if self._anthropic_callback_bearer(auth):
+                response = JSONResponse({"error": "Unauthorized"}, status_code=401)
+                await response(scope, receive, send)
+                return
+            token = self._extract_authorization_token(auth)
+            if token is None or not hmac.compare_digest(
+                token.encode(), self._token.encode()
+            ):
+                response = JSONResponse({"error": "Unauthorized"}, status_code=401)
+                await response(scope, receive, send)
+                return
+            scope["auth_mode"] = "static"
             await self._app(scope, receive, send)
             return
 

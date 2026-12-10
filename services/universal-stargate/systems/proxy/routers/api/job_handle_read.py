@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
 import httpx
+from deploy_identity.mcp_health_probe_url import resolve_mcp_public_origin
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -32,6 +34,16 @@ HandleKind = Literal["rag", "jobs", "pipeline_async", "team_dispatch"]
 HandleState = Literal["running", "done", "failed", "idle", "unknown", "lost"]
 
 _JOBS_RELAY_TIMEOUT = 60.0
+_RAG_RELAY_TIMEOUT = 5.0
+_RAG_SOURCE = "mcp.rag.search"
+_NATIVE_RAG_STATUSES = frozenset(
+    {"in_flight", "ok", "error", "timeout", "invalid", "evicted", "unknown"}
+)
+
+
+class _RagSearchTicketBody(BaseModel):
+    search_id: str
+    status: str
 _JOBS_F3_MAP: dict[str, HandleState] = {
     "admitted": "running",
     "running": "running",
@@ -153,6 +165,97 @@ async def _jobs_run_get(run_id: str, token: str) -> httpx.Response:
         await client.aclose()
 
 
+def _rag_store_unreachable(handle: str) -> JobHandleReadResponse:
+    return JobHandleReadResponse(
+        handle=handle,
+        kind="rag",
+        state="unknown",
+        status=None,
+        source=_RAG_SOURCE,
+        as_of=_handler_as_of(),
+        reason="rag_store_unreachable",
+        sources_consulted=[],
+    )
+
+
+def _map_rag_native_status(
+    native: str,
+) -> tuple[HandleState, str | None, str | None] | None:
+    if native == "in_flight":
+        return "running", "in_flight", None
+    if native == "ok":
+        return "done", "ok", None
+    if native == "error":
+        return "failed", "error", None
+    if native == "timeout":
+        return "unknown", "timeout", "timeout"
+    if native == "invalid":
+        return "unknown", "invalid", "invalid"
+    if native == "evicted":
+        return "unknown", "evicted", "evicted"
+    if native == "unknown":
+        return "unknown", "unknown", "unknown"
+    return None
+
+
+async def read_rag_handle(handle: str) -> JobHandleReadResponse:
+    """Relay rag handles to the MCP in-process search ticket registry."""
+    token = os.environ.get("MCP_AUTH_TOKEN", "").strip()
+    base = resolve_mcp_public_origin()
+    if not token or base is None:
+        return _rag_store_unreachable(handle)
+
+    try:
+        client = make_async_client(base, timeout=_RAG_RELAY_TIMEOUT)
+        try:
+            request = client.build_request(
+                "GET",
+                f"/internal/v1/rag/search-tickets/{handle}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            upstream = await client.send(request)
+        finally:
+            await client.aclose()
+    except httpx.HTTPError as exc:
+        logger.warning("rag handle read transport failure: %s", type(exc).__name__)
+        return _rag_store_unreachable(handle)
+
+    if upstream.status_code != 200:
+        logger.warning("rag handle read upstream status: %s", upstream.status_code)
+        return _rag_store_unreachable(handle)
+
+    try:
+        payload = upstream.json()
+    except Exception:
+        return _rag_store_unreachable(handle)
+
+    try:
+        ticket = _RagSearchTicketBody.model_validate(payload)
+    except Exception:
+        return _rag_store_unreachable(handle)
+
+    if ticket.search_id != handle:
+        return _rag_store_unreachable(handle)
+
+    if ticket.status not in _NATIVE_RAG_STATUSES:
+        return _rag_store_unreachable(handle)
+
+    mapped = _map_rag_native_status(ticket.status)
+    if mapped is None:
+        return _rag_store_unreachable(handle)
+    state, status_echo, reason = mapped
+    return JobHandleReadResponse(
+        handle=handle,
+        kind="rag",
+        state=state,
+        status=status_echo,
+        source=_RAG_SOURCE,
+        as_of=_handler_as_of(),
+        reason=reason,
+        sources_consulted=[],
+    )
+
+
 async def _read_jobs_handle(handle: str) -> JobHandleReadResponse:
     token = bearer_for("JOBS_TOKEN")
     if token is None:
@@ -239,4 +342,10 @@ async def read_job_handle(
         from .job_handle_execution import read_pipeline_async_handle
 
         return await read_pipeline_async_handle(parsed.handle, _proxy(request))
+    if parsed.kind == "rag":
+        try:
+            return await read_rag_handle(parsed.handle)
+        except Exception as exc:
+            logger.warning("rag handle read failed: %s", type(exc).__name__)
+            return _rag_store_unreachable(parsed.handle)
     return job_handle_read_response(parsed.handle, parsed.kind)

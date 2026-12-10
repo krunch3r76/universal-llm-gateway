@@ -940,9 +940,10 @@ router.add_api_route(
     tags=["capabilities"],
     description=(
         "Read a job handle. Jobs 32-hex handles relay to the jobs satellite. "
-        "Hyphenated UUID handles consult pipeline tracker, dispatch journal, "
-        "CDP execution authority, and agent-bus dispatch links; rag handles "
-        "remain the S1 stub until S5. Adapters set a non-null §1.1 reason on "
+        "Rag `rs-` handles read the MCP in-process search ticket registry via "
+        "authenticated HTTP on the MCP public origin. Hyphenated UUID handles "
+        "consult pipeline tracker, dispatch journal, CDP execution authority, "
+        "and agent-bus dispatch links. Adapters set a non-null §1.1 reason on "
         "any unknown they emit."
     ),
 )
