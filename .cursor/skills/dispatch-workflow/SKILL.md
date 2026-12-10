@@ -36,6 +36,7 @@ confer/freeform handoff) auto-invokes `reasoning-posture`. Mechanical
 | Packet heavy reasoning / web research | `team_dispatch(op="handoff", seat="web-anthropic", contract="confer", …)` or `panel_dispatch` |
 | Manual web handoff / self-handoff | `team_dispatch(op="handoff", seat="web-anthropic", contract="confer", packet_path=…)` |
 | Cursor IDE consult / implement | `handoff` roles `cursor-consult` / `cursor-implement` |
+| Lease-exempt read-only cursor-sdk (`read_only=true`) | `team_dispatch(op=generate\|to_thread, seat=cursor-sdk, read_only=true, …)` — write lease skipped plus tool-level enforcement (SDK mutation tools removed; gateway MCP outside allow-list refused; no extra MCP servers in dispatch HOME). Shell not restricted; web not restricted; not sandbox isolation. Omit `read_only` → false. `implement` + `true` → 422. Non-`cursor-sdk` seat → `read_only_sdk_only`. Not `sdk_mode`. |
 | Work this session can do with MCP | Do locally; do not generate to own seat |
 
 Model family ≠ surface. `want_grok_answer ⇒ team_dispatch(generate, role=<api_role>, model="xai/...")`; pick surface by capability, not model. Code execution routes through `cursor-sdk` (see consult-routing).

@@ -477,6 +477,24 @@ Stay on one designated tree per arc: reuse when `nest_under`, `resume_of`, or
 `lookup_lane_worktree(thread_id)` already holds a worktree — see `git-posture`
 § Stay on one designated tree. `conductor` defers this recipe here.
 
+## cursor-sdk `read_only=` (write lease + tool-level read-only)
+
+`team_dispatch(op=generate|to_thread, seat=cursor-sdk)` only — API roles or
+handoff: do not pass `read_only` (422 `read_only_sdk_only` if set).
+
+| Value | Effect |
+|---|---|
+| omit | Forwarded as false (unchanged default) |
+| `false` | Explicit non-read-only wire value |
+| `true` | Write-lease exemption **plus** tool-level enforcement: SDK file-mutation tools removed from the toolset; gateway MCP tools outside the read-only allow-list refused before execution; dispatch HOME declares no other MCP servers (`todo:dispatch-read-only-mutation-prevention-verify`) |
+
+**Not** full isolation: shell is **not** restricted (unresolved); web fetch and
+search are not restricted; no sandbox or filesystem isolation. Never describe
+`read_only` as guaranteeing no writes via shell.
+
+`read_only=true` with `contract=implement` → 422 `CURSOR_READONLY_IMPLEMENT_CONFLICT`.
+Not a conversation mode — there is no `sdk_mode` field on `team_dispatch`.
+
 ## cursor-sdk agent mode (BINDING)
 
 **`sdk_mode=plan` is disabled for new admits (a:46294).** GIW returns

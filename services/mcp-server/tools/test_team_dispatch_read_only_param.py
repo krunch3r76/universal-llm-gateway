@@ -13,6 +13,19 @@ from pydantic.fields import FieldInfo
 from tools.frontier import register_frontier_tools
 from tools.test_frontier_registration import _ToolNameRecorder
 
+A2_2_READ_ONLY_DESCRIPTION = (
+    "Request a read-only dispatch (read_only=true): exempt from the write lease, "
+    "the SDK file-mutation tools are removed from the agent's toolset and gateway "
+    "MCP tools outside the read-only allow-list are refused before they run, with "
+    "no other MCP servers declared in the dispatch HOME (tool-level enforcement, "
+    "todo:dispatch-read-only-mutation-prevention-verify). Shell is not restricted "
+    "(shell access is unresolved), web fetch and search are not restricted, and "
+    "there is no sandbox or filesystem isolation. Omitted is forwarded as false "
+    "(unchanged default). true is refused for contract=implement (422 "
+    "CURSOR_READONLY_IMPLEMENT_CONFLICT). Not a conversation mode; sdk_mode is not "
+    "exposed."
+)
+
 
 def _team_dispatch_fn():
     recorder = _ToolNameRecorder()
@@ -30,7 +43,7 @@ def test_schema_advertises_read_only_boolean() -> None:
     assert get_args(inner) == (bool, type(None))
     field_infos = [a for a in get_args(hint) if isinstance(a, FieldInfo)]
     assert field_infos
-    assert "read-only dispatch" in (field_infos[0].description or "")
+    assert (field_infos[0].description or "") == A2_2_READ_ONLY_DESCRIPTION
 
 
 def test_schema_has_no_sdk_mode_or_conversation_mode() -> None:
