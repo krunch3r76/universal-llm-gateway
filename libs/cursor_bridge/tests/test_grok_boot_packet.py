@@ -103,7 +103,7 @@ def test_ac2_cite_requires_uri_and_stale_clause() -> None:
 
 def test_ac3_parse_receipt_and_stale_table() -> None:
     raw = _READINESS.read_text(encoding="utf-8")
-    assert hashlib.sha256(raw.encode()).hexdigest().startswith("f65d778f")
+    assert hashlib.sha256(raw.encode()).hexdigest().startswith("1f0aa0d7")
     parsed = parse_receipt(raw)
     assert parsed["outcome"] == "pass"
     assert parsed["boot_sha256"] == RECEIPT_BOOT_SHA
