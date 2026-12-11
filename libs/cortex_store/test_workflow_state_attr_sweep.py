@@ -186,3 +186,38 @@ def test_restore_skips_non_object_attributes(migrated_conn: sqlite3.Connection) 
         "SELECT attributes FROM entities WHERE id = ?", (eid,)
     ).fetchone()["attributes"]
     assert json.loads(raw) == []
+
+
+def test_restore_skips_malformed_attributes_json(migrated_conn: sqlite3.Connection) -> None:
+    eid = "todo:ws-restore-malformed"
+    insert_entity(
+        migrated_conn,
+        entity_id=eid,
+        entity_type="todo",
+        name="bad json",
+        workflow_state="open",
+        attributes="{}",
+    )
+    migrated_conn.execute(
+        "UPDATE entities SET attributes = ? WHERE id = ?",
+        ("not-json{", eid),
+    )
+    migrated_conn.commit()
+    out = restore(
+        migrated_conn,
+        {
+            "run_at": "2026-12-11T10:00:00Z",
+            "removed": [
+                {
+                    "id": eid,
+                    "removed_value": "open",
+                    "updated_at_before": "2026-01-01T00:00:00Z",
+                }
+            ],
+        },
+        dry_run=False,
+    )
+    assert out["skipped"] == [{"id": eid, "reason": "attributes_not_object"}]
+    assert migrated_conn.execute(
+        "SELECT attributes FROM entities WHERE id = ?", (eid,)
+    ).fetchone()["attributes"] == "not-json{"

@@ -38,10 +38,13 @@ def _decode_attributes(raw: object) -> dict[str, Any] | None:
 
 
 def _attributes_json_type(conn: sqlite3.Connection, attributes: object) -> str | None:
-    row = conn.execute(
-        "SELECT json_type(?) AS t",
-        (attributes if isinstance(attributes, str) else json_encode(attributes),),
-    ).fetchone()
+    try:
+        row = conn.execute(
+            "SELECT json_type(?) AS t",
+            (attributes if isinstance(attributes, str) else json_encode(attributes),),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return None
     if row is None:
         return None
     return row["t"]
