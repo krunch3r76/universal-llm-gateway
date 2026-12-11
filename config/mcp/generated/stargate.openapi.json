@@ -1,0 +1,602 @@
+{
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "JobHandleReadResponse": {
+        "description": "Handle read envelope; jobs kind is journal-backed on S2.",
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "handle": {
+            "title": "Handle",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "rag",
+              "jobs",
+              "pipeline_async",
+              "team_dispatch"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null with state unknown means no adapter is wired for this kind; adapters must set a non-null \u00a71.1 reason on any unknown they emit.",
+            "title": "Reason"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "sources_consulted": {
+            "items": {
+              "$ref": "#/components/schemas/SourceConsultedRow"
+            },
+            "title": "Sources Consulted",
+            "type": "array"
+          },
+          "state": {
+            "default": "unknown",
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "idle",
+              "unknown",
+              "lost"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "handle",
+          "kind",
+          "as_of"
+        ],
+        "title": "JobHandleReadResponse",
+        "type": "object"
+      },
+      "SourceConsultedRow": {
+        "description": "One store observation listed on multi-store handle reads.",
+        "properties": {
+          "as_of": {
+            "title": "As Of",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "default": "unknown",
+            "enum": [
+              "running",
+              "done",
+              "failed",
+              "idle",
+              "unknown",
+              "lost"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "source",
+          "as_of"
+        ],
+        "title": "SourceConsultedRow",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "title": "FastAPI",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/capabilities": {
+      "get": {
+        "description": "Local member lookup when id is set; satellite category query relays.",
+        "operationId": "list_capabilities_api_v1_capabilities_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Capabilities",
+        "tags": [
+          "capabilities"
+        ]
+      }
+    },
+    "/api/v1/capabilities/handles/{handle}": {
+      "get": {
+        "description": "Read a job handle. Jobs 32-hex handles relay to the jobs satellite. Rag `rs-` handles read the MCP in-process search ticket registry via authenticated HTTP on the MCP public origin. Hyphenated UUID handles consult pipeline tracker, dispatch journal, CDP execution authority, and agent-bus dispatch links. Adapters set a non-null \u00a71.1 reason on any unknown they emit.",
+        "operationId": "job_handle_read",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handle",
+            "required": true,
+            "schema": {
+              "title": "Handle",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobHandleReadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Handle segment is not a recognized job handle form."
+          }
+        },
+        "summary": "Read Job Handle",
+        "tags": [
+          "capabilities",
+          "capabilities"
+        ],
+        "x-mcp": {
+          "op": "read",
+          "readonly": true,
+          "tool": "pipeline"
+        }
+      }
+    },
+    "/api/v1/capabilities/{category}/{member}": {
+      "delete": {
+        "description": "Relay a satellite category; otherwise redirect or admit a local member.\n\nSatellite match stays ahead of readiness. A ``..`` member is not relayed.\nA local member whose category differs from the path is a 308 before the\nbody is read. A category outside the satellite vocabulary and the local\npipeline vocabulary is 404 before the body is read, after the not-ready\n503. Anything else falls through to the existing GET or POST handler.",
+        "operationId": "capability_member_api_v1_capabilities__category___member__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "category",
+            "required": true,
+            "schema": {
+              "title": "Category",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member",
+            "required": true,
+            "schema": {
+              "title": "Member",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capability Member",
+        "tags": [
+          "capabilities"
+        ]
+      },
+      "get": {
+        "description": "Relay a satellite category; otherwise redirect or admit a local member.\n\nSatellite match stays ahead of readiness. A ``..`` member is not relayed.\nA local member whose category differs from the path is a 308 before the\nbody is read. A category outside the satellite vocabulary and the local\npipeline vocabulary is 404 before the body is read, after the not-ready\n503. Anything else falls through to the existing GET or POST handler.",
+        "operationId": "capability_member_api_v1_capabilities__category___member__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "category",
+            "required": true,
+            "schema": {
+              "title": "Category",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member",
+            "required": true,
+            "schema": {
+              "title": "Member",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capability Member",
+        "tags": [
+          "capabilities"
+        ]
+      },
+      "post": {
+        "description": "Relay a satellite category; otherwise redirect or admit a local member.\n\nSatellite match stays ahead of readiness. A ``..`` member is not relayed.\nA local member whose category differs from the path is a 308 before the\nbody is read. A category outside the satellite vocabulary and the local\npipeline vocabulary is 404 before the body is read, after the not-ready\n503. Anything else falls through to the existing GET or POST handler.",
+        "operationId": "capability_member_api_v1_capabilities__category___member__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "category",
+            "required": true,
+            "schema": {
+              "title": "Category",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "member",
+            "required": true,
+            "schema": {
+              "title": "Member",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capability Member",
+        "tags": [
+          "capabilities"
+        ]
+      }
+    },
+    "/api/v1/capabilities/{first}": {
+      "delete": {
+        "description": "Relay a satellite category, list a pipeline category, or 308 a bare id.",
+        "operationId": "capability_first_api_v1_capabilities__first__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "first",
+            "required": true,
+            "schema": {
+              "title": "First",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capability First",
+        "tags": [
+          "capabilities"
+        ]
+      },
+      "get": {
+        "description": "Relay a satellite category, list a pipeline category, or 308 a bare id.",
+        "operationId": "capability_first_api_v1_capabilities__first__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "first",
+            "required": true,
+            "schema": {
+              "title": "First",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capability First",
+        "tags": [
+          "capabilities"
+        ]
+      },
+      "post": {
+        "description": "Relay a satellite category, list a pipeline category, or 308 a bare id.",
+        "operationId": "capability_first_api_v1_capabilities__first__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "first",
+            "required": true,
+            "schema": {
+              "title": "First",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Capability First",
+        "tags": [
+          "capabilities"
+        ]
+      }
+    }
+  }
+}

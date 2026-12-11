@@ -1,7 +1,7 @@
 """Pipeline tool — unified ``pipeline(op, …)`` primary MCP surface.
 
 Single primary tool dispatching by
-``op ∈ {run, async, result, validate, stats, cancel, list}``
+``op ∈ {run, async, result, validate, stats, cancel, list, read}``
 to per-op private handlers. Enables agents to run pipelines synchronously,
 dispatch async jobs, fetch results, and validate configs — all through
 one first-class schema.
@@ -13,7 +13,7 @@ import os
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 import httpx
 from mcp_events import monotonic_now, record
@@ -680,6 +680,36 @@ def _pipeline_result(execution_id: str, wait_seconds: float) -> dict[str, Any]:
         return {"error": {"code": "http_error", "message": str(exc)}}
 
 
+def _pipeline_read_handle(handle: str) -> dict[str, Any]:
+    """GET a Stargate job handle via the capabilities handles route."""
+    encoded = quote(handle, safe="")
+    if encoded in (".", ".."):
+        encoded = encoded.replace(".", "%2E")
+    path = f"{_CAPABILITY_PREFIX}handles/{encoded}"
+    try:
+        with make_sync_client(STARGATE_URL, timeout=_VALIDATE_TIMEOUT) as client:
+            resp = client.get(path, headers=_stargate_headers())
+    except httpx.ConnectError as exc:
+        return annotate_unreachable_error(
+            code="stargate_unreachable",
+            message=f"Stargate not reachable: {exc}",
+            service="stargate",
+        )
+    except httpx.HTTPError as exc:
+        return {"error": {"code": "http_error", "message": str(exc)}}
+    try:
+        payload = resp.json()
+    except ValueError:
+        payload = {
+            "error": {"code": f"http_{resp.status_code}", "message": resp.text[:500]}
+        }
+    if not isinstance(payload, dict):
+        payload = {"result": payload}
+    if resp.status_code >= 400:
+        payload.setdefault("status_code", resp.status_code)
+    return payload
+
+
 def _pipeline_list(category: str | None = None) -> dict[str, Any]:
     """List capabilities; category filters use Stargate's query relay."""
     path = "/api/v1/capabilities"
@@ -772,7 +802,9 @@ def register_pipeline_tools(mcp: FastMCP) -> None:
 
     @mcp.tool(title="Pipeline")
     def pipeline(
-        op: Literal["run", "async", "result", "validate", "stats", "cancel", "list"],
+        op: Literal[
+            "run", "async", "result", "validate", "stats", "cancel", "list", "read"
+        ],
         pipeline_id: str | None = None,
         pipeline: str | None = None,
         messages: list[dict[str, str]] | None = None,
@@ -783,6 +815,7 @@ def register_pipeline_tools(mcp: FastMCP) -> None:
         caller_agent: str | None = None,
         wait_seconds: float = 0.0,
         category: str | None = None,
+        handle: str | None = None,
     ) -> dict[str, Any]:
         """Pipeline execution and inspection — dispatches by ``op``.
 
@@ -843,6 +876,14 @@ def register_pipeline_tools(mcp: FastMCP) -> None:
         - ``"cancel"`` — cancel an in-flight async-dispatched execution.
           Returns the terminal tracker record. Required: ``execution_id``.
           Idempotent: cancelling a completed execution returns it unchanged.
+
+        - ``"read"`` — fetch Stargate job-handle metadata for a handle string
+          (jobs, rag, pipeline async, or consult handles). Required:
+          ``handle``. Returns the Stargate ``JobHandleReadResponse`` JSON on
+          200 or the relay error body unchanged (422 ``handle_invalid``,
+          etc.). One GET to ``/api/v1/capabilities/handles/{encoded}``.
+
+        - ``"list"`` — capability catalog listing (optional ``category`` filter).
 
         Typical iteration flow: edit → ``op="validate"`` →
         ``quality_gate(files=[...])`` → ``op="run"`` or ``op="async"`` →
@@ -907,6 +948,15 @@ def register_pipeline_tools(mcp: FastMCP) -> None:
                     }
                 }
             return _pipeline_result(execution_id, wait_seconds)
+        if op == "read":
+            if not handle or not str(handle).strip():
+                return {
+                    "error": {
+                        "code": "missing_required",
+                        "message": "op=read requires handle",
+                    }
+                }
+            return _pipeline_read_handle(str(handle).strip())
         if op == "list":
             return _pipeline_list(category)
         if op == "validate":
@@ -933,7 +983,8 @@ def register_pipeline_tools(mcp: FastMCP) -> None:
             "error": {
                 "code": "unknown_op",
                 "message": (
-                    f"Unknown op: {op}. Valid: run|async|result|validate|stats|cancel"
-                ),
+                    "Unknown op: {op}. Valid: "
+                    "run|async|result|validate|stats|cancel|list|read"
+                ).format(op=op),
             }
         }

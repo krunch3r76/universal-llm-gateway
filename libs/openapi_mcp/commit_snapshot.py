@@ -30,6 +30,7 @@ MANIFEST_RELPATH: dict[str, str] = {
     "agent-bus": "libs/agent_bus_store/openapi_mcp/generated_adapter_manifest.py",
     "rag": "services/rag/openapi_mcp/generated_adapter_manifest.py",
     "giw": "services/git_integration_worker/openapi_mcp/generated_adapter_manifest.py",
+    "stargate": "libs/openapi_mcp/stargate/generated_adapter_manifest.py",
 }
 
 LiveLoader = Callable[[list[str], Path], dict[str, AdapterManifest]]
@@ -60,6 +61,12 @@ def _schema(service: str) -> dict:
     if service == "giw":
         from services.git_integration_worker.app import create_app
         return create_app().openapi()
+    if service == "stargate":
+        snap = os.path.join(
+            root, "config", "mcp", "generated", "stargate.openapi.json"
+        )
+        with open(snap, encoding="utf-8") as fh:
+            return json.load(fh)
     if service == "jobs":
         from jobs.server import create_app
         return create_app().openapi()
@@ -88,6 +95,8 @@ def _manifest(service: str, schema: dict) -> dict:
             "non_binding_path_fingerprints": {},
             "facade_tool": "jobs",
         }
+    elif service == "stargate":
+        from openapi_mcp.stargate.codegen import generate_adapter_manifest
     else:
         from services.git_integration_worker.openapi_mcp.codegen import (
             generate_adapter_manifest,

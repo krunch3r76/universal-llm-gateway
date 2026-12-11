@@ -37,7 +37,11 @@ def test_pipeline_async_lists_then_posts_capability_url() -> None:
     with patch("tools.pipeline.make_sync_client", return_value=client):
         out = _pipeline_async("demo-pipe", [{"role": "user", "content": "hi"}], None, None, None)
     assert out["execution_id"] == "exec-1"
-    client.get.assert_called_once_with("/api/v1/capabilities", params={"id": "demo-pipe"})
+    client.get.assert_called_once_with(
+        "/api/v1/capabilities",
+        params={"id": "demo-pipe"},
+        headers={},
+    )
     client.post.assert_called_once()
     assert client.post.call_args.args[0] == "/api/v1/capabilities/demo/demo-pipe"
 
@@ -51,7 +55,7 @@ def test_pipeline_stats_hits_executions_stats() -> None:
     with patch("tools.pipeline.make_sync_client", return_value=client):
         out = _pipeline_stats()
     assert out == {"running": 0}
-    client.get.assert_called_once_with("/api/v1/executions/stats")
+    client.get.assert_called_once_with("/api/v1/executions/stats", headers={})
 
 
 def test_pipeline_result_hits_execution_resource() -> None:
@@ -65,6 +69,7 @@ def test_pipeline_result_hits_execution_resource() -> None:
     client.get.assert_called_once_with(
         "/api/v1/executions/exec-9",
         params={"wait": 0.0},
+        headers={},
     )
 
 
@@ -86,4 +91,7 @@ def test_pipeline_cancel_stargate_path_deletes_execution_resource(monkeypatch) -
         with patch("tools.pipeline.make_sync_client", return_value=stargate_client):
             out = _pipeline_cancel("exec-del")
     assert out["status"] == "cancelled"
-    stargate_client.delete.assert_called_once_with("/api/v1/executions/exec-del")
+    stargate_client.delete.assert_called_once_with(
+        "/api/v1/executions/exec-del",
+        headers={},
+    )

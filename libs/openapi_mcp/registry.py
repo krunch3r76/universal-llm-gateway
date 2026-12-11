@@ -7,7 +7,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from transport_utils import DEFAULT_AGENT_BUS_URL, DEFAULT_JOBS_URL, DEFAULT_RAG_URL
+from transport_utils import (
+    DEFAULT_AGENT_BUS_URL,
+    DEFAULT_JOBS_URL,
+    DEFAULT_RAG_URL,
+    DEFAULT_STARGATE_URL,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +79,12 @@ def _load_giw_openapi() -> dict[str, Any]:
     return create_app().openapi()
 
 
+def _load_stargate_openapi() -> dict[str, Any]:
+    from openapi_mcp.stargate._route_map import load_committed_openapi
+
+    return load_committed_openapi()
+
+
 def default_registry() -> tuple[ServiceDescriptor, ...]:
     """Built-in descriptors — cortex is natively stamped; agent-bus is dry-run-ready."""
     return (
@@ -133,5 +144,14 @@ def default_registry() -> tuple[ServiceDescriptor, ...]:
             ),
             load_openapi=_load_giw_openapi,
             seed_bindings=None,
+        ),
+        ServiceDescriptor(
+            name="stargate",
+            facade_tools=frozenset({"pipeline"}),
+            load_openapi=_load_stargate_openapi,
+            seed_bindings=None,
+            base_url=DEFAULT_STARGATE_URL,
+            auth_env="STARGATE_API_KEY",
+            openapi_path="/openapi.json",
         ),
     )
