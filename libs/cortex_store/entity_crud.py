@@ -80,6 +80,7 @@ from .type_taxonomy import CATEGORY_SPECIES, category_species
 from .workflow_state import (
     emit_todo_done_side_effects,
     enforce_live_verify_on_done,
+    reject_workflow_state_attribute_copy,
     validate_workflow_state,
     workflow_schema,
 )
@@ -437,6 +438,10 @@ def update_entity_impl(
         updates = {**updates, "attributes": validated_attrs.attributes}
         if validated_attrs.attributes is not None:
             supplied_attributes = dict(validated_attrs.attributes)
+
+    reject_workflow_state_attribute_copy(
+        supplied_attributes, prior.get("attributes")
+    )
 
     # Trait cutover: map legacy ``status`` payloads to trait columns; never
     # UPDATE entities.status when Phase 0 columns exist.
@@ -812,6 +817,8 @@ def create_entity_impl(
         body = EntityCreate.model_validate(payload)
     except ValidationError as exc:
         raise entity_payload_validation_exception(exc) from exc
+
+    reject_workflow_state_attribute_copy(body.attributes, None)
 
     minted_create = is_minted_type(body.type)
     if minted_create:

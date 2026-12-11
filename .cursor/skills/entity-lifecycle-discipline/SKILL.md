@@ -68,7 +68,7 @@ Bounded, phase-free arc of ≥2 independently closable leaf todos. Peer of `plan
 - Retired: legacy task workflow/API; live: `task:` entity type. Seed via `entity_create` + `relationship_create(child_of)`. See `task-grouping-discipline`.
 
 ### `todo:X`
-Leaf work item, single concern. Lifecycle `open → in_progress → blocked/done/deferred/cancelled`. Never owns child todos.
+Leaf work item, single concern. Lifecycle `open → in_progress → blocked/done/deferred/cancelled`, set as the top-level `workflow_state` field; a `workflow_state` key inside `attributes` is refused (422 `workflow_state_in_attributes`) unless it repeats the stored copy unchanged. Never owns child todos.
 
 Mandatory at creation:
 - `required_skills`: 1–3 governing `agent_skill` slugs, optional `#section`. Floor, not bibliography. Executor still trigger-matches adjacent skills.

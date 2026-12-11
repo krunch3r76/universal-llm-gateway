@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Mapping
 
 from fastapi import HTTPException, status
 from universal_logging import get_logger
@@ -18,6 +19,50 @@ from .db import query
 from .dispatch_ops._shared import record
 
 logger = get_logger("cortex-api.workflow_state")
+
+WORKFLOW_STATE_IN_ATTRIBUTES_DETAIL: dict[str, str] = {
+    "error": "workflow_state_in_attributes",
+    "field_path": "attributes.workflow_state",
+    "use_field": "workflow_state",
+    "message": (
+        "workflow_state is a top-level field. Send it as workflow_state, not inside "
+        "attributes. A copy inside attributes is accepted only when it repeats the "
+        "stored copy unchanged."
+    ),
+}
+
+
+def _canon_workflow_state_copy(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+
+def reject_workflow_state_attribute_copy(
+    supplied: Mapping[str, object] | None,
+    stored: object,
+) -> None:
+    """Refuse new or changed ``attributes.workflow_state`` copies (todo:cortex-workflow-state-one-home).
+
+    The authoritative workflow state lives on the top-level ``workflow_state`` column.
+    Caller-supplied attributes may include a ``workflow_state`` key only when it
+    repeats the stored copy byte-for-byte under :func:`_canon_workflow_state_copy`.
+    Creates with the key are always refused because no stored copy exists yet.
+    """
+    if supplied is None or "workflow_state" not in supplied:
+        return
+    stored_obj = stored if isinstance(stored, dict) else None
+    has_stored_key = stored_obj is not None and "workflow_state" in stored_obj
+    if not has_stored_key:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=WORKFLOW_STATE_IN_ATTRIBUTES_DETAIL,
+        )
+    if _canon_workflow_state_copy(supplied["workflow_state"]) != _canon_workflow_state_copy(
+        stored_obj["workflow_state"]
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=WORKFLOW_STATE_IN_ATTRIBUTES_DETAIL,
+        )
 
 
 def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
