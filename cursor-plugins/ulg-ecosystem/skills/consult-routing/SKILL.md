@@ -480,7 +480,7 @@ Stay on one designated tree per arc: reuse when `nest_under`, `resume_of`, or
 ## cursor-sdk `read_only=` (write lease + tool-level read-only)
 
 `team_dispatch(op=generate|to_thread, seat=cursor-sdk)` only — API roles or
-handoff: do not pass `read_only` (422 `read_only_sdk_only` if set).
+handoff: do not pass `read_only` (typed `validation_error`, field `read_only`, if set); on generate/to_thread a non-`cursor-sdk` seat gets 422 `read_only_sdk_only`.
 
 | Value | Effect |
 |---|---|
@@ -492,7 +492,7 @@ handoff: do not pass `read_only` (422 `read_only_sdk_only` if set).
 search are not restricted; no sandbox or filesystem isolation. Never describe
 `read_only` as guaranteeing no writes via shell.
 
-`read_only=true` with `contract=implement` → 422 `CURSOR_READONLY_IMPLEMENT_CONFLICT`.
+`read_only=true` with `contract=implement` → 422 `persona_violation`, field `read_only`.
 Not a conversation mode — there is no `sdk_mode` field on `team_dispatch`.
 
 ## cursor-sdk agent mode (BINDING)

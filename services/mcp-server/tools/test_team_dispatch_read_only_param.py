@@ -22,7 +22,7 @@ A2_2_READ_ONLY_DESCRIPTION = (
     "(shell access is unresolved), web fetch and search are not restricted, and "
     "there is no sandbox or filesystem isolation. Omitted is forwarded as false "
     "(unchanged default). true is refused for contract=implement (422 "
-    "CURSOR_READONLY_IMPLEMENT_CONFLICT). Not a conversation mode; sdk_mode is not "
+    "persona_violation, field read_only). Not a conversation mode; sdk_mode is not "
     "exposed."
 )
 
@@ -191,12 +191,13 @@ def test_read_only_on_non_sdk_seat_to_thread() -> None:
 
 def test_implement_conflict_envelope_passthrough() -> None:
     team_dispatch_fn = _team_dispatch_fn()
-    giw_422 = {
+    stargate_422 = {
         "error": {
-            "code": "CURSOR_READONLY_IMPLEMENT_CONFLICT",
-            "message": "read_only=true incompatible with contract=implement",
+            "code": "persona_violation",
+            "message": "read_only=true is incompatible with contract=implement",
         },
         "field": "read_only",
+        "request_id": "req-ro-implement-conflict",
         "status_code": 422,
     }
 
@@ -204,7 +205,7 @@ def test_implement_conflict_envelope_passthrough() -> None:
         *, endpoint: str, body: dict[str, Any], record_prefix: str
     ) -> dict[str, Any]:
         assert body.get("read_only") is True
-        return giw_422
+        return stargate_422
 
     with (
         patch("tools.frontier._relay", side_effect=_fake_relay),
@@ -222,4 +223,9 @@ def test_implement_conflict_envelope_passthrough() -> None:
             )
         )
 
-    assert result == giw_422
+    assert result == stargate_422
+    assert result["error"]["code"] == "persona_violation"
+    assert result["field"] == "read_only"
+    assert result["error"]["message"] == (
+        "read_only=true is incompatible with contract=implement"
+    )

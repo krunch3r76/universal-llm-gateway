@@ -586,7 +586,7 @@ def register_frontier_tools(mcp: FastMCP) -> None:
                     "restricted (shell access is unresolved), web fetch and search are "
                     "not restricted, and there is no sandbox or filesystem isolation. "
                     "Omitted is forwarded as false (unchanged default). true is refused "
-                    "for contract=implement (422 CURSOR_READONLY_IMPLEMENT_CONFLICT). "
+                    "for contract=implement (422 persona_violation, field read_only). "
                     "Not a conversation mode; sdk_mode is not exposed."
                 ),
             ),
@@ -715,9 +715,9 @@ def register_frontier_tools(mcp: FastMCP) -> None:
 
         **Ops:** `generate` | `to_thread` | `handoff` | `steer` | `claim` | `claim_release` | `claim_update` | `occupancy` | `registry` | `ledger`.
 
-        **Required shapes:** generate/to_thread — exactly one of `role`|`seat`, `contract` required, `dispatch_thread_id` required (wrap exempt), at most one of `packet_path`|`prompt`|`sidecar_ref`. `read_only` optional on generate/to_thread with `seat=cursor-sdk` only (write-lease exemption plus tool-level enforcement: SDK file-mutation tools removed, gateway MCP outside the read-only allow-list refused, no other MCP servers in dispatch HOME; shell not restricted; no sandbox isolation; omit forwarded as false; implement+true → 422; not sdk_mode). claim — `work_key`+`thread` (+`caller_agent`). claim_release — `claim_id`+`outcome`∈{completed,failed,withdrawn}. claim_update — `claim_id`+`caller_agent`. steer — `dispatch_id`+`steer`∈{park_for_restart,cancel_discard,inject}+`reason` (`directive` iff inject). handoff — `subject`+(`seat`|`role`)+(`packet_path`|`source_ref`). occupancy/ledger — `work_key`. registry — optional `state`/`window_hours`/`work_key_prefix`.
+        **Required shapes:** generate/to_thread — exactly one of `role`|`seat`, `contract` required, `dispatch_thread_id` required (wrap exempt), at most one of `packet_path`|`prompt`|`sidecar_ref`. `read_only` optional on generate/to_thread with `seat=cursor-sdk` only (write-lease exemption plus tool-level enforcement: SDK file-mutation tools removed, gateway MCP outside the read-only allow-list refused, no other MCP servers in dispatch HOME; shell not restricted; web fetch and search are not restricted; no sandbox isolation; omit forwarded as false; implement+true → 422 persona_violation; not sdk_mode). claim — `work_key`+`thread` (+`caller_agent`). claim_release — `claim_id`+`outcome`∈{completed,failed,withdrawn}. claim_update — `claim_id`+`caller_agent`. steer — `dispatch_id`+`steer`∈{park_for_restart,cancel_discard,inject}+`reason` (`directive` iff inject). handoff — `subject`+(`seat`|`role`)+(`packet_path`|`source_ref`). occupancy/ledger — `work_key`. registry — optional `state`/`window_hours`/`work_key_prefix`.
 
-        **Errors callers must handle:** 409 WORK_KEY_HELD / CLAIM_NOT_HELD; 404 CLAIM_NOT_FOUND; 422 INVALID_WORK_KEY, ADDRESS_UNREACHABLE_SHAPE, lane_required, CURSOR_LANE_A_REFUSED, nest_under_sdk_only, resume_of_sdk_only, lane_sdk_only, workspace_sdk_only, read_only_sdk_only, CURSOR_NEST_DEPTH_EXCEEDED, handoff_contract_ambiguous, source_ref_unparseable, inline_prompt_not_supported, web_seat_not_generate_target, job_unknown, reasoning_effort_not_supported; 503 GIT_WORKER_DRAINING (refused not queued — resubmit after retry_after_s).
+        **Errors callers must handle:** 409 WORK_KEY_HELD / CLAIM_NOT_HELD; 404 CLAIM_NOT_FOUND; 422 INVALID_WORK_KEY, ADDRESS_UNREACHABLE_SHAPE, lane_required, CURSOR_LANE_A_REFUSED, nest_under_sdk_only, resume_of_sdk_only, lane_sdk_only, workspace_sdk_only, read_only_sdk_only, persona_violation (read_only=true with contract=implement), CURSOR_NEST_DEPTH_EXCEEDED, handoff_contract_ambiguous, source_ref_unparseable, inline_prompt_not_supported, web_seat_not_generate_target, job_unknown, reasoning_effort_not_supported; 503 GIT_WORKER_DRAINING (refused not queued — resubmit after retry_after_s).
 
         «verb-orientation:team_dispatch»
         Depth: `agent_skill:dispatch-shape` · `agent_skill:lean-dispatch` · `agent_skill:handoff-packet-authoring` · `agent_skill:conductor`.
