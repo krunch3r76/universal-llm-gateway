@@ -15,7 +15,10 @@ from cortex_store.conftest import bind_cortex_db
 from cortex_store.dispatch_ops import execute_op
 from cortex_store.entity_crud import create_entity_impl, update_entity_impl
 from cortex_store.entity_state_fold import fold_claim
-from cortex_store.workflow_state import WORKFLOW_STATE_IN_ATTRIBUTES_DETAIL
+from cortex_store.workflow_state import (
+    WORKFLOW_STATE_IN_ATTRIBUTES_DETAIL,
+    reject_workflow_state_attribute_copy,
+)
 
 
 def _row_tuple(conn: sqlite3.Connection, entity_id: str) -> tuple[Any, ...]:
@@ -306,6 +309,51 @@ def test_bulk_upsert_refuses_create_with_key(
     )
     assert result.get("status_code") == 422
     assert result.get("error") == WORKFLOW_STATE_IN_ATTRIBUTES_DETAIL
+
+
+def test_nonserializable_copy_refuses_with_d1_detail() -> None:
+    class Boom:
+        pass
+
+    with pytest.raises(HTTPException) as exc:
+        reject_workflow_state_attribute_copy(
+            {"workflow_state": Boom()}, {"workflow_state": "open"}
+        )
+    assert exc.value.status_code == 422
+    assert exc.value.detail == WORKFLOW_STATE_IN_ATTRIBUTES_DETAIL
+
+
+def test_canon_true_vs_one_refused() -> None:
+    with pytest.raises(HTTPException) as exc:
+        reject_workflow_state_attribute_copy(
+            {"workflow_state": 1}, {"workflow_state": True}
+        )
+    assert exc.value.status_code == 422
+    assert exc.value.detail == WORKFLOW_STATE_IN_ATTRIBUTES_DETAIL
+
+
+def test_canon_one_vs_one_point_zero_refused() -> None:
+    with pytest.raises(HTTPException) as exc:
+        reject_workflow_state_attribute_copy(
+            {"workflow_state": 1.0}, {"workflow_state": 1}
+        )
+    assert exc.value.status_code == 422
+    assert exc.value.detail == WORKFLOW_STATE_IN_ATTRIBUTES_DETAIL
+
+
+def test_canon_nested_object_key_order_echo_passes() -> None:
+    stored = {"workflow_state": {"b": 2, "a": 1}, "note": "x"}
+    reject_workflow_state_attribute_copy(
+        {"workflow_state": {"a": 1, "b": 2}, "note": "y"},
+        stored,
+    )
+
+
+def test_canon_unicode_text_echo_passes() -> None:
+    reject_workflow_state_attribute_copy(
+        {"workflow_state": "café"},
+        {"workflow_state": "café", "other": 1},
+    )
 
 
 def test_http_post_and_patch_return_d1_detail(cortex_client: TestClient) -> None:

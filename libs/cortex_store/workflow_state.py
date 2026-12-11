@@ -33,7 +33,13 @@ WORKFLOW_STATE_IN_ATTRIBUTES_DETAIL: dict[str, str] = {
 
 
 def _canon_workflow_state_copy(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
+    try:
+        return json.dumps(value, sort_keys=True, separators=(",", ":"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=WORKFLOW_STATE_IN_ATTRIBUTES_DETAIL,
+        ) from exc
 
 
 def reject_workflow_state_attribute_copy(

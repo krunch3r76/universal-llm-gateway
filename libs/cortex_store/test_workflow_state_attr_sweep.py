@@ -122,3 +122,67 @@ def test_sweep_fixture_dry_run_and_apply_restore(
         restored = json.loads(raw["attributes"])
         expected = json.loads(before_attrs[rid])
         assert restored == expected
+
+
+def test_restore_uses_json_set_preserves_sibling_keys(
+    migrated_conn: sqlite3.Connection,
+) -> None:
+    eid = "todo:ws-restore-siblings"
+    attrs = {"k": 1, "nested": {"x": "y"}, "list": [1, 2]}
+    insert_entity(
+        migrated_conn,
+        entity_id=eid,
+        entity_type="todo",
+        name="restore siblings",
+        workflow_state="open",
+        attributes=json.dumps({**attrs, "workflow_state": "open"}),
+    )
+    report = run_sweep(migrated_conn, dry_run=False, now="2026-12-11T10:00:00Z")
+    raw = migrated_conn.execute(
+        "SELECT attributes FROM entities WHERE id = ?", (eid,)
+    ).fetchone()["attributes"]
+    after_sweep = json.loads(raw)
+    assert "workflow_state" not in after_sweep
+    assert after_sweep == attrs
+
+    restore(
+        migrated_conn,
+        report,
+        dry_run=False,
+    )
+    raw_after = migrated_conn.execute(
+        "SELECT attributes FROM entities WHERE id = ?", (eid,)
+    ).fetchone()["attributes"]
+    restored = json.loads(raw_after)
+    assert restored["workflow_state"] == "open"
+    assert restored["k"] == 1
+    assert restored["nested"] == {"x": "y"}
+    assert restored["list"] == [1, 2]
+
+
+def test_restore_skips_non_object_attributes(migrated_conn: sqlite3.Connection) -> None:
+    eid = "todo:ws-restore-array"
+    insert_entity(
+        migrated_conn,
+        entity_id=eid,
+        entity_type="todo",
+        name="bad attrs",
+        workflow_state="open",
+        attributes=json.dumps([]),
+    )
+    report = {
+        "run_at": "2026-12-11T10:00:00Z",
+        "removed": [
+            {
+                "id": eid,
+                "removed_value": "open",
+                "updated_at_before": "2026-01-01T00:00:00Z",
+            }
+        ],
+    }
+    out = restore(migrated_conn, report, dry_run=False)
+    assert out["skipped"] == [{"id": eid, "reason": "attributes_not_object"}]
+    raw = migrated_conn.execute(
+        "SELECT attributes FROM entities WHERE id = ?", (eid,)
+    ).fetchone()["attributes"]
+    assert json.loads(raw) == []

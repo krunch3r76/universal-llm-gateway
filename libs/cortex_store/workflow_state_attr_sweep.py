@@ -37,6 +37,24 @@ def _decode_attributes(raw: object) -> dict[str, Any] | None:
     return None
 
 
+def _attributes_json_type(conn: sqlite3.Connection, attributes: object) -> str | None:
+    row = conn.execute(
+        "SELECT json_type(?) AS t",
+        (attributes if isinstance(attributes, str) else json_encode(attributes),),
+    ).fetchone()
+    if row is None:
+        return None
+    return row["t"]
+
+
+def _workflow_state_key_absent(conn: sqlite3.Connection, attributes: object) -> bool:
+    row = conn.execute(
+        "SELECT json_type(?, '$.workflow_state') AS t",
+        (attributes if isinstance(attributes, str) else json_encode(attributes),),
+    ).fetchone()
+    return row is not None and row["t"] is None
+
+
 def _row_removable_from_json_types(row: sqlite3.Row) -> bool:
     """Classify using SQL json_type helpers on the live row."""
     wf_type = row["wf_type"]
@@ -158,7 +176,7 @@ def restore(
     run_at = str(report.get("run_at", ""))
     restored: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
-    pending: list[tuple[str, object, str | None, str | None, dict[str, Any]]] = []
+    pending: list[tuple[str, str, str | None, str | None, object]] = []
     for entry in report.get("removed", []):
         if not isinstance(entry, dict):
             continue
@@ -171,16 +189,19 @@ def restore(
         if not rows:
             skipped.append({"id": entity_id, "reason": "missing_row"})
             continue
-        attrs = _decode_attributes(rows[0]["attributes"]) or {}
-        if "workflow_state" in attrs:
+        raw_attributes = rows[0]["attributes"]
+        if _attributes_json_type(conn, raw_attributes) != "object":
+            skipped.append({"id": entity_id, "reason": "attributes_not_object"})
+            continue
+        if not _workflow_state_key_absent(conn, raw_attributes):
             skipped.append({"id": entity_id, "reason": "key_present"})
             continue
         restored_value = entry.get("removed_value")
+        value_json = json.dumps(restored_value, sort_keys=True, separators=(",", ":"))
         updated_at_before = entry.get("updated_at_before")
         current_updated = rows[0]["updated_at"]
-        new_attrs = {**attrs, "workflow_state": restored_value}
         pending.append(
-            (entity_id, restored_value, updated_at_before, current_updated, new_attrs)
+            (entity_id, value_json, updated_at_before, current_updated, raw_attributes)
         )
         restored.append({"id": entity_id, "dry_run": dry_run})
 
@@ -189,15 +210,22 @@ def restore(
 
     conn.execute("BEGIN IMMEDIATE")
     try:
-        for entity_id, _val, updated_at_before, current_updated, new_attrs in pending:
+        for (
+            entity_id,
+            value_json,
+            updated_at_before,
+            current_updated,
+            raw_attributes,
+        ) in pending:
             new_updated = (
                 updated_at_before
                 if current_updated == run_at and updated_at_before is not None
                 else current_updated
             )
             conn.execute(
-                "UPDATE entities SET attributes = ?, updated_at = ? WHERE id = ?",
-                (json_encode(new_attrs), new_updated, entity_id),
+                "UPDATE entities SET attributes = json_set(?, '$.workflow_state', json(?)), "
+                "updated_at = ? WHERE id = ?",
+                (raw_attributes, value_json, new_updated, entity_id),
             )
         conn.commit()
     except Exception:
