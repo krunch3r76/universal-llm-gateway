@@ -7,7 +7,9 @@ Todos are Cortex entities (`type: "todo"`) in `~/.cortex/cortex.db`.
 
 **Entity schema**: `id: todo:{slug}`,
 `workflow_state: open|in_progress|blocked|done|deferred|cancelled` (typed column,
-enum-validated against the `workflow_schemas` registry),
+enum-validated against the `workflow_schemas` registry; set it as the top-level
+`workflow_state` field: a `workflow_state` key inside `attributes` is refused with 422
+`workflow_state_in_attributes` unless it repeats the stored copy unchanged),
 `attributes: {priority, domain, required_skills: [...], backlog?, seed_contract_ack?,
 dispatch_lane?, density?, density_triage?, density_triaged_by?,
 density_triage_evidence_uri?, executor_harness?, artifact_uri?, block_reason?}`.
