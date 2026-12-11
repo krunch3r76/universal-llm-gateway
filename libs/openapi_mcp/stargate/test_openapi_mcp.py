@@ -107,7 +107,7 @@ def test_check_cli_exit_zero() -> None:
             return_value=_ok,
         ),
         patch(
-            "openapi_mcp.tier_m_coverage.check_tier_m_manifest_coverage",
+            "scripts.openapi_mcp_codegen.check_tier_m_manifest_coverage",
             return_value=type(
                 "R",
                 (),
@@ -160,7 +160,7 @@ def test_check_cli_fails_when_committed_snapshot_x_mcp_drift() -> None:
             return_value=_ok,
         ),
         patch(
-            "openapi_mcp.tier_m_coverage.check_tier_m_manifest_coverage",
+            "scripts.openapi_mcp_codegen.check_tier_m_manifest_coverage",
             return_value=type(
                 "R",
                 (),

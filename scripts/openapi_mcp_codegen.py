@@ -57,7 +57,7 @@ _SERVICE_PREFIXES: dict[str, tuple[str, ...]] = {
         "services/universal-stargate/systems/proxy/routers/api/job_handle_read.py",
     ),
 }
-_OPENAPI_TOUCH_MARKERS = ("/routes/", "/openapi_mcp/", "/main.py", "/server.py")
+_OPENAPI_TOUCH_MARKERS = ("/routes/", "/routers/", "/openapi_mcp/", "/main.py", "/server.py")
 
 
 def _load_service_schema(service: str) -> dict[str, Any]:
