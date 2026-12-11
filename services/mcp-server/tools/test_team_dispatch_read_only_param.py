@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 from typing import Any, get_args, get_type_hints
 from unittest.mock import patch
 
+import httpx
 import pytest
 from pydantic.fields import FieldInfo
 
@@ -190,25 +192,40 @@ def test_read_only_on_non_sdk_seat_to_thread() -> None:
 
 
 def test_implement_conflict_envelope_passthrough() -> None:
+    """Real-_relay passthrough: MockTransport 422 body has no status_code (A4.3)."""
     team_dispatch_fn = _team_dispatch_fn()
-    stargate_422 = {
+    # Spec A4.3 names this fixture UPSTREAM (constant-case fixture body).
+    UPSTREAM = {  # noqa: N806
         "error": {
             "code": "persona_violation",
             "message": "read_only=true is incompatible with contract=implement",
         },
         "field": "read_only",
         "request_id": "req-ro-implement-conflict",
-        "status_code": 422,
     }
+    calls: list[httpx.Request] = []
 
-    async def _fake_relay(
-        *, endpoint: str, body: dict[str, Any], record_prefix: str
-    ) -> dict[str, Any]:
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        assert request.method == "POST"
+        assert request.url.path == "/api/v1/team/dispatch"
+        body = json.loads(request.content.decode())
         assert body.get("read_only") is True
-        return stargate_422
+        # MCP maps caller contract=implement → Stargate wire field job=implement.
+        assert body.get("job") == "implement"
+        return httpx.Response(422, json=UPSTREAM)
+
+    def fake_make_async_client(base_url: str, timeout: float) -> httpx.AsyncClient:
+        return httpx.AsyncClient(
+            base_url=base_url,
+            transport=httpx.MockTransport(handler),
+        )
 
     with (
-        patch("tools.frontier._relay", side_effect=_fake_relay),
+        patch(
+            "tools.frontier.make_async_client",
+            side_effect=fake_make_async_client,
+        ),
         patch("tools.frontier.record", side_effect=lambda *_a, **_k: None),
     ):
         result = asyncio.run(
@@ -223,9 +240,8 @@ def test_implement_conflict_envelope_passthrough() -> None:
             )
         )
 
-    assert result == stargate_422
+    assert result == UPSTREAM
     assert result["error"]["code"] == "persona_violation"
     assert result["field"] == "read_only"
-    assert result["error"]["message"] == (
-        "read_only=true is incompatible with contract=implement"
-    )
+    assert "status_code" not in result
+    assert len(calls) == 1
