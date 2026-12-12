@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Render and optionally install io-agent-cursor.service with display-browser URL routing."""
+"""Render and optionally install io-agent-cursor.service (Grok Build Molten on :8).
+
+Headless Molten / Agents Window on Xvfb ``:8`` with CDP ``9338``. The unit
+filename stays ``io-agent-cursor.service`` for path stability; Description and
+comments use Grok Build / Molten naming.
+"""
 
 from __future__ import annotations
 
@@ -35,7 +40,7 @@ def render_cursor_unit_body(*, home: Path) -> str:
         display_browser_environment(_SLOT, _DISPLAY, home=home)
     )
     return f"""[Unit]
-Description=Cursor agent profile on display {_DISPLAY} (CDP {_CDP_PORT})
+Description=Grok Build Molten on display {_DISPLAY} (CDP {_CDP_PORT})
 After={_UNIT_XVFB}
 Requires={_UNIT_XVFB}
 
@@ -43,14 +48,14 @@ Requires={_UNIT_XVFB}
 Environment=DISPLAY={_DISPLAY}
 # Without this, child browsers follow the session Wayland compositor instead of Xvfb.
 UnsetEnvironment=WAYLAND_DISPLAY
-# Xvfb has no DRI; cosmic.conf renderD128 breaks Chromium GPU → blank VNC/Glass window.
+# Xvfb has no DRI; cosmic.conf renderD128 breaks Chromium GPU → blank VNC/Molten window.
 UnsetEnvironment=COSMIC_RENDER_DEVICE
 Environment=LIBGL_ALWAYS_SOFTWARE=1
-# Fused user runtime: Cursor 3.32+ rejects --remote-debugging-port on the package ELF.
+# Fused user runtime: package ELF rejects --remote-debugging-port (EnableNodeCliInspectArguments off).
 # Pin 127.0.0.1: Chromium defaults to 0.0.0.0 and collides with cdp-gateway-forwarder on 172.18.0.1:9338.
-# --glass: Agents Window only (not the IDE workbench).
+# --glass: Molten / Agents Window only (not the IDE workbench).
 ExecStart={cursor_bin} --user-data-dir={profile} --remote-debugging-port={_CDP_PORT} --remote-debugging-address=127.0.0.1 --window-size=1920,1200 --window-position=0,0 --ozone-platform=x11 --disable-gpu --disable-gpu-compositing --glass
-# '-' so a maximize X error never fails the unit (glass stays up with CDP).
+# '-' so a maximize X error never fails the unit (Molten stays up with CDP).
 ExecStartPost=-{venv_python} {maximize} {_DISPLAY}
 {env_block}
 Restart=always
@@ -81,7 +86,7 @@ def _plan_diff(installed: str | None, rendered: str, unit_path: Path) -> str:
 def provision_cursor(
     *, home: Path, apply: bool, daemon_reload: Callable[[], object] | None = None
 ) -> dict[str, object]:
-    """Install browser shim and optionally write the cursor systemd unit (no start/stop)."""
+    """Install browser shim and optionally write the Molten systemd unit (no start/stop)."""
     runtime = ensure_cursor_runtime(home=home, apply=apply)
     rendered = render_cursor_unit_body(home=home)
     unit_path = _systemd_user_dir(home) / _UNIT_NAME

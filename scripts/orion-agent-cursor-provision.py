@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Render and optionally install orion-agent-cursor.service (COSMIC / Wayland Glass).
+"""Render and optionally install orion-agent-cursor.service (COSMIC Molten).
 
-Dedicated Cursor profile with a stable Chrome DevTools port (19338) for
+Dedicated Grok Build profile with a stable Chrome DevTools port (19338) for
 ``gui_host=orion-node`` — same CDP control plane as ``io-agent-cursor`` on Xvfb
-``:8`` / 9338. Automation uses ``cursor_bridge`` ``spawn_tab`` / ``wake_tab`` and
-``glass_services_js``; it does not use SSH uinput or IDE Ctrl+T.
+``:8`` / 9338. Automation uses ``cursor_bridge`` / Molten electron bridges; it
+does not use SSH uinput or IDE Ctrl+T.
 
 When the graphical session lives on orion-node and MCP runs on ``io``, something
 must forward loopback 19338 on the hub to 19338 on the glass host (personal
 ``scripts.local/orion/`` autossh is the usual pattern — not installed here).
 
 Also writes ``cursor-glass-orion.desktop`` so Cosmic menu launches always use
-the debug flags instead of the stock ``/usr/share/cursor/cursor`` entry.
+CDP + ``--glass`` (Molten / Agents Window) instead of the stock IDE entry.
 """
 
 from __future__ import annotations
@@ -49,7 +49,7 @@ def render_cursor_unit_body(*, home: Path) -> str:
     )
     # graphically-session-bound: Cosmic session supplies WAYLAND_DISPLAY and XDG_RUNTIME_DIR.
     return f"""[Unit]
-Description=Cursor Glass on {_SUBSCRIPTION_DISPLAY} (CDP {_CDP_PORT})
+Description=Grok Build Molten on {_SUBSCRIPTION_DISPLAY} (CDP {_CDP_PORT})
 After=graphical-session-pre.target
 PartOf=graphical-session.target
 
@@ -72,7 +72,7 @@ WantedBy=graphical-session.target
 
 
 def render_desktop_entry(*, home: Path) -> str:
-    """Application launcher that always passes the Glass CDP flags."""
+    """Application launcher that always passes Molten CDP + --glass flags."""
     profile = home / ".gateway" / "cursor-orion"
     cursor_bin = runtime_cursor_bin(home)
     exec_line = (
@@ -82,9 +82,9 @@ def render_desktop_entry(*, home: Path) -> str:
         f"--remote-allow-origins=* --glass %F"
     )
     return f"""[Desktop Entry]
-Name=Cursor Glass (debug)
-Comment=Attended Glass on {_SUBSCRIPTION_DISPLAY} — CDP {_CDP_PORT}
-GenericName=Text Editor
+Name=Grok Build Molten (debug)
+Comment=Attended Molten (Agents Window) on {_SUBSCRIPTION_DISPLAY} — CDP {_CDP_PORT}
+GenericName=Grok Build Molten
 Exec={exec_line}
 Icon=co.anysphere.cursor
 Type=Application
@@ -93,7 +93,7 @@ StartupWMClass=Cursor
 Categories=TextEditor;Development;IDE;
 MimeType=application/x-cursor-workspace;
 Actions=new-empty-window;
-Keywords=cursor;glass;debug;
+Keywords=grok-build;molten;glass;debug;
 
 [Desktop Action new-empty-window]
 Name=New Empty Window

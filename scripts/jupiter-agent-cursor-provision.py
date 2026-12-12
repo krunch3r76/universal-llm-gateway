@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Install Jupiter COSMIC Glass: debug CDP + Cosmic application menu launcher.
+"""Install Jupiter COSMIC Molten (Grok Build Agents Window): CDP + menu launcher.
 
-Runs on **jupiter** (fleet graphical host). Cursor listens on loopback
+Runs on **jupiter** (fleet graphical host). Grok Build listens on loopback
 ``19338`` with profile ``~/.gateway/cursor-jupiter``. From **io**, automation
 targets ``gui_host=jupiter`` at ``http://127.0.0.1:19339`` (see
 ``config/cursor-windows.json``) — forward hub loopback 19339 → jupiter:19338
@@ -9,6 +9,7 @@ via personal autossh (``scripts.local/``), same pattern as orion-node.
 
 Provides:
   - ``cursor-glass-jupiter.desktop`` for the Cosmic application picker
+    (visible Name = Grok Build Molten; ``--glass`` required for Agents Window)
   - optional ``jupiter-agent-cursor.service`` (same flags; use desktop or unit)
 
 Does not open SSH tunnels from io.
@@ -48,7 +49,7 @@ def render_cursor_unit_body(*, home: Path) -> str:
         display_browser_environment(_SLOT, _X11_DISPLAY, home=home)
     )
     return f"""[Unit]
-Description=Cursor Glass on jupiter (local CDP {_CDP_PORT}; io hub {_HUB_TUNNEL_PORT})
+Description=Grok Build Molten on jupiter (local CDP {_CDP_PORT}; io hub {_HUB_TUNNEL_PORT})
 After=graphical-session-pre.target
 PartOf=graphical-session.target
 
@@ -58,7 +59,8 @@ ExecStart={cursor_bin} \\
   --user-data-dir={profile} \\
   --remote-debugging-port={_CDP_PORT} \\
   --remote-allow-origins=* \\
-  --window-size=1920,1200 --window-position=0,0
+  --window-size=1920,1200 --window-position=0,0 \\
+  --glass
 {env_block}
 Restart=always
 RestartSec=3
@@ -69,17 +71,18 @@ WantedBy=graphical-session.target
 
 
 def render_desktop_entry(*, home: Path) -> str:
-    """Cosmic menu entry — use this instead of stock Cursor for Glass CDP."""
+    """Cosmic menu entry — Molten (Agents Window) with CDP; not stock IDE."""
     profile = home / ".gateway" / "cursor-jupiter"
     cursor_bin = runtime_cursor_bin(home)
     exec_line = (
         f"{cursor_bin} --user-data-dir={profile} "
-        f"--remote-debugging-port={_CDP_PORT} --remote-allow-origins=* %F"
+        f"--remote-debugging-port={_CDP_PORT} --remote-allow-origins=* "
+        f"--glass %F"
     )
     return f"""[Desktop Entry]
-Name=Cursor Glass (Jupiter debug)
-Comment=Attended Glass on jupiter — local CDP {_CDP_PORT}; io hub {_HUB_TUNNEL_PORT}
-GenericName=Text Editor
+Name=Grok Build Molten (Jupiter debug)
+Comment=Attended Molten (Agents Window) on jupiter — local CDP {_CDP_PORT}; io hub {_HUB_TUNNEL_PORT}
+GenericName=Grok Build Molten
 Exec={exec_line}
 Icon=co.anysphere.cursor
 Type=Application
@@ -88,7 +91,7 @@ StartupWMClass=Cursor
 Categories=TextEditor;Development;IDE;
 MimeType=application/x-cursor-workspace;
 Actions=new-empty-window;
-Keywords=cursor;glass;jupiter;debug;
+Keywords=grok-build;molten;glass;jupiter;debug;
 
 [Desktop Action new-empty-window]
 Name=New Empty Window
@@ -174,7 +177,7 @@ def provision_jupiter_glass(
 
     verify_local = f"curl -sf http://127.0.0.1:{_CDP_PORT}/json/version"
     print(
-        f"On jupiter: launch from Cosmic → “Cursor Glass (Jupiter debug)”, then: {verify_local}",
+        f"On jupiter: launch from Cosmic → “Grok Build Molten (Jupiter debug)”, then: {verify_local}",
         file=sys.stderr,
     )
     print(
