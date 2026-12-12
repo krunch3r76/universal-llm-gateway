@@ -31,6 +31,8 @@ related_skills:
 
 `contract=conductor` deprecated — `decision:conductor-path-deprecated` (a:46290). Related skill `conductor` stays.
 
+A `grok-bot` may be the commissioning seat: take the work item, decompose it, drive the lifecycle · ¬spawn `contract=conductor`.
+
 `ladder` := `cortex://notes/system/templates/lean-dispatch-ladder.md`.
 
 ## Packet in / envelope out
