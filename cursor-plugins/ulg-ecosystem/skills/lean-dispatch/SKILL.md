@@ -25,9 +25,11 @@ related_skills:
 
 | Tier | Holds |
 |---|---|
-| **A** orchestrator / `conductor` | diagnosis ∧ land ∧ packets |
+| **A** commissioning seat | diagnosis ∧ land ∧ packets |
 | **B** judgment / recon / review | scoped recon until judgment closes ⇒ `nest_under` split ∨ return |
-| **C** leaf implement | skill pruned from the dispatch HOME; execute the packet ∧ ¬conductor spawn ∧ ¬CDP consult |
+| **C** leaf implement | skill pruned from the dispatch HOME; execute the packet ∧ ¬spawn `contract=conductor` ∧ ¬CDP consult |
+
+`contract=conductor` deprecated — `decision:conductor-path-deprecated` (a:46290). Related skill `conductor` stays.
 
 `ladder` := `cortex://notes/system/templates/lean-dispatch-ladder.md`.
 
