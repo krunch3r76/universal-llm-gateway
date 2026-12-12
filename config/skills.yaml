@@ -602,6 +602,9 @@ skills:
   subgraph-render:
     surface_class: cursor_only
     mcp_surface_required: code
+  tan-filter:
+    surface_class: cursor_only
+    mcp_surface_required: life
   task-grouping-discipline:
     surface_class: cursor_only
     mcp_surface_required: none

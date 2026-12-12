@@ -58,6 +58,7 @@ satellite-workspace
 modularize-path
 overhaul
 teach-once-routine-mint
+tan-filter
 ulg-for-llms
 work-item-seed-path
 # ULG leverage from any ecosystem workspace (MCP agent_bus / fs / boot / close).
